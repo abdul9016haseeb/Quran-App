@@ -29,7 +29,15 @@
       "expo-font",
       "expo-system-ui",
       "./plugins/withBuildPerformance",
-      "expo-sqlite"
+      "expo-sqlite",
+      [
+        "expo-audio",
+        {
+          "recordAudioAndroid": false,
+          "microphonePermission": false,
+          "enableBackgroundPlayback": false
+        }
+      ]
     ]
   }
 }

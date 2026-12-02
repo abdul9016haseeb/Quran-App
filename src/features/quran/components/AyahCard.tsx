@@ -15,6 +15,8 @@ interface AyahCardProps {
   bookmarked: boolean;
   active: boolean;
   playing: boolean;
+  buffering: boolean;
+  playDisabled: boolean;
   onToggleBookmark: () => void;
   onTogglePlay: () => void;
 }
@@ -27,6 +29,8 @@ function AyahCardComponent({
   bookmarked,
   active,
   playing,
+  buffering,
+  playDisabled,
   onToggleBookmark,
   onTogglePlay,
 }: AyahCardProps) {
@@ -72,11 +76,28 @@ function AyahCardComponent({
           size={19}
         />
         <IconButton
-          name={playing ? 'pause-circle' : 'play-circle'}
-          label={playing ? 'இடைநிறுத்து' : 'வசனத்தை இயக்கு'}
+          name={
+            playDisabled
+              ? 'volume-mute-outline'
+              : buffering
+                ? 'hourglass-outline'
+                : playing
+                  ? 'pause-circle'
+                  : 'play-circle'
+          }
+          label={
+            playDisabled
+              ? 'இந்த ஓதுபவருக்கு ஒலி இல்லை'
+              : buffering
+                ? 'ஒலி ஏற்றப்படுகிறது'
+                : playing
+                  ? 'இடைநிறுத்து'
+                  : 'வசனத்தை இயக்கு'
+          }
           onPress={onTogglePlay}
           variant="plain"
           size={24}
+          disabled={playDisabled}
         />
       </View>
 
@@ -129,7 +150,9 @@ export const AyahCard = React.memo(AyahCardComponent, (prev, next) => {
     prev.tamilFontSize === next.tamilFontSize &&
     prev.bookmarked === next.bookmarked &&
     prev.active === next.active &&
-    prev.playing === next.playing
+    prev.playing === next.playing &&
+    prev.buffering === next.buffering &&
+    prev.playDisabled === next.playDisabled
   );
 });
 

@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { FlatList, type ListRenderItemInfo, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,6 +26,7 @@ import {
 } from '../../data/mock/surahs';
 import { useSurahAyahs } from '../../data/quranRepository';
 import { AudioDock } from '../audio/components/AudioDock';
+import { useAyahAudio } from '../audio/useAyahAudio';
 import { AyahCard } from './components/AyahCard';
 import type { Ayah, ReadingMode } from '../../types/content';
 import type { RootStackParamList } from '../../navigation/types';
@@ -60,46 +61,21 @@ export function SurahReaderScreen() {
   const reciter =
     MOCK_RECITERS.find((item) => item.id === reciterId) ?? MOCK_RECITERS[0]!;
 
-  const [activeAyah, setActiveAyah] = useState<number | null>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [isAudioPlayerVisible, setIsAudioPlayerVisible] = useState(false);
+  const ayahNumbers = useMemo(
+    () => ayahs.map((item) => item.ayahNumber),
+    [ayahs],
+  );
+  const audio = useAyahAudio({ surahId: surah.id, reciterId, ayahNumbers });
+  const activeAyah = audio.activeAyah;
+  const {
+    toggle: toggleAyahAudio,
+    isPlaying: isAyahPlaying,
+    isBuffering: isAyahBuffering,
+    audioAvailable: isAyahAudioAvailable,
+  } = audio;
 
   const activeBookmarked =
     activeAyah != null ? isBookmarked(surah.id, activeAyah) : false;
-
-  const handleTogglePlay = useCallback((ayahNumber: number) => {
-    setActiveAyah((prev) => {
-      if (prev === ayahNumber) {
-        setIsPlaying((current) => !current);
-        return prev;
-      }
-      setIsPlaying(true);
-      return ayahNumber;
-    });
-    setIsAudioPlayerVisible(true);
-  }, []);
-
-  const handleCloseAudio = useCallback(() => {
-    setIsPlaying(false);
-    setActiveAyah(null);
-    setIsAudioPlayerVisible(false);
-  }, []);
-
-  const handleNext = useCallback(() => {
-    setActiveAyah((current) => {
-      const curr = current ?? 1;
-      return curr >= ayahs.length ? 1 : curr + 1;
-    });
-    setIsPlaying(true);
-  }, [ayahs.length]);
-
-  const handlePrevious = useCallback(() => {
-    setActiveAyah((current) => {
-      const curr = current ?? 1;
-      return curr <= 1 ? ayahs.length : curr - 1;
-    });
-    setIsPlaying(true);
-  }, [ayahs.length]);
 
   const handleHeaderBookmark = useCallback(() => {
     const targetAyah = activeAyah ?? 1;
@@ -337,7 +313,9 @@ export function SurahReaderScreen() {
         tamilFontSize={tamilFontSize}
         bookmarked={isBookmarked(surah.id, item.ayahNumber)}
         active={activeAyah === item.ayahNumber}
-        playing={isPlaying && activeAyah === item.ayahNumber}
+        playing={activeAyah === item.ayahNumber && isAyahPlaying}
+        buffering={activeAyah === item.ayahNumber && isAyahBuffering}
+        playDisabled={!isAyahAudioAvailable}
         onToggleBookmark={() =>
           toggleBookmark({
             id: `bookmark-${surah.id}-${item.ayahNumber}`,
@@ -348,7 +326,7 @@ export function SurahReaderScreen() {
             addedLabel: 'இன்று',
           })
         }
-        onTogglePlay={() => handleTogglePlay(item.ayahNumber)}
+        onTogglePlay={() => toggleAyahAudio(item.ayahNumber)}
       />
     ),
     [
@@ -359,9 +337,11 @@ export function SurahReaderScreen() {
       surah.id,
       surah.nameTamil,
       activeAyah,
-      isPlaying,
+      isAyahPlaying,
+      isAyahBuffering,
+      isAyahAudioAvailable,
+      toggleAyahAudio,
       toggleBookmark,
-      handleTogglePlay,
     ]
   );
 
@@ -414,9 +394,10 @@ export function SurahReaderScreen() {
         ListFooterComponent={renderFooter}
         contentContainerStyle={{
           padding: theme.spacing.lg,
-          paddingBottom: isAudioPlayerVisible
-            ? 136 + insets.bottom
-            : theme.spacing.xl + insets.bottom,
+          paddingBottom:
+            activeAyah != null
+              ? 136 + insets.bottom
+              : theme.spacing.xl + insets.bottom,
         }}
         showsVerticalScrollIndicator={false}
         initialNumToRender={8}
@@ -425,18 +406,22 @@ export function SurahReaderScreen() {
         removeClippedSubviews
       />
 
-      {isAudioPlayerVisible && activeAyah != null ? (
+      {activeAyah != null ? (
         <AudioDock
           reciterName={reciter.name}
           activeLabel={`${surah.nameTamil} · வசனம் ${activeAyah}`}
-          isPlaying={isPlaying}
-          progress={0.36}
+          isPlaying={audio.isPlaying}
+          isBuffering={audio.isBuffering}
+          progress={audio.progress}
+          positionSeconds={audio.positionSeconds}
+          durationSeconds={audio.durationSeconds}
+          error={audio.error}
           bottomInset={insets.bottom}
-          onTogglePlay={() => setIsPlaying((current) => !current)}
-          onNext={handleNext}
-          onPrevious={handlePrevious}
+          onTogglePlay={() => audio.toggle(activeAyah)}
+          onNext={audio.next}
+          onPrevious={audio.previous}
           onOpenReciters={() => navigation.navigate('ReciterPicker')}
-          onClose={handleCloseAudio}
+          onClose={audio.close}
         />
       ) : null}
     </Screen>

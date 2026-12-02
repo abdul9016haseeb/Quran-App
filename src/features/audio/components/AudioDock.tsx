@@ -1,17 +1,22 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { useAppTheme } from '../../../app/providers/PreferencesProvider';
 import { AppText } from '../../../components/ui/AppText';
 import { IconButton } from '../../../components/ui/IconButton';
 import { ProgressBar } from '../../../components/ui/ProgressBar';
+import { AUDIO_PROVIDER } from '../audioSource';
 
 interface AudioDockProps {
   reciterName: string;
   activeLabel: string;
   isPlaying: boolean;
+  isBuffering: boolean;
   progress: number;
+  positionSeconds: number;
+  durationSeconds: number;
+  error: string | null;
   bottomInset: number;
   onTogglePlay: () => void;
   onNext: () => void;
@@ -20,15 +25,24 @@ interface AudioDockProps {
   onClose?: () => void;
 }
 
-/**
- * Reader audio controls. This is a UI shell: no audio source or player is
- * connected, and the "sample" caption must stay until licensed audio is wired.
- */
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
+  const whole = Math.floor(seconds);
+  const minutes = Math.floor(whole / 60);
+  const rest = whole % 60;
+  return `${minutes}:${String(rest).padStart(2, '0')}`;
+}
+
+/** Reader audio controls wired to the real AlQuran.cloud ayah stream. */
 export function AudioDock({
   reciterName,
   activeLabel,
   isPlaying,
+  isBuffering,
   progress,
+  positionSeconds,
+  durationSeconds,
+  error,
   bottomInset,
   onTogglePlay,
   onNext,
@@ -92,7 +106,7 @@ export function AudioDock({
             numberOfLines={1}
             style={{ fontSize: 10, marginTop: 1 }}
           >
-            {reciterName} · மாதிரி ஒலி
+            {reciterName} · {AUDIO_PROVIDER.name}
           </AppText>
         </Pressable>
 
@@ -105,6 +119,7 @@ export function AudioDock({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={isPlaying ? 'இடைநிறுத்து' : 'இயக்கு'}
+          accessibilityState={{ busy: isBuffering }}
           onPress={onTogglePlay}
           style={({ pressed }) => ({
             width: 42,
@@ -117,12 +132,16 @@ export function AudioDock({
             opacity: pressed ? 0.75 : 1,
           })}
         >
-          <Ionicons
-            name={isPlaying ? 'pause' : 'play'}
-            size={20}
-            color={theme.colors.onPrimary}
-            style={{ marginLeft: isPlaying ? 0 : 2 }}
-          />
+          {isBuffering ? (
+            <ActivityIndicator size="small" color={theme.colors.onPrimary} />
+          ) : (
+            <Ionicons
+              name={isPlaying ? 'pause' : 'play'}
+              size={20}
+              color={theme.colors.onPrimary}
+              style={{ marginLeft: isPlaying ? 0 : 2 }}
+            />
+          )}
         </Pressable>
         <IconButton
           name="play-skip-forward"
@@ -146,11 +165,16 @@ export function AudioDock({
       <View style={{ marginTop: 8 }}>
         <ProgressBar value={progress} height={3} color={theme.colors.gold} />
         <View style={styles.metaRow}>
-          <AppText variant="caption" style={{ fontSize: 9 }}>
-            மாதிரிக் காட்சி
+          <AppText
+            variant="caption"
+            color={error ? theme.colors.danger : theme.colors.textMuted}
+            numberOfLines={1}
+            style={{ fontSize: 9, flex: 1, marginRight: 8 }}
+          >
+            {error ?? AUDIO_PROVIDER.attributionTamil}
           </AppText>
           <AppText variant="caption" style={{ fontSize: 9 }}>
-            0:18 / 0:48
+            {formatTime(positionSeconds)} / {formatTime(durationSeconds)}
           </AppText>
         </View>
       </View>
@@ -182,6 +206,7 @@ const styles = StyleSheet.create({
   metaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
     marginTop: 4,
   },
 });

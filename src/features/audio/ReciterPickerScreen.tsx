@@ -12,10 +12,10 @@ import {
 import { AppText } from '../../components/ui/AppText';
 import { Card } from '../../components/ui/Card';
 import { PrimaryButton } from '../../components/ui/PrimaryButton';
-import { SampleBadge } from '../../components/ui/SampleBadge';
 import { Screen } from '../../components/ui/Screen';
 import { ScreenHeader } from '../../components/ui/ScreenHeader';
 import { MOCK_RECITERS } from '../../data/mock/reciters';
+import { isReciterAudioAvailable } from './audioSource';
 import type { RootStackParamList } from '../../navigation/types';
 
 export function ReciterPickerScreen() {
@@ -31,7 +31,6 @@ export function ReciterPickerScreen() {
       <ScreenHeader
         title="ஓதுபவர் தேர்வு"
         subtitle="வசன வாரியான ஒலி"
-        right={<SampleBadge />}
       />
 
       <ScrollView
@@ -44,12 +43,18 @@ export function ReciterPickerScreen() {
         <Card padded={false} style={{ overflow: 'hidden' }}>
           {MOCK_RECITERS.map((reciter, index) => {
             const selected = reciter.id === reciterId;
+            const available = isReciterAudioAvailable(reciter.id);
             return (
               <Pressable
                 key={reciter.id}
                 accessibilityRole="radio"
-                accessibilityState={{ selected }}
-                accessibilityLabel={reciter.name}
+                accessibilityState={{ selected, disabled: !available }}
+                accessibilityLabel={
+                  available
+                    ? reciter.name
+                    : `${reciter.name}, ஒலி இல்லை`
+                }
+                disabled={!available}
                 onPress={() => setReciterId(reciter.id)}
                 style={({ pressed }) => [
                   {
@@ -65,6 +70,7 @@ export function ReciterPickerScreen() {
                       : pressed
                         ? theme.colors.surfaceMuted
                         : 'transparent',
+                    opacity: available ? 1 : 0.55,
                   },
                 ]}
               >
@@ -106,7 +112,10 @@ export function ReciterPickerScreen() {
                     variant="caption"
                     style={{ fontSize: 9, marginTop: 1 }}
                   >
-                    {reciter.style} · ஒலி இன்னும் இணைக்கப்படவில்லை
+                    {reciter.style} ·{' '}
+                    {available
+                      ? 'வசன வாரியான ஒலி தயார்'
+                      : 'சரிபார்க்கப்பட்ட ஒலி இல்லை'}
                   </AppText>
                 </View>
 
@@ -154,9 +163,10 @@ export function ReciterPickerScreen() {
             color={theme.colors.goldText}
             style={{ flex: 1, fontSize: 10, lineHeight: 16 }}
           >
-            ஓதுபவர் பெயர்கள் மட்டுமே மாதிரித் தரவு. ஒலிக் கோப்புகளின் முழுமை,
-            ஒலி உரிமம் மற்றும் மறுவிநியோக அனுமதி சரிபார்க்கப்பட்ட பிறகே
-            இயக்கி இணைக்கப்படும்.
+            வசன ஒலி AlQuran.cloud-இலிருந்து நேரடியாக ஓடுகிறது; கோப்புகள்
+            சாதனத்தில் சேமிக்கப்படுவதில்லை. தனிப்பட்ட, கல்விப் பயன்பாட்டுக்கு
+            அனுமதிக்கப்பட்டது — வணிக வெளியீட்டுக்கு முன் உரிமம் சரிபார்க்க
+            வேண்டும். சாத் அல்-காமிதிக்கு சரிபார்க்கப்பட்ட வசன ஒலி இல்லை.
           </AppText>
         </Card>
 
