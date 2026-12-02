@@ -1,7 +1,7 @@
 # Development Workflow — Tamil Quran App
 
 **Audience:** humans and AI agents working on this repository.
-**Prerequisite reading:** `AGENTS.md`, `requirements.md`, `PROJECT_STATE.md`.
+**Prerequisite reading:** `AGENTS.md` (load additional docs on demand via its §7 router).
 
 ---
 
@@ -17,8 +17,8 @@
 
 | Size | Examples | Process |
 |---|---|---|
-| Small | copy fix, spacing bug, icon swap | Edit, typecheck, lint, screenshot |
-| Medium | new screen section, component extraction | Plan in the PR/notes, implement, verify both themes |
+| Small | copy fix, spacing bug, pure-logic fix | Edit, `npm run verify` (emulator only if UI change requested) |
+| Medium | new screen section, component extraction | Inline scope plan, implement, `npm run verify`, verify both themes if UI requested |
 | Large | new navigator, data layer, new dependency | Write a short proposal in `IMPLEMENTATION_PLAN.md`, get approval |
 
 ---
@@ -184,20 +184,24 @@ ABIs in one file.
 ## 3. The change loop
 
 ```text
-understand → change one thing → typecheck → lint → run on device → inspect
-   → update docs → report
+understand → change in scope → npm run verify → (if UI requested: run on device)
+   → update authoritative docs only if needed → report
 ```
 
 1. **Understand** the existing pattern before adding a new one. Reuse
    `components/ui` primitives and theme tokens.
 2. **Change one thing** per iteration. Keep the diff reviewable.
-3. **Typecheck:** `npm run typecheck`.
-4. **Lint:** `npm run lint`. Zero warnings is the bar.
-5. **Run** on Android; visit every screen you touched.
-6. **Inspect** light mode, dark mode, and a narrow width (≈320 dp).
-7. **Update docs:** `PROJECT_STATE.md` if capability changed, `CHANGELOG.md`
-   always, `SCREEN_SPEC.md` if behaviour changed.
-8. **Report**: what is real, what is mocked, what is still blocked.
+3. **Fast verify:** `npm run verify` (`typecheck` + `lint` with 0 warnings). Run
+   `npm run doctor` only when dependencies or Expo config change (requires network).
+4. **Device / emulator (when requested):** for UI/navigation/native changes,
+   visit touched screens in light, dark, and ~320 dp width per `mockup/README.md`.
+   Do not run the emulator for pure-logic, copy, or docs changes, and never
+   launch it unprompted.
+5. **Update docs minimally (`AGENTS.md` §6):** update `SCREEN_SPEC.md` only if
+   visible behaviour changed, `PROJECT_STATE.md` only if capabilities/blockers
+   changed, and `CHANGELOG.md` only at milestones/releases.
+6. **Report**: what changed, exact verification results, what is mocked, and
+   what is still blocked.
 
 ---
 
@@ -306,10 +310,9 @@ Copy this into a review or task report:
 [ ] Light + dark verified
 [ ] 320 dp width verified
 [ ] Accessibility labels present
-[ ] npm run typecheck passes
-[ ] npm run lint passes (0 warnings)
-[ ] npx expo-doctor passes
-[ ] Docs updated (PROJECT_STATE, CHANGELOG, SCREEN_SPEC)
+[ ] npm run verify passes (typecheck + lint with 0 warnings)
+[ ] npm run doctor passes (if deps/config changed)
+[ ] Authoritative docs updated only if required by AGENTS.md §6
 [ ] Report distinguishes real vs mocked vs blocked
 ```
 

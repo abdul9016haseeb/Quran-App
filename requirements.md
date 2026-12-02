@@ -20,8 +20,9 @@ Build a Tamil-first Quran app that feels calm, premium and trustworthy: readable
 Tamil, beautiful Arabic, correct prayer information, and (later) recitation and
 recitation feedback. The current milestone delivers the interface **plus verified
 offline Quran reading and search** from a bundled database (Tanzil Uthmani +
-QuranEnc `tamil_omar`). Prayer times, Qibla, audio and AI remain unimplemented
-and visibly labelled.
+QuranEnc `tamil_omar`), and **online per-verse recitation** streamed from
+AlQuran.cloud. Prayer times, Qibla and AI remain unimplemented and visibly
+labelled.
 
 ### 1.1 Audience
 
@@ -52,8 +53,9 @@ and visibly labelled.
 | Navigation | Typed React Navigation stack + four bottom tabs |
 | Theming | Token-based light/dark/system theme |
 | Typography | Bundled Tamil + Arabic fonts; adjustable reader font sizes |
-| Reading UI | Reading modes (both / Arabic / Tamil), per-ayah actions, audio dock (visual only) |
+| Reading UI | Reading modes (both / Arabic / Tamil), per-ayah actions, streaming per-verse recitation dock |
 | Offline data | Bundled SQLite database: 114 surahs, 6,236 ayahs, Arabic + Tamil, FTS5 search |
+| Recitation | Ayah-level streaming from AlQuran.cloud for seven verified reciters; online only, nothing downloaded |
 | Prayer UI | Today view, tomorrow preview, monthly table, location header, calculation note |
 | Qibla UI | Static compass, sample bearing, explicit sensor caveat |
 | State | Theme persisted; font sizes, reading mode, reciter and bookmarks in memory |
@@ -65,8 +67,9 @@ and visibly labelled.
 - Backend, API, cloud, auth, sync
 - Additional databases or persisted state beyond the bundled Quran database and
   the theme preference
-- Audio playback, audio files, downloads, background audio
-- Location, compass sensors, notifications, permissions
+- Audio downloads/offline caching, bundling of recitation files, background
+  playback, audio recording
+- Location, compass sensors, notifications, permissions (no microphone)
 - AI, speech recognition, Tajweed scoring, microphone
 - Store submission, signing, CI/CD, EAS configuration
 - Localisation beyond Tamil-first copy
@@ -124,8 +127,10 @@ Numbering is stable; use these IDs in tasks and reviews.
   into a misleading state.
 - **FR-33** Per-ayah actions include bookmark toggle and a share/copy affordance
   whose behaviour matches what it actually does.
-- **FR-34** A bottom audio dock shows reciter and playback controls but performs
-  no playback and says so.
+- **FR-34** A bottom audio dock plays the active verse from the selected
+  reciter's verified AlQuran.cloud edition, shows real position/duration and
+  previous/next controls, and reports stream failures instead of simulating
+  playback.
 - **FR-35** All ayahs of the selected surah render from the bundled database.
 - **FR-36** Opening the reader with an unknown surah id fails gracefully.
 
@@ -168,8 +173,10 @@ Numbering is stable; use these IDs in tasks and reviews.
 ### 3.9 Reciter picker
 
 - **FR-80** Lists reciters with name and style.
-- **FR-81** Selecting a reciter updates the in-memory preference.
-- **FR-82** Every entry is visibly marked as having no connected audio.
+- **FR-81** Selecting a reciter updates the in-memory preference and the
+  edition used by the reader's verse play buttons.
+- **FR-82** Reciters without a verified ayah-level edition (currently Saad
+  Al-Ghamdi) are visibly disabled and cannot be selected.
 
 ### 3.10 Settings
 
@@ -196,7 +203,8 @@ Numbering is stable; use these IDs in tasks and reviews.
 - **FR-110** States the current milestone and what is not implemented.
 - **FR-111** States the MIT licence and links the public repository URL.
 - **FR-112** Distinguishes app code (MIT), fonts (SIL OFL), Quran text (Tanzil
-  CC BY 3.0), translation (QuranEnc terms) and audio (not bundled).
+  CC BY 3.0), translation (QuranEnc terms) and streamed recitation (AlQuran.cloud,
+  not bundled).
 - **FR-113** Provides no invented credits, publisher names or permissions.
 
 ---
@@ -234,7 +242,10 @@ Numbering is stable; use these IDs in tasks and reviews.
   corrections require a cited reference and a database validation pass.
 - **CR-04** TNTJ Tamil translation is all rights reserved until written
   permission is on file.
-- **CR-05** No audio is bundled or linked until rights are documented.
+- **CR-05** Recitation audio is streamed per verse from AlQuran.cloud and is
+  never bundled, downloaded or cached. Its personal/educational terms are
+  documented in ADR-017; commercial distribution stays blocked until rights are
+  confirmed (`P-03`/`P-12`).
 - **CR-06** Prayer times must not be presented as authoritative until a method
   and location strategy are approved.
 - **CR-07** The app code is MIT-licensed by owner decision (19 Nov 2026). Do not
@@ -251,8 +262,8 @@ The milestone is complete when all of the following are true:
 1. All screens in §2.1 exist, are reachable, and match the green/white direction.
 2. Light, dark and system themes all render correctly.
 3. Tamil and Arabic text render with bundled fonts at small and large sizes.
-4. Mock content (prayer, Qibla, audio) is visibly labelled, and any DB fallback
-   is plainly marked as non-Quranic.
+4. Mock content (prayer, Qibla) is visibly labelled, streamed recitation names
+   its provider, and any DB fallback is plainly marked as non-Quranic.
 5. Prayer Times and Qibla are separate screens.
 6. Typecheck and lint pass with zero warnings.
 7. `npx expo-doctor` passes.

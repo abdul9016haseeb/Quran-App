@@ -15,6 +15,8 @@ interface AyahCardProps {
   bookmarked: boolean;
   active: boolean;
   playing: boolean;
+  buffering: boolean;
+  playDisabled: boolean;
   onToggleBookmark: () => void;
   onTogglePlay: () => void;
 }
@@ -27,6 +29,8 @@ function AyahCardComponent({
   bookmarked,
   active,
   playing,
+  buffering,
+  playDisabled,
   onToggleBookmark,
   onTogglePlay,
 }: AyahCardProps) {
@@ -36,22 +40,7 @@ function AyahCardComponent({
   const showTamil = readingMode === 'both' || readingMode === 'tamil';
 
   return (
-    <View
-      style={[
-        styles.card,
-        {
-          backgroundColor: active
-            ? theme.colors.surfaceAccent
-            : theme.colors.surface,
-          borderColor: active ? theme.colors.gold : theme.colors.border,
-          borderLeftWidth: active ? 3 : 1,
-          borderLeftColor: active ? theme.colors.gold : theme.colors.border,
-          borderRadius: theme.radii.lg,
-          padding: theme.spacing.lg,
-        },
-        theme.mode === 'dark' ? null : theme.shadows.card,
-      ]}
-    >
+    <View>
       <View style={styles.topRow}>
         <View
           style={{
@@ -59,14 +48,16 @@ function AyahCardComponent({
             height: 30,
             paddingHorizontal: 8,
             borderRadius: theme.radii.xs,
-            backgroundColor: theme.colors.primarySoft,
+            backgroundColor: active
+              ? theme.colors.goldSoft
+              : theme.colors.primarySoft,
             alignItems: 'center',
             justifyContent: 'center',
           }}
         >
           <AppText
             variant="label"
-            color={theme.colors.onPrimarySoft}
+            color={active ? theme.colors.goldText : theme.colors.onPrimarySoft}
             style={{ fontSize: 12 }}
           >
             {ayah.ayahNumber}
@@ -85,11 +76,28 @@ function AyahCardComponent({
           size={19}
         />
         <IconButton
-          name={playing ? 'pause-circle' : 'play-circle'}
-          label={playing ? 'இடைநிறுத்து' : 'வசனத்தை இயக்கு'}
+          name={
+            playDisabled
+              ? 'volume-mute-outline'
+              : buffering
+                ? 'hourglass-outline'
+                : playing
+                  ? 'pause-circle'
+                  : 'play-circle'
+          }
+          label={
+            playDisabled
+              ? 'இந்த ஓதுபவருக்கு ஒலி இல்லை'
+              : buffering
+                ? 'ஒலி ஏற்றப்படுகிறது'
+                : playing
+                  ? 'இடைநிறுத்து'
+                  : 'வசனத்தை இயக்கு'
+          }
           onPress={onTogglePlay}
           variant="plain"
           size={24}
+          disabled={playDisabled}
         />
       </View>
 
@@ -108,25 +116,17 @@ function AyahCardComponent({
       ) : null}
 
       {showTamil ? (
-        <View
+        <AppText
+          variant="readerTamil"
+          color={theme.colors.textSecondary}
           style={{
             marginTop: showArabic ? theme.spacing.md : theme.spacing.sm,
-            backgroundColor: active
-              ? theme.colors.surface
-              : theme.colors.surfaceMuted,
-            borderRadius: theme.radii.sm,
-            paddingHorizontal: theme.spacing.md,
-            paddingVertical: theme.spacing.sm,
+            fontSize: tamilFontSize,
+            lineHeight: tamilFontSize * 1.75,
           }}
         >
-          <AppText
-            variant="readerTamil"
-            color={theme.colors.textSecondary}
-            style={{ fontSize: tamilFontSize, lineHeight: tamilFontSize * 1.75 }}
-          >
-            {ayah.tamil}
-          </AppText>
-        </View>
+          {ayah.tamil}
+        </AppText>
       ) : null}
 
       {ayah.isPlaceholder ? (
@@ -150,14 +150,13 @@ export const AyahCard = React.memo(AyahCardComponent, (prev, next) => {
     prev.tamilFontSize === next.tamilFontSize &&
     prev.bookmarked === next.bookmarked &&
     prev.active === next.active &&
-    prev.playing === next.playing
+    prev.playing === next.playing &&
+    prev.buffering === next.buffering &&
+    prev.playDisabled === next.playDisabled
   );
 });
 
 const styles = StyleSheet.create({
-  card: {
-    borderWidth: 1,
-  },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',

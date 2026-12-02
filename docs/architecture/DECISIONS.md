@@ -175,6 +175,11 @@ by design.
 **Consequences.** The prototype is fully offline and private. Every one of these
 areas is an explicit pending decision below.
 
+**Partially superseded.** The "no audio engine / non-functional audio dock"
+clause is superseded by ADR-017 (2 Dec 2026), which adds online per-verse
+recitation. No backend, auth, sensor, notification or on-device AI scope is
+reopened by that change.
+
 ---
 
 ## ADR-009 — Preserve mockups; original TNTJ-style design is primary
@@ -302,6 +307,51 @@ future audio keep their own terms.
 
 ---
 
+## ADR-017 — Per-ayah recitation streamed from AlQuran.cloud
+
+- **Status:** Accepted (personal use); commercial release still gated by P-12
+- **user-approved:** yes (owner asked for "every verse to have audio of the imam", 2 Dec 2026)
+- **Date:** 2 Dec 2026
+
+**Decision.** Every verse plays **ayah-level** recitation streamed directly from
+the AlQuran.cloud CDN (`https://cdn.islamic.network/quran/audio/{bitrate}/{edition}/{globalAyah}.mp3`)
+through `expo-audio`. Nothing is bundled, downloaded or cached to disk, so the
+6,236-file, 1.9–3.1 GiB size problem does not arise. The global ayah index
+(1–6236) is derived at runtime from `src/data/canonicalSurahs.ts`, the same
+canonical table the reader uses, so there is no second ayah-count list to drift.
+
+Reciter → edition map (bitrates verified with ranged `206` responses):
+
+| Reciter | Edition | Bitrate |
+|---|---|---|
+| Mishary Rashid Alafasy (default) | `ar.alafasy` | 128 |
+| Abdul Basit Abdus Samad | `ar.abdulbasitmurattal` | 192 |
+| Abdul Rahman Al-Sudais | `ar.abdurrahmaansudais` | 192 |
+| Maher Al-Muaiqly | `ar.mahermuaiqly` | 128 |
+| Saud Al-Shuraim | `ar.saoodshuraym` | 64 |
+| Mahmoud Khalil Al-Husary | `ar.husary` | 128 |
+| Muhammad Siddiq Al-Minshawi | `ar.minshawi` | 128 |
+
+**Consequences.**
+
+- `audioSource.ts` is the single allow-list. Reciters absent from it (currently
+  Saad Al-Ghamdi, no verified ayah-level edition) are disabled in the picker and
+  their play controls are inert — never silently substituted with another
+  reciter's voice.
+- Playback is **foreground only**: the `expo-audio` config plugin is
+  configured with `recordAudioAndroid: false`, `microphonePermission: false`
+  and `enableBackgroundPlayback: false`, so the build requests no microphone
+  permission and registers no media foreground service.
+- Requires network at play time; no offline recitation. Offline text and search
+  remain unaffected.
+- Adding `expo-audio` is a native dependency: an `expo run:android` rebuild is
+  required before playback works.
+- Licence position: AlQuran.cloud/islamic.network permits streaming for personal
+  and educational use; redistribution and commercial terms are not settled.
+  `P-03` stays open for commercial distribution and is tracked with `P-12`.
+
+---
+
 ## Pending owner decisions
 
 Rows marked **RESOLVED** are settled and link to their ADR. Every other row is
@@ -312,7 +362,7 @@ carries `user-approved: no`.
 |---|---|---|---|
 | P-01 | Arabic Quran text edition and source | **RESOLVED (18 Nov 2026)** | Tanzil Uthmani (CC BY 3.0) adopted in ADR-012 |
 | P-02 | Tamil translation edition | **RESOLVED (18 Nov 2026)** | QuranEnc Omar Sharif adopted in ADR-013 |
-| P-03 | Recitation audio provider and rights | EveryAyah/Quran Foundation terms unverified; download rights unknown | Documented licence + coverage test |
+| P-03 | Recitation audio provider and rights | **PROVIDER RESOLVED (2 Dec 2026)** — AlQuran.cloud ayah-level streaming adopted (ADR-017). Commercial/redistribution terms remain unsettled | Written commercial terms, or a confirmed non-commercial release (P-12) |
 | P-04 | Backend: none vs Supabase vs Supabase + Node | No sync/accounts requirement confirmed; Quran Foundation OAuth needs a confidential client | Owner product decision |
 | P-05 | Accounts and cross-device sync | Not requested | Owner decision |
 | P-06 | Offline reading scope | **RESOLVED (18 Nov 2026)** | 100% offline text & translation in bundled SQLite (ADR-014) |

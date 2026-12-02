@@ -158,21 +158,31 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 2. All ayahs of the selected surah, read from the bundled SQLite database. If
    the database cannot be read, three non-Quranic fallback ayahs render with the
    sample badge **[FALLBACK]**.
-3. Each `AyahCard`:
+3. Verses render as a continuous reading column, with no per-verse card
+   background, border, shadow or rounded container. Each verse block has:
    - ayah number medallion,
    - Arabic text (Amiri, user size, RTL),
-   - Tamil text (Noto Sans Tamil, user size),
+   - Tamil text (Noto Sans Tamil, user size) directly below the Arabic,
    - sample badge when `isPlaceholder`,
-   - actions: play (visual), bookmark, copy/share (visual).
-4. Active ayah is highlighted when the audio dock targets it.
+   - actions: play (streams that verse), bookmark, copy/share (visual).
+   A hairline divider separates consecutive verses.
+4. The active ayah's number medallion turns gold and its play control becomes
+   pause when the audio dock targets it; it shows an hourglass while buffering
+   and a muted icon when the selected reciter has no verified edition.
 
-### Audio dock (visual only)
+### Audio dock (streaming)
 
-- Fixed at the bottom above the safe area.
-- Shows current surah + selected reciter.
-- Previous / play-pause / next controls update local component state.
-- Explicitly states audio is not connected.
-- **[NOT IMPLEMENTED]** No sound, no streaming, no downloads.
+- Fixed at the bottom above the safe area; appears once a verse has been
+  activated and disappears when closed.
+- Shows the active surah + verse, the selected reciter and `AlQuran.cloud`.
+- Previous / play-pause / next act on the real stream; previous and next wrap
+  within the surah, and finishing a verse continues with the next one.
+- Shows a live progress bar and `position / duration`, plus the line
+  "ஒலி: AlQuran.cloud (islamic.network)".
+- On failure the attribution line is replaced by the Tamil retry message; no
+  invented progress and no silent substitution of another reciter.
+- Audio is streamed per verse from the CDN: no download, no cache, no
+  background playback, no microphone permission.
 
 ### Behaviour
 
@@ -304,14 +314,19 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 ### Layout
 
 - Header "ஓதுபவர் தேர்வு", subtitle "வசன வாரியான ஒலி".
-- List of seven reciters with name and style.
+- List of eight reciters with name and style.
 - Selected row marked with a check.
-- Every row shows "ஒலி இன்னும் இணைக்கப்படவில்லை" / unavailable status.
+- Seven rows read "வசன வாரியான ஒலி தயார்"; Saad Al-Ghamdi reads
+  "சரிபார்க்கப்பட்ட ஒலி இல்லை", is dimmed and cannot be selected.
+- Footer states that verse audio streams live from AlQuran.cloud, is not saved
+  on the device, that personal/educational use is permitted and commercial
+  release needs a licence check.
 
 ### Behaviour
 
-- Selection updates `reciterId` in memory; reader dock reflects it.
-- No audio, URLs, downloads or autoplay.
+- Selection updates `reciterId` in memory; reader dock and verse play buttons
+  follow the new edition, and an active verse is reloaded from it.
+- Streams only on an explicit play tap: no autoplay on open.
 - Reciter names are public metadata only; no endorsement implied.
 
 ---
@@ -400,8 +415,10 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 | Unknown surah id | Fall back to first surah, never crash |
 | Quran DB unavailable | Reader shows non-Quranic fallback ayahs with the sample badge |
 | Juz/Page tabs | Explanatory empty state, no invented data |
-| Audio unavailable | Disabled-looking controls + explicit copy |
-| Missing network | Not applicable: no network is used |
+| Audio unavailable | Disabled play icon + "இந்த ஓதுபவருக்கு சரிபார்க்கப்பட்ட வசன ஒலி இல்லை" in the dock |
+| Audio stream fails | Dock replaces attribution with the Tamil retry message; text reading continues |
+| Offline while playing | Same retry message; no cached audio, no invented progress |
+| Placeholder ayahs | Sample badge retained; recitation still follows the verse number on screen |
 
 ---
 

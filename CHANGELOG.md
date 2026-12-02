@@ -10,6 +10,17 @@ internal milestones, not public releases.
 
 ### Changed
 
+- Reworked the surah reader's verse section into a continuous reading layout
+  (visual experiment): per-ayah card backgrounds, borders, shadows, rounded
+  containers and the Tamil translation's tinted box were removed, and a
+  hairline divider separates verses. Verse numbers, bookmark and playback
+  controls, active-ayah state, reading modes, font sizing and placeholder
+  disclosures are unchanged. No data, navigation or business logic changed.
+- Made the surah reader's verse divider slightly more visible: it now uses the
+  muted text colour at 35% opacity at twice the hairline thickness, instead of
+  the near-invisible `divider` token at one hairline. Spacing around each
+  divider (`theme.spacing.lg`) is unchanged, and no other component, data or
+  behaviour changed.
 - Reconciled documentation and in-app status copy with the bundled offline Quran
   database and the owner-confirmed MIT licence: `About`, `Settings`, `Home`,
   `Appearance`, `Bookmarks` and the reader footer no longer claim that Quran
@@ -22,9 +33,41 @@ internal milestones, not public releases.
 
 - Persist user theme preference ('system' | 'light' | 'dark') across app restarts using synchronous SQLite storage with zero flash of unstyled theme on launch.
 - Audio dock visibility and interaction: player card is now hidden by default, only appears when an ayah's audio play button is pressed, provides a clear cancel/close button, and fully resets the active playback session and screen layout on cancel.
+- Audio dock metadata: the "sample" caption and the fixed `0:36` / `0:18 / 0:48`
+  progress are gone; the dock reports the real clock and streamed duration,
+  and a failed stream shows the retry copy instead of pretending to play.
+
+### Documentation
+
+- `AGENTS.md`, `PROJECT_STATE.md`, `docs/development/WORKFLOW.md`,
+  `docs/development/TESTING.md` and `mockup/development_screenshots/README.md`
+  were condensed by the owner's Gemini editor. The recitation sections were then
+  reconciled on top of that revision: ADR-017 and the `P-03` row in
+  `docs/architecture/DECISIONS.md`, the capability/mock lists in
+  `PROJECT_STATE.md`, the dock and reciter copy in
+  `docs/development/SCREEN_SPEC.md`, and the audio scope, FR-34/FR-80–FR-82 and
+  CR-05 entries in `requirements.md`. No Git operations were performed.
 
 ### Added
 
+- Per-verse recitation: every ayah streams its own audio from the AlQuran.cloud
+  CDN through `expo-audio` (ADR-017). New `src/features/audio/audioSource.ts`
+  holds the verified reciter→edition map and derives the CDN's global ayah index
+  from `canonicalSurahs.ts`; new `src/features/audio/useAyahAudio.ts` reuses one
+  player for play/pause, previous/next, auto-advance through the surah,
+  buffering, and inline errors. `AudioDock` now shows real position, duration,
+  progress and attribution instead of fixed values; `AyahCard` reflects
+  buffering and disables playback for reciters without a verified edition; the
+  reciter picker drops its sample badge, disables Saad Al-Ghamdi, and states the
+  online/licensing position. `expo-audio` is configured with no microphone
+  permission and no background playback service, and nothing is downloaded or
+  cached.
+- UI visual verification workflow: `mockup/development_screenshots/` with
+  `latest/` and `history/` for real app captures, a local `README.md`, and an
+  `AGENTS.md` §7 section covering reference matching, comparison criteria,
+  capture commands and screenshot naming. No application UI or behaviour
+  changed. Current captures cover the Home tab, the surah reader in light and
+  dark mode, and the reader at 320 dp width.
 - Complete offline SQLite database (`assets/quran.db`) bundled into native assets:
   - Complete Tanzil Uthmani Arabic Quran text (all 114 Surahs, 6,236 Ayahs, CC BY 3.0 Tanzil Project).
   - Complete Tamil translation by Shaykh Omar Sharif ibn Abdussalam (`tamil_omar`, QuranEnc.com).
@@ -139,6 +182,9 @@ internal milestones, not public releases.
 - Home, Quran index, Reader (all three modes), Appearance (light/dark),
   Settings and Prayer Times render without crashing.
 - Screenshots captured under `/tmp/opencode/qa/` for the inspected screens.
+- Surah reader verse-layout experiment captured on the Android 14 emulator
+  (1080×2400) in light and dark mode and in both / Arabic / Tamil reading modes.
+  Before/after images are in `mockup/development_screenshots/`.
 
 ### Known limitations
 

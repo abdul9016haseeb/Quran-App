@@ -148,7 +148,7 @@ export function SettingsScreen() {
           <SettingRow
             icon="mic-outline"
             title="ஓதுபவர்"
-            subtitle="வசன வாரியான ஒலி (இன்னும் இல்லை)"
+            subtitle="வசன வாரியான ஒலி (இணையம் தேவை)"
             value={reciter.name}
             onPress={() => navigation.navigate('ReciterPicker')}
           />
