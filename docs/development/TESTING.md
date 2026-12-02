@@ -13,15 +13,17 @@ exists.
 
 | Check | Command | Pass condition |
 |---|---|---|
+| Fast gate (typecheck + lint) | `npm run verify` | exit 0, 0 errors/warnings |
 | TypeScript | `npm run typecheck` | exit 0, no errors |
 | ESLint | `npm run lint` | exit 0, 0 warnings |
-| Dependency/config health | `npm run doctor` | all checks pass |
+| Dependency/config health | `npm run doctor` | passes when online (dep/Expo config changes only) |
 | Android bundle | `npx expo export --platform android` | export completes |
 | Native build (when native deps change) | `npx expo run:android` | installs and launches |
 
 Notes
 
 - `npx expo lint` is unreliable in this environment; always use `npm run lint`.
+- `npm run doctor` runs `npx expo-doctor` (requires `registry.npmjs.org` network access) and is excluded from `npm run verify`.
 - `expo export` is a bundling smoke test, not a runtime test.
 - `npm audit` advisories are transitive toolchain issues; do not force-fix.
 

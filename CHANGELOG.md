@@ -33,9 +33,35 @@ internal milestones, not public releases.
 
 - Persist user theme preference ('system' | 'light' | 'dark') across app restarts using synchronous SQLite storage with zero flash of unstyled theme on launch.
 - Audio dock visibility and interaction: player card is now hidden by default, only appears when an ayah's audio play button is pressed, provides a clear cancel/close button, and fully resets the active playback session and screen layout on cancel.
+- Audio dock metadata: the "sample" caption and the fixed `0:36` / `0:18 / 0:48`
+  progress are gone; the dock reports the real clock and streamed duration,
+  and a failed stream shows the retry copy instead of pretending to play.
+
+### Documentation
+
+- `AGENTS.md`, `PROJECT_STATE.md`, `docs/development/WORKFLOW.md`,
+  `docs/development/TESTING.md` and `mockup/development_screenshots/README.md`
+  were condensed by the owner's Gemini editor. The recitation sections were then
+  reconciled on top of that revision: ADR-017 and the `P-03` row in
+  `docs/architecture/DECISIONS.md`, the capability/mock lists in
+  `PROJECT_STATE.md`, the dock and reciter copy in
+  `docs/development/SCREEN_SPEC.md`, and the audio scope, FR-34/FR-80–FR-82 and
+  CR-05 entries in `requirements.md`. No Git operations were performed.
 
 ### Added
 
+- Per-verse recitation: every ayah streams its own audio from the AlQuran.cloud
+  CDN through `expo-audio` (ADR-017). New `src/features/audio/audioSource.ts`
+  holds the verified reciter→edition map and derives the CDN's global ayah index
+  from `canonicalSurahs.ts`; new `src/features/audio/useAyahAudio.ts` reuses one
+  player for play/pause, previous/next, auto-advance through the surah,
+  buffering, and inline errors. `AudioDock` now shows real position, duration,
+  progress and attribution instead of fixed values; `AyahCard` reflects
+  buffering and disables playback for reciters without a verified edition; the
+  reciter picker drops its sample badge, disables Saad Al-Ghamdi, and states the
+  online/licensing position. `expo-audio` is configured with no microphone
+  permission and no background playback service, and nothing is downloaded or
+  cached.
 - UI visual verification workflow: `mockup/development_screenshots/` with
   `latest/` and `history/` for real app captures, a local `README.md`, and an
   `AGENTS.md` §7 section covering reference matching, comparison criteria,

@@ -1,7 +1,8 @@
 # Development Screenshots
 
 Real captures of the running Tamil Quran app, used for visual verification and
-before/after comparison. Read `AGENTS.md` §7 for the full workflow.
+before/after comparison. Read `../README.md` (`mockup/README.md`) for the full
+visual-reference mapping and workflow.
 
 These are **not** design mockups. Do not add generated, edited, upscaled or
 placeholder images here, and never treat a capture as proof that a screen was
@@ -64,11 +65,12 @@ adb exec-out screencap -p > mockup/development_screenshots/latest/home__light__1
 
 Target a specific device with `adb -s "$ADB_SERIAL"` when more than one is
 attached. Capture full-resolution PNG; do not crop, scale or annotate. If no
-emulator/device or automatic capture is available, follow the manual fallback in
-`AGENTS.md` §7.4 and state the limitation in the report.
+emulator/device or automatic capture is available, state the limitation and
+record device model, Android version, theme and screen manually.
 
 ## Reference screens
 
-Design references live in `../stitch_redesign/`; the screen-to-reference mapping
-is in `AGENTS.md` §7.3. Search, Bookmarks, Reciter picker and About have no
-reference screen, and the Surah reader only has typography guidance.
+Design references live in `../stitch_redesign/` and `../original/`; the
+screen-to-reference mapping is in `../README.md` (`mockup/README.md`). Search,
+Bookmarks, Reciter picker and About have no Stitch reference screen, and the
+Surah reader only has typography guidance.
