@@ -11,10 +11,9 @@ marked **[NOT IMPLEMENTED]**.
 Navigation contract: `src/navigation/types.ts`.
 Visual source: `mockup/original/` (primary), `mockup/stitch_redesign/` (secondary).
 
-**Status note (8 Dec 2026):** The list/reader performance pass, top-aligned
-auto-scroll and Repeat One behaviour described below are implemented in the
-working tree on `feature/surah-reader-screen` (HEAD `8ac6392`) but are
-**uncommitted and pending owner acceptance**.
+**Implementation status:** Current capabilities, active work, and owner
+acceptance are tracked in `PROJECT_STATE.md`; this document specifies screen
+behaviour only.
 
 ---
 
@@ -24,20 +23,30 @@ working tree on `feature/surah-reader-screen` (HEAD `8ac6392`) but are
 
 `App.tsx` → `src/app/AppRoot.tsx`
 
-1. Loads Amiri (regular/bold), Noto Sans Tamil (400/500/600/700) and Noto Serif
-   Tamil (400/600/700) through `expo-font`.
-2. While loading, shows a deep-green splash with the Arabic word القرآن, the
-   Tamil app name, and a gold spinner.
+1. Loads Amiri (regular/bold), Noto Sans Tamil (400/500/600/700), Noto Serif
+   Tamil (400/600/700) and the Ionicons font through `expo-font`, so icons are
+   available with the first rendered frame.
+2. Android shows one continuous branded launch state: `#0B5D3B` background, a
+   centred gold-ring emblem (`القرآن`) and a 22 dp gold spinner below it. The
+   native splash theme (`plugins/withBrandedSplash.js`) is followed by a matching
+   `FrameLayout` overlay in `MainActivity`, which the `BrandSplash` native
+   module dismisses with a 150 ms fade once Home has laid out. There is no
+   separate React loading screen or logo, so the emblem never blinks or shifts
+   between stages.
 3. Before the screens mount, a bootstrap step
    (`src/services/storage/quranDatabaseBootstrap.ts`) checks that `quran.db`
    contains the FTS5 search columns. A missing or outdated database is replaced
    with the bundled asset; an already-compatible database is not copied again,
    and `user_preferences.db` is left intact.
 4. Then mounts `SafeAreaProvider` → `PreferencesProvider` → `Suspense` →
-   `SQLiteProvider` (bundled `quran.db`) → `RootNavigator`.
+   `SQLiteProvider` (bundled `quran.db`) → `RootNavigator`. The overlay is
+   dismissed when `HomeScreen` reports its first non-zero layout; if font or
+   database startup fails, it is cleared immediately to show a plain Tamil
+   error/retry screen instead.
 
 **Rules:** no screen may render before fonts are ready. Do not add a second font
-loading path.
+loading path. The startup overlay is Android-only; other platforms show the plain
+`#0B5D3B` root until fonts and the database are ready.
 
 ### 0.2 Navigation
 
@@ -62,8 +71,9 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 - `PreferencesProvider` resolves `system | light | dark` using `useColorScheme`.
 - Every screen reads colours from `useAppTheme()`.
 - Status bar style is set per screen; dark mode uses light content.
-- The theme choice **is** persisted in `user_preferences.db`. Font sizes,
-  reading mode, reciter and bookmarks are session-only.
+- Theme, Arabic font size, Tamil font size, reading mode and selected reciter
+  are **persisted** in `user_preferences.db` and hydrated before the first screen
+  render. Bookmarks are session-only; reading position is not tracked yet.
 
 ### 0.4 Reusable primitives
 
@@ -110,7 +120,8 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 ### Behaviour
 
 - Theme toggle cycles the preference (system → light → dark → system) and saves
-  it to SQLite; the other preferences stay in memory.
+  it to SQLite. Reader settings changed elsewhere are also persisted; only
+  bookmarks remain session-only.
 - Pull-to-refresh is not implemented; a local `refreshed` flag drives a small
   visual acknowledgement only. **[MOCK]**
 - No network calls.
@@ -214,8 +225,13 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 
 ### Behaviour
 
+- Reading mode, font sizes and the selected reciter restore from the saved
+  preferences on launch.
 - Reading mode changes propagate from `PreferencesProvider` immediately.
 - Bookmark toggles write to in-memory state and appear in Bookmarks.
+- A footer note states that theme, reading mode, font size and reciter are saved
+  on the device, while bookmarks remain session-only. The disclosure-copy change
+  did not alter layout.
 - Unknown `surahId` falls back to the first surah rather than crashing.
 
 ### QA notes
@@ -371,8 +387,10 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 
 ### Behaviour
 
-- Selection updates `reciterId` in memory; reader dock and verse play buttons
-  follow the new edition, and an active verse is reloaded from it.
+- Selection updates `reciterId`, saves it on the device and restores it on the
+  next launch; the reader dock and verse play buttons follow the new edition,
+  and an active verse is reloaded from it. A saved id that is no longer offered
+  or has no verified ayah-level audio falls back to the default reciter.
 - Streams only on an explicit play tap: no autoplay on open.
 - Reciter names are public metadata only; no endorsement implied.
 
@@ -389,15 +407,18 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 - **Preferences group:** Language (Tamil primary), Reciter.
 - **Prayer group:** Prayer times, notifications (placeholder).
 - **About group:** About, reset preferences.
-- Footer: version, "no backend connected" note.
+- Footer: version, "no backend connected" note, and a disclosure that theme,
+  font size, reading mode and reciter are saved on the device while bookmarks
+  remain session-only.
 
 ### Behaviour
 
 - Appearance → `Appearance`; Reciter → `ReciterPicker`; About → `About`.
 - Reset restores theme/fonts/mode/reciter/initial bookmarks.
 - Notification row must not toggle anything real; label it as pending.
-- **[NOT IMPLEMENTED]** Language switching, accounts, sync. Only the theme is
-  stored; bookmarks and the remaining preferences are session-only.
+- **[NOT IMPLEMENTED]** Language switching, accounts, sync. Theme, font sizes,
+  reading mode and reciter are stored on the device; bookmarks remain
+  session-only.
 
 ---
 
@@ -414,13 +435,15 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 4. Tamil font size: minus/plus controls, 13–26.
 5. Reading mode: both / Arabic / Tamil.
 6. Live preview card using current settings.
-7. Note that the theme persists but sizes and mode reset on restart.
+7. Note that theme, font sizes and reading mode are saved and continue on the
+   next launch.
 
 ### Behaviour
 
 - All controls write to `PreferencesProvider`; changes are instant.
 - Values are clamped at the provider level, not just in the UI.
-- **[PARTIAL]** The theme is persisted; font sizes and reading mode are not.
+- Theme, font sizes and reading mode are persisted in `user_preferences.db` and
+  restored on launch. This disclosure-copy change did not alter layout.
 - **[NOT IMPLEMENTED]** Per-surah overrides and font family choice.
 
 ### QA notes
@@ -457,7 +480,7 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 
 | Situation | Required treatment |
 |---|---|
-| Fonts loading | Branded splash with spinner |
+| Startup (fonts/database) | Single branded native splash with emblem and gold spinner until Home lays out; a Tamil error + retry replaces it on failure |
 | No search results | Icon + "முடிவுகள் இல்லை" + suggestion |
 | No bookmarks | Icon + explanation that bookmarks are session-only |
 | Unknown surah id | Fall back to first surah, never crash |

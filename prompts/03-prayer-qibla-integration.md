@@ -95,7 +95,9 @@ Notifications (requires a separate approval), audio, AI, accounts, sync.
 - Prayer engine abstraction + settings UI.
 - Location provider with manual fallback.
 - Sensor-based Qibla with graceful degradation.
-- Updated `SCREEN_SPEC.md`, `PROJECT_STATE.md`, `CHANGELOG.md`.
+- Documentation handoff prepared per `docs/development/WORKFLOW.md` §9; do not
+  edit the four doc-sync-owned files directly. `CHANGELOG.md` only at
+  milestone/release (`AGENTS.md` §6).
 - A validation table of compared timings and known deviations.
 - Explicit statement of what remains unverified.
 

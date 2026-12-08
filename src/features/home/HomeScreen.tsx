@@ -12,6 +12,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAppTheme, usePreferences } from '../../app/providers/PreferencesProvider';
+import { useNotifyHomeReady } from '../../app/startupReadiness';
 import { AppText } from '../../components/ui/AppText';
 import { Card } from '../../components/ui/Card';
 import { IconButton, type IoniconName } from '../../components/ui/IconButton';
@@ -40,6 +41,7 @@ export function HomeScreen() {
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { resolvedMode, setThemePreference } = usePreferences();
   const [refreshed, setRefreshed] = useState(false);
+  const handleRootLayout = useNotifyHomeReady();
 
   const openSettingsTab = () =>
     navigation.navigate('MainTabs', { screen: 'Settings' });
@@ -49,7 +51,10 @@ export function HomeScreen() {
     navigation.navigate('MainTabs', { screen: 'Quran' });
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    <View
+      onLayout={handleRootLayout}
+      style={{ flex: 1, backgroundColor: theme.colors.background }}
+    >
       <StatusBar style="light" />
       <ScrollView
         contentContainerStyle={{ paddingBottom: theme.spacing.xxxl }}

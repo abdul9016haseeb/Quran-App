@@ -43,3 +43,7 @@ yarn-error.*
 # Raw dataset cache
 scripts/data/
 
+# Python bytecode
+__pycache__/
+*.pyc
+

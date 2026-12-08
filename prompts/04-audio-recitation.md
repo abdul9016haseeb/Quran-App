@@ -92,7 +92,9 @@ Word-by-word timing unless verified timing data exists. AI, accounts, sync.
 - Audio source module with licence/attribution reference.
 - Playback provider/hook and UI integration.
 - Download manager (if approved).
-- Updated `SCREEN_SPEC.md`, `PROJECT_STATE.md`, `CHANGELOG.md`.
+- Documentation handoff prepared per `docs/development/WORKFLOW.md` §9; do not
+  edit the four doc-sync-owned files directly. `CHANGELOG.md` only at
+  milestone/release (`AGENTS.md` §6).
 - A test log covering the scenarios above and any failures.
 
 ---

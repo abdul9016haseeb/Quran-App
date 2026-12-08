@@ -4,8 +4,11 @@
 **Applies to:** Phase 0 UI + Phase 1 offline Quran content
 
 There is no committed automated test suite or CI yet (`K-08`). A 5/5 ad-hoc
-pure-logic check for the playback-state helpers was run for the uncommitted
-reader/audio change on 8 Dec 2026, but that harness is not in the repository.
+pure-logic check for the playback-state helpers was run for the reader/audio
+change (`7868558`) on 8 Dec 2026, but that harness is not in the repository.
+Two further ad-hoc harnesses for the settings-persistence schema and storage
+(14/14 and 5/5) were run for Task 1 on 8 Dec 2026; they are also not in the
+repository (see §14).
 This document defines the manual and tooling checks that gate a change, plus
 the test plan for the data layer that now exists.
 
@@ -54,7 +57,7 @@ Run after any navigation, theme or component change.
 
 | # | Step | Expected |
 |---|---|---|
-| 1 | Cold launch | Branded splash, then Home; no white flash after fonts load |
+| 1 | Cold launch | One continuous branded splash (emblem + spinner) until Home lays out, then a 150 ms fade; no white flash or logo re-render |
 | 2 | Home | Hero, continue card, next prayer, quick actions visible |
 | 3 | Theme toggle from Home | Light/dark switches without restart; contrast holds |
 | 4 | Quick action: Search | Search screen opens, back returns to Home |
@@ -130,7 +133,7 @@ These verify that real scripture is intact and that mock UI is still labelled.
 - Theme toggle: no full-screen remount flash.
 - Memory: no unbounded growth after visiting all screens repeatedly.
 
-**Measured 8 December 2026 (CPH2179, dev mode, uncommitted work):**
+**Measured 8 December 2026 (CPH2179, dev mode, reader/audio change `7868558`):**
 
 - Quran tab switch 95th percentile 17 ms (previously 61 ms).
 - 114-surah fast scroll: 11.25% jank with zero blank rows.
@@ -141,7 +144,8 @@ These are dev-mode measurements, not release-APK figures. The release timing
 comparison, live-device final-ayah completion boundary and reciter switching
 with Repeat One ON remain unverified.
 
-Record numbers in `PROJECT_STATE.md` when measured. Do not claim 60 fps without
+Record numbers in this section. Summarise the outcome in `PROJECT_STATE.md` and
+link here; do not duplicate the measurements. Do not claim 60 fps without
 measurement.
 
 ---
@@ -164,7 +168,7 @@ Now that the Phase 1 data layer exists:
    - reader renders both scripts and respects mode/size props,
    - placeholder badge appears when `isPlaceholder`,
    - empty states.
-4. **E2E** (Maestro or Detox) for the 20-step smoke test above.
+4. **E2E** (Maestro or Detox) for the manual smoke matrix in §3.
 5. **Accessibility** checks in CI where tooling permits.
 
 Testing libraries must be added with owner approval and SDK-compatible versions.
@@ -287,11 +291,13 @@ stability after relaunch was observed.
 
 ---
 
-## 13. Reader performance, auto-scroll and Repeat One (8 December 2026, uncommitted)
+## 13. Reader performance, auto-scroll and Repeat One (8 December 2026)
 
-Branch `feature/surah-reader-screen` (HEAD `8ac6392`). These changes are
-**uncommitted and pending owner acceptance**; do not treat them as released
-behaviour.
+Feature commit `7868558`; documentation commit `5dc7e2f`. **Implemented** and
+**Verified** statically. **Device verified** on CPH2179 (dev mode) as reported by
+the build agent; not re-observed during this documentation audit. **Owner
+accepted:** not recorded (see `PROJECT_STATE.md` §4). Performance measurements
+are in §7; do not duplicate them here.
 
 ### Static checks
 
@@ -303,22 +309,125 @@ behaviour.
 
 ### Device checks — CPH2179, dev mode [Reported]
 
-1. Quran tab switch: 95th percentile 17 ms, down from 61 ms.
-2. 114-surah fast scroll: 11.25% jank with zero blank rows.
-3. Al-Baqarah with audio active: scroll jank reduced from 47.54% (5 slow draw
-   commands) to 30.71% (0 slow draw commands); zero blank gaps during fast
-   multi-fling.
-4. Top-aligned auto-scroll verified on Al-Baqarah and Al-Ikhlaas: each newly
+1. Performance: see §7 for tab-switch, fast-scroll, and audio-active jank
+   measurements; zero blank rows/gaps were observed.
+2. Top-aligned auto-scroll verified on Al-Baqarah and Al-Ikhlaas: each newly
    playing or resumed ayah aligns below `ScreenHeader`; manual scrolling works
    between transitions; paused playback scrolls freely.
-5. Repeat One ON repeats 112:1 across completion cycles.
-6. Repeat One disabled mid-ayah finishes 112:1 and advances cleanly to 112:2
+3. Repeat One ON repeats 112:1 across completion cycles.
+4. Repeat One disabled mid-ayah finishes 112:1 and advances cleanly to 112:2
    with top alignment.
 
 ### Not verified
 
-- Release-APK timing comparison (all performance figures above are dev mode).
+- Release-APK timing comparison (all performance figures in §7 are dev mode).
 - Live-device final-ayah completion boundary with Repeat One off and on.
 - Reciter switching while Repeat One is ON.
 - iOS or any device other than CPH2179.
 - No committed automated regression test covers these behaviours yet (`K-08`).
+
+---
+
+## 14. Settings persistence (Task 1, 8 December 2026)
+
+Branch `feature/surah-reader-screen`, HEAD `1314506`; uncommitted working-tree
+changes. **Implemented** and statically **Verified**. **Device verified:** not
+run. **Owner accepted:** not recorded (see `PROJECT_STATE.md` §4).
+
+### Scope under test
+
+Five settings persist in the existing `user_preferences.db` `preferences` table:
+`theme_preference` (system/light/dark), `arabic_font_size` (22–46, default 30),
+`tamil_font_size` (13–26, default 17), `reading_mode` (both/arabic/tamil, default
+both) and `reciter_id` (default `alafasy`). Validation and defaults live in the
+native-free `src/services/storage/preferenceSchema.ts`; I/O lives in
+`preferencesStorage.ts`; hydration is a single synchronous read in
+`PreferencesProvider`'s first render. Bookmarks and reading position remain
+session-only.
+
+### Commands and results
+
+| Check | Command | Result |
+|---|---|---|
+| Fast gate | `npm run verify` (`tsc --noEmit` + `eslint .`) | exit 0 |
+| Whitespace / diff integrity | `git diff --check` | exit 0 |
+| Metro Android dev bundle | `index.bundle` for android requested from Metro | HTTP 200, 5,898,240 bytes; new module included |
+| Preference validation harness | ad-hoc Node harness against the compiled `preferenceSchema.ts` | 14/14 checks passed |
+| Storage round-trip harness | ad-hoc Node harness using `node:sqlite` with the same SQL statements as `preferencesStorage.ts` | 5/5 checks passed |
+
+### Preference validation harness — 14/14
+
+Covered: defaults on empty storage; valid restore; unknown theme; Arabic sizes
+30 and 40 restore; out-of-range clamping; corrupt numeric fallback; rounding;
+unknown reading mode; blank reciter id; reciter kept/rejected; default reciter;
+font clamping.
+
+### Storage round-trip harness — 5/5
+
+Covered: saved values survive a reopened connection; repeated saves replace in
+place; theme-only installs upgrade and receive defaults; corrupt values rejected
+on read; reset returns first-install defaults.
+
+### Device testing
+
+None completed. An Android 14 emulator (`sdk_gphone64_x86_64`, package
+`com.tamilquran.app`) was briefly attached and then disconnected; it was not
+relaunched by instruction. Device details: Android 14 emulator,
+`sdk_gphone64_x86_64`, Metro dev bundle. No physical device and no iOS check.
+
+### Not verified
+
+- Device restart tests A–E were not run: reciter persistence plus playback using
+  the restored reciter; Arabic size 30 and 40 across restarts; other settings
+  across restarts; first-install defaults; hydration flicker and cross-screen
+  consistency.
+- iOS and any physical device.
+- There is still no committed automated test suite or CI (`K-08`); both
+  harnesses are ad-hoc and are not in the repository.
+
+---
+
+## 15. Branded icon and continuous startup splash (8 December 2026)
+
+Branch `feature/surah-reader-screen`, HEAD `8314b49`; uncommitted working-tree
+changes. **Implemented**, statically **Verified**, owner-reported **Device
+verified**, and **Owner accepted** (see `PROJECT_STATE.md` §4).
+
+### Scope under test
+
+- Branded `assets/*.png` launcher, adaptive (foreground/background/monochrome)
+  and favicon artwork, Android `mipmap-*` launcher icons and
+  `drawable-*/splashscreen_logo.png` (green `#0B5D3B` + gold `#C5A059` emblem).
+- `plugins/withBrandedSplash.js` and `app.json`: `#0B5D3B` splash background,
+  `@drawable/branded_splash` for API <31, and `windowSplashScreen*` values for
+  API 31+.
+- Native `MainActivity` overlay (288 dp emblem, 22 dp gold spinner, `topMargin`
+  116 dp, fading in after 180 ms) and `BrandSplashModule.hide()`.
+- JS handoff: `src/app/brandSplash.ts`, `src/app/startupReadiness.ts`,
+  `HomeScreen` `onLayout`, and `Ionicons.font` in the `useFonts()` map.
+
+### Commands and results
+
+| Check | Command | Result |
+|---|---|---|
+| Fast gate | `npm run verify` (`tsc --noEmit` + `eslint .`) | exit 0, 0 errors/warnings |
+| Whitespace / diff integrity | `git diff --check` | exit 0 |
+| Kotlin compile | `cd android && ./gradlew :app:compileDebugKotlin --offline` | `BUILD SUCCESSFUL in 39s` |
+
+### Device testing [Owner-reported]
+
+Owner confirmed "verified in my phone": physical Oppo A15s, Android 10 (API 29).
+The owner treats the launch sequence, splash-to-Home handoff and icon rendering
+as checked on that phone; no CLI/adb capture was taken.
+
+### Not verified
+
+- No emulator run was executed from the CLI after the final edit.
+- Android 12+ (API 31+) `windowSplashScreen*` rendering, because the test phone
+  runs API 29.
+- iOS and web launch behaviour.
+- Re-running `npx expo prebuild` regenerates `android/` and would drop the manual
+  `BrandSplashModule.kt`, `MainApplication.kt` registration and `MainActivity`
+  overlay; that preservation step is not automated yet.
+- No committed automated test covers startup handoff or splash dismissal
+  (`K-08`).
