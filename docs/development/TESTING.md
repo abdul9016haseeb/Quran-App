@@ -6,6 +6,9 @@
 There is no committed automated test suite or CI yet (`K-08`). A 5/5 ad-hoc
 pure-logic check for the playback-state helpers was run for the reader/audio
 change (`7868558`) on 8 Dec 2026, but that harness is not in the repository.
+Two further ad-hoc harnesses for the settings-persistence schema and storage
+(14/14 and 5/5) were run for Task 1 on 8 Dec 2026; they are also not in the
+repository (see §14).
 This document defines the manual and tooling checks that gate a change, plus
 the test plan for the data layer that now exists.
 
@@ -322,3 +325,62 @@ are in §7; do not duplicate them here.
 - Reciter switching while Repeat One is ON.
 - iOS or any device other than CPH2179.
 - No committed automated regression test covers these behaviours yet (`K-08`).
+
+---
+
+## 14. Settings persistence (Task 1, 8 December 2026)
+
+Branch `feature/surah-reader-screen`, HEAD `1314506`; uncommitted working-tree
+changes. **Implemented** and statically **Verified**. **Device verified:** not
+run. **Owner accepted:** not recorded (see `PROJECT_STATE.md` §4).
+
+### Scope under test
+
+Five settings persist in the existing `user_preferences.db` `preferences` table:
+`theme_preference` (system/light/dark), `arabic_font_size` (22–46, default 30),
+`tamil_font_size` (13–26, default 17), `reading_mode` (both/arabic/tamil, default
+both) and `reciter_id` (default `alafasy`). Validation and defaults live in the
+native-free `src/services/storage/preferenceSchema.ts`; I/O lives in
+`preferencesStorage.ts`; hydration is a single synchronous read in
+`PreferencesProvider`'s first render. Bookmarks and reading position remain
+session-only.
+
+### Commands and results
+
+| Check | Command | Result |
+|---|---|---|
+| Fast gate | `npm run verify` (`tsc --noEmit` + `eslint .`) | exit 0 |
+| Whitespace / diff integrity | `git diff --check` | exit 0 |
+| Metro Android dev bundle | `index.bundle` for android requested from Metro | HTTP 200, 5,898,240 bytes; new module included |
+| Preference validation harness | ad-hoc Node harness against the compiled `preferenceSchema.ts` | 14/14 checks passed |
+| Storage round-trip harness | ad-hoc Node harness using `node:sqlite` with the same SQL statements as `preferencesStorage.ts` | 5/5 checks passed |
+
+### Preference validation harness — 14/14
+
+Covered: defaults on empty storage; valid restore; unknown theme; Arabic sizes
+30 and 40 restore; out-of-range clamping; corrupt numeric fallback; rounding;
+unknown reading mode; blank reciter id; reciter kept/rejected; default reciter;
+font clamping.
+
+### Storage round-trip harness — 5/5
+
+Covered: saved values survive a reopened connection; repeated saves replace in
+place; theme-only installs upgrade and receive defaults; corrupt values rejected
+on read; reset returns first-install defaults.
+
+### Device testing
+
+None completed. An Android 14 emulator (`sdk_gphone64_x86_64`, package
+`com.tamilquran.app`) was briefly attached and then disconnected; it was not
+relaunched by instruction. Device details: Android 14 emulator,
+`sdk_gphone64_x86_64`, Metro dev bundle. No physical device and no iOS check.
+
+### Not verified
+
+- Device restart tests A–E were not run: reciter persistence plus playback using
+  the restored reciter; Arabic size 30 and 40 across restarts; other settings
+  across restarts; first-install defaults; hydration flicker and cross-screen
+  consistency.
+- iOS and any physical device.
+- There is still no committed automated test suite or CI (`K-08`); both
+  harnesses are ad-hoc and are not in the repository.

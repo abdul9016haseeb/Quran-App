@@ -58,7 +58,7 @@ labelled.
 | Recitation | Ayah-level streaming from AlQuran.cloud for seven verified reciters; online only, nothing downloaded |
 | Prayer UI | Today view, tomorrow preview, monthly table, location header, calculation note |
 | Qibla UI | Static compass, sample bearing, explicit sensor caveat |
-| State | Theme persisted; font sizes, reading mode, reciter and bookmarks in memory |
+| State | Theme, font sizes, reading mode and reciter persisted on device; bookmarks in memory |
 | Documentation | Architecture, decisions, workflow, prompts, state tracking |
 | Quality | Typecheck, lint, doctor, Android bundle, emulator run |
 
@@ -66,7 +66,8 @@ labelled.
 
 - Backend, API, cloud, auth, sync
 - Additional databases or persisted state beyond the bundled Quran database and
-  the theme preference
+  the on-device settings store (`user_preferences.db`: theme, font sizes,
+  reading mode, reciter)
 - Audio downloads/offline caching, bundling of recitation files, background
   playback, audio recording
 - Location, compass sensors, notifications, permissions (no microphone)
@@ -189,8 +190,9 @@ Numbering is stable; use these IDs in tasks and reviews.
 ### 3.9 Reciter picker
 
 - **FR-80** Lists reciters with name and style.
-- **FR-81** Selecting a reciter updates the in-memory preference and the
-  edition used by the reader's verse play buttons.
+- **FR-81** Selecting a reciter updates the preference, which is saved on the
+  device and restored on the next launch, and the edition used by the reader's
+  verse play buttons.
 - **FR-82** Reciters without a verified ayah-level edition (currently Saad
   Al-Ghamdi) are visibly disabled and cannot be selected.
 
@@ -199,10 +201,14 @@ Numbering is stable; use these IDs in tasks and reviews.
 - **FR-90** Appearance row opens the Appearance screen.
 - **FR-91** Reciter row opens the picker.
 - **FR-92** Language, notifications, about and reset rows behave honestly:
-  either navigate, change in-memory state, or explain that they are pending.
+  either navigate, change the stored preference, or explain that they are
+  pending.
 - **FR-93** Reset restores theme, font sizes, reading mode, reciter and initial
-  bookmarks.
-- **FR-94** No row pretends to persist or sync.
+  bookmarks, and clears the saved settings so the next launch starts from the
+  documented defaults.
+- **FR-94** No row claims persistence or sync that does not exist: theme, font
+  sizes, reading mode and reciter are saved on the device, while bookmarks and
+  reading position remain session-only.
 
 ### 3.11 Appearance
 
@@ -211,8 +217,8 @@ Numbering is stable; use these IDs in tasks and reviews.
 - **FR-102** Tamil font size slider within 13–26.
 - **FR-103** Reading mode selector: both / Arabic only / Tamil only.
 - **FR-104** A live preview reflects all four settings.
-- **FR-105** The theme choice survives an app restart; font sizes and reading
-  mode are session-only (documented in the UI).
+- **FR-105** Theme, font sizes and reading mode survive an app restart
+  (documented in the UI).
 
 ### 3.12 About
 
@@ -292,7 +298,8 @@ The milestone is complete when all of the following are true:
 10. No backend, sensor or AI code has been added, and no audio is downloaded,
     cached or bundled; recitation streams per verse from AlQuran.cloud only
     after an explicit play tap. The only storage is the approved Quran database
-    and the theme preference.
+    and the on-device settings store (`user_preferences.db`: theme, font sizes,
+    reading mode, reciter); bookmarks and reading position are not persisted.
 
 ---
 

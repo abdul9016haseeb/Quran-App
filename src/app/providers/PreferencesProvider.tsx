@@ -8,10 +8,26 @@ import React, {
 import { useColorScheme } from 'react-native';
 
 import { INITIAL_BOOKMARKS } from '../../data/mock/bookmarks';
-import { DEFAULT_RECITER_ID } from '../../data/mock/reciters';
+import { DEFAULT_RECITER_ID, MOCK_RECITERS } from '../../data/mock/reciters';
 import {
-  clearStoredThemePreference,
-  loadStoredThemePreference,
+  ARABIC_FONT_SIZE_MAX,
+  ARABIC_FONT_SIZE_MIN,
+  DEFAULT_ARABIC_FONT_SIZE,
+  DEFAULT_READING_MODE,
+  DEFAULT_TAMIL_FONT_SIZE,
+  TAMIL_FONT_SIZE_MAX,
+  TAMIL_FONT_SIZE_MIN,
+  clampFontSize,
+  resolveReciterId,
+  type ThemePreference,
+} from '../../services/storage/preferenceSchema';
+import {
+  clearStoredPreferences,
+  loadStoredPreferences,
+  saveStoredArabicFontSize,
+  saveStoredReadingMode,
+  saveStoredReciterId,
+  saveStoredTamilFontSize,
   saveStoredThemePreference,
 } from '../../services/storage/preferencesStorage';
 import type { Bookmark, ReadingMode } from '../../types/content';
@@ -21,7 +37,7 @@ import {
   type ResolvedThemeMode,
 } from '../../theme/tokens';
 
-export type ThemePreference = 'system' | 'light' | 'dark';
+export type { ThemePreference };
 
 interface Preferences {
   themePreference: ThemePreference;
@@ -43,11 +59,6 @@ interface Preferences {
   resetPreferences: () => void;
 }
 
-const ARABIC_MIN = 22;
-const ARABIC_MAX = 46;
-const TAMIL_MIN = 13;
-const TAMIL_MAX = 26;
-
 const PreferencesContext = createContext<Preferences | null>(null);
 
 export function PreferencesProvider({
@@ -56,13 +67,30 @@ export function PreferencesProvider({
   children: React.ReactNode;
 }) {
   const systemScheme = useColorScheme();
+  // Hydrate every persisted preference in one synchronous read before the
+  // first render, so saved values are used immediately and defaults are never
+  // rendered and then replaced.
+  const [storedPreferences] = useState(() => loadStoredPreferences());
+
   const [themePreference, setThemePreferenceState] = useState<ThemePreference>(
-    () => loadStoredThemePreference(),
+    storedPreferences.themePreference,
   );
-  const [arabicFontSize, setArabicFontSizeState] = useState(30);
-  const [tamilFontSize, setTamilFontSizeState] = useState(17);
-  const [readingMode, setReadingMode] = useState<ReadingMode>('both');
-  const [reciterId, setReciterId] = useState(DEFAULT_RECITER_ID);
+  const [arabicFontSize, setArabicFontSizeState] = useState(
+    storedPreferences.arabicFontSize,
+  );
+  const [tamilFontSize, setTamilFontSizeState] = useState(
+    storedPreferences.tamilFontSize,
+  );
+  const [readingMode, setReadingModeState] = useState<ReadingMode>(
+    storedPreferences.readingMode,
+  );
+  const [reciterId, setReciterIdState] = useState(() =>
+    resolveReciterId(
+      storedPreferences.reciterId,
+      MOCK_RECITERS,
+      DEFAULT_RECITER_ID,
+    ),
+  );
   const [bookmarks, setBookmarks] = useState<Bookmark[]>(INITIAL_BOOKMARKS);
 
   const resolvedMode: ResolvedThemeMode =
@@ -80,11 +108,26 @@ export function PreferencesProvider({
   }, []);
 
   const setArabicFontSize = useCallback((value: number) => {
-    setArabicFontSizeState(Math.min(ARABIC_MAX, Math.max(ARABIC_MIN, value)));
+    const next = clampFontSize(value, ARABIC_FONT_SIZE_MIN, ARABIC_FONT_SIZE_MAX);
+    setArabicFontSizeState(next);
+    saveStoredArabicFontSize(next);
   }, []);
 
   const setTamilFontSize = useCallback((value: number) => {
-    setTamilFontSizeState(Math.min(TAMIL_MAX, Math.max(TAMIL_MIN, value)));
+    const next = clampFontSize(value, TAMIL_FONT_SIZE_MIN, TAMIL_FONT_SIZE_MAX);
+    setTamilFontSizeState(next);
+    saveStoredTamilFontSize(next);
+  }, []);
+
+  const setReadingMode = useCallback((value: ReadingMode) => {
+    setReadingModeState(value);
+    saveStoredReadingMode(value);
+  }, []);
+
+  const setReciterId = useCallback((value: string) => {
+    const next = resolveReciterId(value, MOCK_RECITERS, DEFAULT_RECITER_ID);
+    setReciterIdState(next);
+    saveStoredReciterId(next);
   }, []);
 
   const isBookmarked = useCallback(
@@ -111,12 +154,12 @@ export function PreferencesProvider({
 
   const resetPreferences = useCallback(() => {
     setThemePreferenceState('system');
-    clearStoredThemePreference();
-    setArabicFontSizeState(30);
-    setTamilFontSizeState(17);
-    setReadingMode('both');
-    setReciterId(DEFAULT_RECITER_ID);
+    setArabicFontSizeState(DEFAULT_ARABIC_FONT_SIZE);
+    setTamilFontSizeState(DEFAULT_TAMIL_FONT_SIZE);
+    setReadingModeState(DEFAULT_READING_MODE);
+    setReciterIdState(DEFAULT_RECITER_ID);
     setBookmarks(INITIAL_BOOKMARKS);
+    clearStoredPreferences();
   }, []);
 
   const value = useMemo<Preferences>(
@@ -152,6 +195,7 @@ export function PreferencesProvider({
       setArabicFontSize,
       setTamilFontSize,
       setReadingMode,
+      setReciterId,
       isBookmarked,
       toggleBookmark,
       removeBookmark,

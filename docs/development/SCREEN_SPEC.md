@@ -61,8 +61,9 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 - `PreferencesProvider` resolves `system | light | dark` using `useColorScheme`.
 - Every screen reads colours from `useAppTheme()`.
 - Status bar style is set per screen; dark mode uses light content.
-- The theme choice **is** persisted in `user_preferences.db`. Font sizes,
-  reading mode, reciter and bookmarks are session-only.
+- Theme, Arabic font size, Tamil font size, reading mode and selected reciter
+  are **persisted** in `user_preferences.db` and hydrated before the first screen
+  render. Bookmarks are session-only; reading position is not tracked yet.
 
 ### 0.4 Reusable primitives
 
@@ -109,7 +110,8 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 ### Behaviour
 
 - Theme toggle cycles the preference (system → light → dark → system) and saves
-  it to SQLite; the other preferences stay in memory.
+  it to SQLite. Reader settings changed elsewhere are also persisted; only
+  bookmarks remain session-only.
 - Pull-to-refresh is not implemented; a local `refreshed` flag drives a small
   visual acknowledgement only. **[MOCK]**
 - No network calls.
@@ -213,8 +215,13 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 
 ### Behaviour
 
+- Reading mode, font sizes and the selected reciter restore from the saved
+  preferences on launch.
 - Reading mode changes propagate from `PreferencesProvider` immediately.
 - Bookmark toggles write to in-memory state and appear in Bookmarks.
+- A footer note states that theme, reading mode, font size and reciter are saved
+  on the device, while bookmarks remain session-only. The disclosure-copy change
+  did not alter layout.
 - Unknown `surahId` falls back to the first surah rather than crashing.
 
 ### QA notes
@@ -370,8 +377,10 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 
 ### Behaviour
 
-- Selection updates `reciterId` in memory; reader dock and verse play buttons
-  follow the new edition, and an active verse is reloaded from it.
+- Selection updates `reciterId`, saves it on the device and restores it on the
+  next launch; the reader dock and verse play buttons follow the new edition,
+  and an active verse is reloaded from it. A saved id that is no longer offered
+  or has no verified ayah-level audio falls back to the default reciter.
 - Streams only on an explicit play tap: no autoplay on open.
 - Reciter names are public metadata only; no endorsement implied.
 
@@ -388,15 +397,18 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 - **Preferences group:** Language (Tamil primary), Reciter.
 - **Prayer group:** Prayer times, notifications (placeholder).
 - **About group:** About, reset preferences.
-- Footer: version, "no backend connected" note.
+- Footer: version, "no backend connected" note, and a disclosure that theme,
+  font size, reading mode and reciter are saved on the device while bookmarks
+  remain session-only.
 
 ### Behaviour
 
 - Appearance → `Appearance`; Reciter → `ReciterPicker`; About → `About`.
 - Reset restores theme/fonts/mode/reciter/initial bookmarks.
 - Notification row must not toggle anything real; label it as pending.
-- **[NOT IMPLEMENTED]** Language switching, accounts, sync. Only the theme is
-  stored; bookmarks and the remaining preferences are session-only.
+- **[NOT IMPLEMENTED]** Language switching, accounts, sync. Theme, font sizes,
+  reading mode and reciter are stored on the device; bookmarks remain
+  session-only.
 
 ---
 
@@ -413,13 +425,15 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 4. Tamil font size: minus/plus controls, 13–26.
 5. Reading mode: both / Arabic / Tamil.
 6. Live preview card using current settings.
-7. Note that the theme persists but sizes and mode reset on restart.
+7. Note that theme, font sizes and reading mode are saved and continue on the
+   next launch.
 
 ### Behaviour
 
 - All controls write to `PreferencesProvider`; changes are instant.
 - Values are clamped at the provider level, not just in the UI.
-- **[PARTIAL]** The theme is persisted; font sizes and reading mode are not.
+- Theme, font sizes and reading mode are persisted in `user_preferences.db` and
+  restored on launch. This disclosure-copy change did not alter layout.
 - **[NOT IMPLEMENTED]** Per-surah overrides and font family choice.
 
 ### QA notes
