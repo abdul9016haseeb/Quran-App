@@ -83,7 +83,9 @@ Shipping user-facing scoring. Tajweed grading claims. Accounts, sync, analytics.
 - Test set description and labelling method.
 - Results table with device, model, latency, memory and error rates.
 - A written recommendation with confidence and caveats.
-- Updated `PROJECT_STATE.md` and `CHANGELOG.md`.
+- Documentation handoff prepared per `docs/development/WORKFLOW.md` §9; do not
+  edit the four doc-sync-owned files directly. `CHANGELOG.md` only at
+  milestone/release (`AGENTS.md` §6).
 - No user-facing feature until the owner approves based on the results.
 
 ---

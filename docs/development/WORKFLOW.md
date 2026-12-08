@@ -185,7 +185,7 @@ ABIs in one file.
 
 ```text
 understand → change in scope → npm run verify → (if UI requested: run on device)
-   → update authoritative docs only if needed → report
+   → prepare documentation handoff only if needed → report
 ```
 
 1. **Understand** the existing pattern before adding a new one. Reuse
@@ -197,9 +197,10 @@ understand → change in scope → npm run verify → (if UI requested: run on d
    visit touched screens in light, dark, and ~320 dp width per `mockup/README.md`.
    Do not run the emulator for pure-logic, copy, or docs changes, and never
    launch it unprompted.
-5. **Update docs minimally (`AGENTS.md` §6):** update `SCREEN_SPEC.md` only if
-   visible behaviour changed, `PROJECT_STATE.md` only if capabilities/blockers
-   changed, and `CHANGELOG.md` only at milestones/releases.
+5. **Documentation handoff (`AGENTS.md` §6 and §9 below):** if behaviour,
+   requirements, verification evidence, or status changed, prepare a handoff for
+   `doc-sync`. Do not directly edit the four doc-sync-owned files during feature
+   work. `CHANGELOG.md` remains milestone/release-only.
 6. **Report**: what changed, exact verification results, what is mocked, and
    what is still blocked.
 
@@ -281,7 +282,7 @@ source URL, checksum, licence/attribution) and a validation step.
 - **No git write without the owner's explicit permission.** Do not commit,
   amend, merge, rebase, revert, tag, push, reset, stash, clean, or create/delete
   branches unless the owner asked for that specific action. Finish the work,
-  report it, and let the owner decide. See `AGENTS.md` §6.1.
+  report it, and let the owner decide. See `AGENTS.md` §3.
 - The repository tracks `origin` (`github.com/abdul9016haseeb/Quran-App`) and is
   MIT-licensed. Do not rewrite or force-push; do not commit or merge on your own
   initiative.
@@ -312,13 +313,154 @@ Copy this into a review or task report:
 [ ] Accessibility labels present
 [ ] npm run verify passes (typecheck + lint with 0 warnings)
 [ ] npm run doctor passes (if deps/config changed)
-[ ] Authoritative docs updated only if required by AGENTS.md §6
+[ ] Documentation handoff prepared if required by AGENTS.md §6 / WORKFLOW §9
 [ ] Report distinguishes real vs mocked vs blocked
 ```
 
 ---
 
-## 9. Handover format
+## 9. Documentation handoff (build → doc-sync)
+
+The build agent owns code and workflow instructions. `doc-sync` owns the four
+living product documents. A documentation update is a separate, owner-approved
+handoff; the build agent must not edit the four files directly during feature
+work.
+
+### 9.1 Document ownership
+
+| File | Responsibility |
+|---|---|
+| `requirements.md` | Stable functional and non-functional requirements. Do not use it for implementation status or test results. |
+| `docs/development/SCREEN_SPEC.md` | Current screen behaviour, UI states, interaction rules, and visible limitations. |
+| `docs/development/TESTING.md` | Test procedures, exact results, device verification, performance measurements, and evidence. |
+| `PROJECT_STATE.md` | Current progress, blockers, active work, and next steps. Summarise outcomes and link to `TESTING.md`; do not copy measurements. |
+
+Workflow instructions (`AGENTS.md`, this file, and `prompts/`) are
+build-agent-owned and may be maintained directly when the owner authorises a
+workflow task. The four product documents above remain `doc-sync`-owned.
+
+Rules:
+
+- Avoid duplicating detailed information between documents.
+- Put raw measurements and verification evidence in `TESTING.md` only.
+- Summarise outcomes in `PROJECT_STATE.md` and reference the relevant TESTING
+  section.
+- Update only documents affected by actual changes.
+- Preserve useful historical information (resolved defects, past decisions).
+- Do not reorganise unrelated documentation.
+- Exception: when the owner explicitly authorises a documentation or workflow
+  task in the build session (not feature work), the build agent may edit these
+  files directly, and must still report the diff.
+
+### 9.2 Status vocabulary
+
+| Status | Meaning |
+|---|---|
+| **Implemented** | Code changes exist. |
+| **Verified** | Relevant automated or static checks passed. |
+| **Device verified** | Behaviour was observed on a named device/build/mode. |
+| **Owner accepted** | The human owner explicitly accepted the implementation. |
+
+- Passing TypeScript or ESLint is **Verified**, not Device verified or Owner
+  accepted.
+- A Git commit is a repository fact, not Owner accepted.
+- Reports should label claims `[Verified]`, `[Inferred]`, or `[Not verified]`.
+
+### 9.3 When a handoff is required
+
+- After a feature is accepted, or when the owner asks for an end-of-day /
+  in-progress update.
+- Whenever implemented behaviour, requirements, verification evidence, or
+  project status changed.
+- Never automatically from a commit, hook, or feature completion.
+
+### 9.4 Handoff template
+
+Populate every field from actual repository state and evidence. Use
+`Not recorded` or `[Not verified]` instead of guessing.
+
+```text
+DOCUMENTATION HANDOFF
+
+Project:
+Tamil Quran React Native App
+
+Task:
+[Feature/task name]
+
+Agent:
+[Build agent / other]
+
+Branch:
+[Current branch]
+
+HEAD:
+[Current commit hash]
+
+Implementation status:
+[Implemented / Partially implemented]
+
+Owner acceptance:
+[Accepted / Not yet accepted]
+
+Files changed:
+[List of changed and created files]
+
+Implementation summary:
+[What changed and why]
+
+Verification:
+- Commands executed:
+- Results:
+- Device testing:
+- Device details:
+
+Not verified:
+[Outstanding checks and limitations]
+
+Documentation instructions:
+- Update only affected documentation.
+- Follow documentation ownership rules.
+- Avoid duplicate information.
+- Preserve partial/unaccepted status accurately.
+- Edit only authorised documentation files.
+- Do not modify application code or assets.
+- Do not commit.
+```
+
+### 9.5 Manual handoff procedure
+
+1. Inspect `git branch --show-current`, `git rev-parse HEAD`,
+   `git status --porcelain=v1`, and the relevant diff. Do not invent hashes,
+   results, or device details.
+2. Populate the handoff template from that state and the actual verification
+   evidence.
+3. Present the handoff to the owner and wait for explicit approval.
+4. Invoke the separate `doc-sync` primary session using the CLI command in
+   `AGENTS.md` §8. Pass the complete handoff as the prompt.
+5. Capture the command result (exit status and output).
+6. Inspect `git status --porcelain=v1` and `git diff --name-only`. Only the four
+   authorised documentation files may change.
+7. Review the actual diff using §9.6.
+8. Report the modified files and any unexpected changes. The owner decides
+   whether to commit. Never commit from this procedure.
+
+Do not invoke `doc-sync` automatically or from a hook/commit.
+
+### 9.6 Post-handoff review
+
+- Confirm only `PROJECT_STATE.md`, `requirements.md`,
+  `docs/development/SCREEN_SPEC.md`, and `docs/development/TESTING.md` changed.
+- Confirm no code, assets, SQLite files, dependencies, or unrelated docs changed.
+- Check every status: Implemented, Verified, Device verified, and Owner accepted
+  must not be conflated. A commit must not be reported as acceptance.
+- Confirm detailed measurements are in `TESTING.md` and `PROJECT_STATE.md`
+  summarises/links rather than duplicates them.
+- Confirm claims are traceable to the handoff or directly observed evidence.
+- If the diff contains unexpected or inaccurate changes, do not silently revert
+  them. Report them to the owner and wait for a decision.
+
+### 9.7 Session handover
 
 When ending a session, leave:
 
@@ -328,4 +470,6 @@ When ending a session, leave:
 4. **Next step** — one concrete action, not a vague direction.
 5. **Open decisions** — anything that now needs the owner.
 
-This mirrors `PROJECT_STATE.md`, which is the canonical handover document.
+If documentation changed or a handoff was prepared, include the handoff text or
+the reviewed `doc-sync` result. This mirrors `PROJECT_STATE.md`, which is the
+canonical handover document.

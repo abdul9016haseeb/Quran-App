@@ -4,8 +4,8 @@
 **Applies to:** Phase 0 UI + Phase 1 offline Quran content
 
 There is no committed automated test suite or CI yet (`K-08`). A 5/5 ad-hoc
-pure-logic check for the playback-state helpers was run for the uncommitted
-reader/audio change on 8 Dec 2026, but that harness is not in the repository.
+pure-logic check for the playback-state helpers was run for the reader/audio
+change (`7868558`) on 8 Dec 2026, but that harness is not in the repository.
 This document defines the manual and tooling checks that gate a change, plus
 the test plan for the data layer that now exists.
 
@@ -130,7 +130,7 @@ These verify that real scripture is intact and that mock UI is still labelled.
 - Theme toggle: no full-screen remount flash.
 - Memory: no unbounded growth after visiting all screens repeatedly.
 
-**Measured 8 December 2026 (CPH2179, dev mode, uncommitted work):**
+**Measured 8 December 2026 (CPH2179, dev mode, reader/audio change `7868558`):**
 
 - Quran tab switch 95th percentile 17 ms (previously 61 ms).
 - 114-surah fast scroll: 11.25% jank with zero blank rows.
@@ -141,7 +141,8 @@ These are dev-mode measurements, not release-APK figures. The release timing
 comparison, live-device final-ayah completion boundary and reciter switching
 with Repeat One ON remain unverified.
 
-Record numbers in `PROJECT_STATE.md` when measured. Do not claim 60 fps without
+Record numbers in this section. Summarise the outcome in `PROJECT_STATE.md` and
+link here; do not duplicate the measurements. Do not claim 60 fps without
 measurement.
 
 ---
@@ -164,7 +165,7 @@ Now that the Phase 1 data layer exists:
    - reader renders both scripts and respects mode/size props,
    - placeholder badge appears when `isPlaceholder`,
    - empty states.
-4. **E2E** (Maestro or Detox) for the 20-step smoke test above.
+4. **E2E** (Maestro or Detox) for the manual smoke matrix in §3.
 5. **Accessibility** checks in CI where tooling permits.
 
 Testing libraries must be added with owner approval and SDK-compatible versions.
@@ -287,11 +288,13 @@ stability after relaunch was observed.
 
 ---
 
-## 13. Reader performance, auto-scroll and Repeat One (8 December 2026, uncommitted)
+## 13. Reader performance, auto-scroll and Repeat One (8 December 2026)
 
-Branch `feature/surah-reader-screen` (HEAD `8ac6392`). These changes are
-**uncommitted and pending owner acceptance**; do not treat them as released
-behaviour.
+Feature commit `7868558`; documentation commit `5dc7e2f`. **Implemented** and
+**Verified** statically. **Device verified** on CPH2179 (dev mode) as reported by
+the build agent; not re-observed during this documentation audit. **Owner
+accepted:** not recorded (see `PROJECT_STATE.md` §4). Performance measurements
+are in §7; do not duplicate them here.
 
 ### Static checks
 
@@ -303,21 +306,18 @@ behaviour.
 
 ### Device checks — CPH2179, dev mode [Reported]
 
-1. Quran tab switch: 95th percentile 17 ms, down from 61 ms.
-2. 114-surah fast scroll: 11.25% jank with zero blank rows.
-3. Al-Baqarah with audio active: scroll jank reduced from 47.54% (5 slow draw
-   commands) to 30.71% (0 slow draw commands); zero blank gaps during fast
-   multi-fling.
-4. Top-aligned auto-scroll verified on Al-Baqarah and Al-Ikhlaas: each newly
+1. Performance: see §7 for tab-switch, fast-scroll, and audio-active jank
+   measurements; zero blank rows/gaps were observed.
+2. Top-aligned auto-scroll verified on Al-Baqarah and Al-Ikhlaas: each newly
    playing or resumed ayah aligns below `ScreenHeader`; manual scrolling works
    between transitions; paused playback scrolls freely.
-5. Repeat One ON repeats 112:1 across completion cycles.
-6. Repeat One disabled mid-ayah finishes 112:1 and advances cleanly to 112:2
+3. Repeat One ON repeats 112:1 across completion cycles.
+4. Repeat One disabled mid-ayah finishes 112:1 and advances cleanly to 112:2
    with top alignment.
 
 ### Not verified
 
-- Release-APK timing comparison (all performance figures above are dev mode).
+- Release-APK timing comparison (all performance figures in §7 are dev mode).
 - Live-device final-ayah completion boundary with Repeat One off and on.
 - Reciter switching while Repeat One is ON.
 - iOS or any device other than CPH2179.

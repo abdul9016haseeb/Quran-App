@@ -11,10 +11,9 @@ marked **[NOT IMPLEMENTED]**.
 Navigation contract: `src/navigation/types.ts`.
 Visual source: `mockup/original/` (primary), `mockup/stitch_redesign/` (secondary).
 
-**Status note (8 Dec 2026):** The list/reader performance pass, top-aligned
-auto-scroll and Repeat One behaviour described below are implemented in the
-working tree on `feature/surah-reader-screen` (HEAD `8ac6392`) but are
-**uncommitted and pending owner acceptance**.
+**Implementation status:** Current capabilities, active work, and owner
+acceptance are tracked in `PROJECT_STATE.md`; this document specifies screen
+behaviour only.
 
 ---
 

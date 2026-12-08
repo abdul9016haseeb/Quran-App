@@ -143,10 +143,6 @@ Numbering is stable; use these IDs in tasks and reviews.
   with the next verse; with Repeat One off, the last verse of a surah stops at
   the end rather than wrapping to the first.
 
-*Status (8 Dec 2026): the top-aligned auto-scroll in FR-37 and Repeat One in
-FR-38 are implemented in the working tree on `feature/surah-reader-screen`,
-uncommitted and pending owner acceptance.*
-
 ### 3.5 Search
 
 - **FR-40** Search accepts surah metadata (Tamil name, transliteration, Arabic

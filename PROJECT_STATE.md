@@ -1,6 +1,6 @@
 # Project State — Tamil Quran App
 
-**Updated:** 8 December 2026 · **Branch:** `feature/surah-reader-screen` (`8ac6392`, uncommitted work) · **Version:** `0.1.0` (MIT)
+**Updated:** 8 December 2026 · **Branch:** `feature/surah-reader-screen` (HEAD `5dc7e2f`) · **Version:** `0.1.0` (MIT)
 **Milestone:** Phase 0 UI review + Phase 1 offline Quran reading (persistence partial)
 
 ---
@@ -11,7 +11,7 @@
 - **App Shell & Screens (11 screens):** Branded splash, Home, Quran index (`SurahIndexScreen`), continuous-column Surah reader (`SurahReaderScreen` with Both/Arabic/Tamil modes & font sliders), Search, Bookmarks, Prayer Times, Qibla, Reciter picker, Settings, Appearance, About. The Quran tab mounts eagerly (`lazy: false`) and the static 114-surah index is a memoised list inside a `ScrollView` (no `FlatList`), so the first tab switch is ready without a cold list mount.
 - **Theme & Typography:** System/Light/Dark palette tokens persisted across restarts via SQLite `user_preferences.db`; bundled Noto Sans Tamil, Noto Serif Tamil, and Amiri fonts.
 - **Per-Verse Recitation (online):** Tap any verse to stream that ayah from AlQuran.cloud (`src/features/audio/audioSource.ts`, `useAyahAudio.ts`); the dock shows real progress, play/pause, previous/next, Repeat One, auto-advance through the surah and inline playback failures. Seven reciters are wired; Saad Al-Ghamdi stays disabled (no verified ayah-level edition). Nothing is downloaded or cached. Repeat One repeats the active ayah across completion cycles; switching it off mid-ayah lets that ayah finish and then advances normally. Top-aligned autoscroll aligns each newly playing or resumed ayah to the top of the reading area below the header (`useAyahAutoscroll.ts`); manual scrolling works between ayah transitions and paused playback leaves scrolling unrestricted.
-- **Measured performance (CPH2179, dev mode):** Quran tab switch 95th percentile 17 ms (previously 61 ms); 114-surah fast scroll 11.25% jank with zero blank rows; Al-Baqarah audio-active scroll jank 30.71% (0 slow draw commands; previously 47.54% with 5) and no blank gaps during fast multi-fling. Release-APK timing, final-ayah completion and reciter switching with Repeat One ON are not yet measured.
+- **Measured performance (CPH2179, dev mode):** Reader/list scrolling improved. Raw measurements, evidence, and unverified release-APK checks are recorded in `docs/development/TESTING.md` §7 and §13; this state file summarises rather than duplicating them.
 
 ## 2. Mocked UI (Visibly Labelled)
 
@@ -26,16 +26,17 @@
   - `K-12` (High): Hardware/system back exits app on pushed screens (header back works).
   - `K-15` (High): Search and bookmark navigation open reader at ayah 1 (no target-ayah deep link).
   - `K-17` (Med): DB build lacks a committed manifest/checksum (`quran_info.json` is git-ignored).
-  - `K-08` (Med): No committed automated test suite or CI workflow (`npm run verify` runs `typecheck` + `lint` in ~8.7 s; `npm run doctor` fails offline). Five pure-logic checks for `playbackState.ts` passed in an ad-hoc harness for the current change, but the harness is not in the repository.
+  - `K-08` (Med): No committed automated test suite or CI workflow (`npm run verify` runs `typecheck` + `lint` in ~8.7 s; `npm run doctor` fails offline). Five pure-logic checks for `playbackState.ts` passed in an ad-hoc harness for the reader/audio change (`7868558`), but the harness is not in the repository.
 
 ## 4. Active Work & Next Steps
 
-- **Active (uncommitted, pending owner acceptance):** Reader/list performance pass and Repeat One ayah playback on `feature/surah-reader-screen`. `npm run verify` (typecheck + lint) and `git diff --check` pass; 5/5 pure-logic checks pass; CPH2179 dev-mode checks completed. Not yet verified: release-APK timing comparison, final-ayah completion on a live device, and reciter switching with Repeat One ON. Also active: workflow optimisation (Phase 2 harness & documentation cleanup).
+- **Active (committed `7868558`; owner acceptance not recorded):** Reader/list performance pass and Repeat One ayah playback on `feature/surah-reader-screen`. **Implemented**; `npm run verify` (typecheck + lint) and `git diff --check` pass, so **Verified**; CPH2179 dev-mode checks were reported, so **Device verified** (reported). Not yet verified: release-APK timing comparison, final-ayah completion on a live device, and reciter switching with Repeat One ON. Also active: documentation handoff workflow in `docs/development/WORKFLOW.md` §9 — **Implemented**, pending owner review.
 - **Recently resolved (owner-verified on Android emulator, 7 Dec 2026):** `K-14` Arabic search normalisation (search-only dual FTS5 representations; display text unchanged) and `K-16` existing-install database upgrade (pre-mount check; outdated database replaced once; `user_preferences.db` preserved).
 - **Immediate Next Steps:**
   1. Fix reader target-ayah deep-linking (`K-15`).
   2. Verify hardware back (`K-12`) and remaining dark-mode/uninspected screens on Android emulator when requested.
   3. Add DB version/checksum manifest (`K-17`) and minimal Jest pure-logic unit tests (`jest-expo`, pending owner dependency approval).
+  4. Review and accept the reader/audio performance work and the documentation handoff workflow (`docs/development/WORKFLOW.md` §9).
 
 ## 5. Authoritative References
 

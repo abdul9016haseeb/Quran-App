@@ -60,8 +60,9 @@ Focus areas, in order:
 3. Fix one screen or shared primitive at a time.
 4. Re-run `npm run typecheck` and `npm run lint` after each meaningful change.
 5. Verify light mode, dark mode, and a narrow viewport.
-6. Update `docs/development/SCREEN_SPEC.md` only if behaviour changed.
-7. Update `CHANGELOG.md` under `[Unreleased]`.
+6. If behaviour changed, prepare a documentation handoff per
+   `docs/development/WORKFLOW.md` §9. Do not edit the four doc-sync-owned files
+   directly; update `CHANGELOG.md` only at milestone/release (`AGENTS.md` §6).
 
 ---
 
@@ -81,5 +82,5 @@ Focus areas, in order:
 - `npm run lint` passes with zero warnings.
 - Every touched screen verified in light and dark mode.
 - Placeholder disclosures are intact.
-- `CHANGELOG.md` updated.
+- Documentation handoff prepared if visible behaviour changed.
 - The report separates "changed", "verified", and "still mocked".

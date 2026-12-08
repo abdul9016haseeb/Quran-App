@@ -88,7 +88,9 @@ Backend, accounts, sync, audio, prayer calculation, AI, store release.
 - Content pipeline scripts and manifest.
 - SQLite schema/migrations and repository implementation.
 - Persistence adapter and provider changes.
-- Updated `PROJECT_STATE.md`, `CHANGELOG.md`, `SCREEN_SPEC.md`.
+- Documentation handoff prepared per `docs/development/WORKFLOW.md` §9; do not
+  edit the four doc-sync-owned files directly. `CHANGELOG.md` only at
+  milestone/release (`AGENTS.md` §6).
 - A written note of licences, attribution, checksums, and review status.
 - Explicit list of anything still mocked.
 
