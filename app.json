@@ -7,7 +7,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#F6F9F5",
+    "backgroundColor": "#0B5D3B",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.tamilquran.app"
@@ -29,6 +29,7 @@
       "expo-font",
       "expo-system-ui",
       "./plugins/withBuildPerformance",
+      "./plugins/withBrandedSplash",
       "expo-sqlite",
       [
         "expo-audio",
