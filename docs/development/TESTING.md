@@ -1,11 +1,13 @@
 # Testing and QA — Tamil Quran App
 
-**Last updated:** 19 November 2026
+**Last updated:** 8 December 2026
 **Applies to:** Phase 0 UI + Phase 1 offline Quran content
 
-There is no automated test suite yet. This document defines the manual and
-tooling checks that gate a change, plus the test plan for the data layer that now
-exists.
+There is no committed automated test suite or CI yet (`K-08`). A 5/5 ad-hoc
+pure-logic check for the playback-state helpers was run for the uncommitted
+reader/audio change on 8 Dec 2026, but that harness is not in the repository.
+This document defines the manual and tooling checks that gate a change, plus
+the test plan for the data layer that now exists.
 
 ---
 
@@ -64,7 +66,7 @@ Run after any navigation, theme or component change.
 | 10 | Reader mode Arabic-only | Tamil hidden, Arabic RTL, no layout jump |
 | 11 | Reader mode Tamil-only | Arabic hidden, line height intact |
 | 12 | Reader bookmark | Icon fills; entry appears in Bookmarks |
-| 13 | Reader audio dock | Controls update state; "not connected" copy present |
+| 13 | Reader audio dock | Play/pause, previous/next and progress act on the streamed verse; AlQuran.cloud attribution is shown; nothing is downloaded or cached |
 | 14 | Prayer tab | Location, five prayers, tomorrow, monthly table |
 | 15 | Prayer → Qibla shortcut | Separate screen, same caveat |
 | 16 | Settings | All rows navigate or explain; reset works |
@@ -72,6 +74,8 @@ Run after any navigation, theme or component change.
 | 18 | Reciter picker | Selection reflected in reader dock |
 | 19 | About | Milestone status, MIT licence, repo link, source attribution |
 | 20 | Android back | Predictable at every level; no empty stack |
+| 21 | Reader auto-scroll | Playback start/resume/advance aligns the active ayah to the top below the header (12 dp offset); manual scrolling works between transitions; paused playback scrolls freely |
+| 22 | Repeat One | Dock switch repeats the active ayah across completion cycles; disabling mid-ayah lets that ayah finish then advances; the final ayah with Repeat One off stops instead of wrapping |
 
 ---
 
@@ -110,9 +114,11 @@ These verify that real scripture is intact and that mock UI is still labelled.
 - [ ] Tanzil (CC BY 3.0) and QuranEnc attribution is visible in the reader/About.
 - [ ] Prayer times are described as illustrative.
 - [ ] Qibla bearing is described as a sample.
-- [ ] Reciter rows state that audio is unavailable.
+- [ ] Reciter rows mark Saad Al-Ghamdi as having no verified ayah-level audio;
+      the other seven offer streaming audio.
 - [ ] About states MIT and links the repository.
-- [ ] No network request is made (verify with device network inspector).
+- [ ] Reading and search make no network request; audio requests occur only
+      after an explicit verse play (verify with device network inspector).
 
 ---
 
@@ -123,6 +129,17 @@ These verify that real scripture is intact and that mock UI is still labelled.
 - Surah list scroll: stable frame rate.
 - Theme toggle: no full-screen remount flash.
 - Memory: no unbounded growth after visiting all screens repeatedly.
+
+**Measured 8 December 2026 (CPH2179, dev mode, uncommitted work):**
+
+- Quran tab switch 95th percentile 17 ms (previously 61 ms).
+- 114-surah fast scroll: 11.25% jank with zero blank rows.
+- Al-Baqarah audio-active scroll: 30.71% jank with 0 slow draw commands
+  (previously 47.54% with 5) and zero blank gaps during fast multi-fling.
+
+These are dev-mode measurements, not release-APK figures. The release timing
+comparison, live-device final-ayah completion boundary and reciter switching
+with Repeat One ON remain unverified.
 
 Record numbers in `PROJECT_STATE.md` when measured. Do not claim 60 fps without
 measurement.
@@ -182,3 +199,126 @@ A build is not releasable until:
 - accessibility and small-screen checks pass,
 - the app makes no unlicensed network call,
 - `PROJECT_STATE.md` and `CHANGELOG.md` match the build.
+
+---
+
+## 11. Arabic search regression (K-14)
+
+Run after any change to `assets/quran.db`, the database builder
+(`scripts/build_quran_db.py`) or the search layer (`src/data/quranRepository.ts`).
+The expected totals below are **complete, uncapped FTS5 matches** from the
+regenerated bundled database. The Search screen renders at most 40 ayah rows per
+query, so a larger total is not a UI defect and a capped list is not evidence of
+the full count.
+
+| Query | Expected total | Notes |
+|---|---|---|
+| `الرحيم` | 34 | unvocalised |
+| `ٱلرَّحِيمِ` | 34 | vocalised Uthmani form; must equal the unvocalised total |
+| `الرحمن` | 45 | unvocalised |
+| `الكتاب` | 151 | standard Imla'i spelling; must match Uthmani dagger-Alef text |
+| `அல்லாஹ்` | 2,194 | Tamil; translation search must keep working |
+
+Pass conditions:
+
+- Vocalised and unvocalised Arabic spellings of the same word return the same
+  total.
+- Search result rows show the stored Tamil translation unchanged; the reader
+  shows the stored Arabic and Tamil text verbatim (`ayahs.arabic_uthmani`,
+  `ayahs.tamil_translation`). Normalisation applies to matching only and must
+  never rewrite displayed text.
+- An Arabic query returning 0 rows is a regression, not an accepted limitation.
+- `arabic_normalized` and `arabic_imlaei` both exist on `ayahs_search`, and all
+  6,236 ayahs are indexed.
+
+Static checks performed:
+
+| Check | Result |
+|---|---|
+| `npm run typecheck` | passed |
+| `npm run lint` | passed |
+| `git diff --check` | passed |
+| `assets/quran.db` read-only SQLite check | `integrity_check` = `ok`; 114 surahs, 6,236 ayahs, 6,236 `ayahs_search` rows |
+
+[Verified] These are tooling results, not runtime coverage. There is still no
+automated unit/integration suite (`K-08`).
+
+---
+
+## 12. Existing-install database upgrade (K-16)
+
+Bootstrap: `src/services/storage/quranDatabaseBootstrap.ts`, invoked from
+`src/app/AppRoot.tsx` before `SQLiteProvider` mounts.
+
+### Owner-performed Android emulator test — 7 December 2026 [Owner-verified]
+
+1. Backed up the existing Quran and preferences databases.
+2. Seeded the installed app with the previous database from Git commit `dc480ca`.
+3. Confirmed the old database lacked `arabic_normalized` and `arabic_imlaei`.
+4. Installed the updated application over the existing installation without
+   uninstalling or clearing app data.
+5. Confirmed the new database contained both required columns.
+6. Confirmed SQLite integrity returned `ok`.
+7. Confirmed 114 surahs and 6,236 ayahs.
+8. Confirmed the Arabic search for `الرحيم` returned 34 matches.
+9. Confirmed the theme preference remained `light` before and after.
+10. Force-stopped and relaunched the application.
+11. Confirmed the Quran database SHA-256 hash remained identical across the two
+    post-upgrade snapshots.
+
+The emulator model, Android API level and build metadata were not recorded; do
+not invent them in reports.
+
+**Not verified:** the no-repeat-copy path on ordinary later launches is enforced
+by the bootstrap logic (a compatible database returns `ready` without any file
+copy), but it was not separately instrumented during this test; only hash
+stability after relaunch was observed.
+
+### Expected behaviour
+
+- Required-column detection uses `PRAGMA table_info(ayahs_search)` and checks
+  for both `arabic_normalized` and `arabic_imlaei`.
+- An outdated database is closed, deleted (including WAL/SHM sidecars) and
+  re-imported from the bundled asset, then re-verified. A failed re-verification
+  raises an error instead of continuing with a broken index.
+- A compatible database is not copied again on subsequent launches.
+- `user_preferences.db` is a separate database, so the theme preference survives
+  the upgrade.
+
+---
+
+## 13. Reader performance, auto-scroll and Repeat One (8 December 2026, uncommitted)
+
+Branch `feature/surah-reader-screen` (HEAD `8ac6392`). These changes are
+**uncommitted and pending owner acceptance**; do not treat them as released
+behaviour.
+
+### Static checks
+
+| Check | Result |
+|---|---|
+| `npm run verify` (`tsc --noEmit` + `eslint .`) | passed |
+| `git diff --check` | passed |
+| Playback-state pure-logic checks | 5/5 passed (ad-hoc harness; no committed Jest suite) |
+
+### Device checks — CPH2179, dev mode [Reported]
+
+1. Quran tab switch: 95th percentile 17 ms, down from 61 ms.
+2. 114-surah fast scroll: 11.25% jank with zero blank rows.
+3. Al-Baqarah with audio active: scroll jank reduced from 47.54% (5 slow draw
+   commands) to 30.71% (0 slow draw commands); zero blank gaps during fast
+   multi-fling.
+4. Top-aligned auto-scroll verified on Al-Baqarah and Al-Ikhlaas: each newly
+   playing or resumed ayah aligns below `ScreenHeader`; manual scrolling works
+   between transitions; paused playback scrolls freely.
+5. Repeat One ON repeats 112:1 across completion cycles.
+6. Repeat One disabled mid-ayah finishes 112:1 and advances cleanly to 112:2
+   with top alignment.
+
+### Not verified
+
+- Release-APK timing comparison (all performance figures above are dev mode).
+- Live-device final-ayah completion boundary with Repeat One off and on.
+- Reciter switching while Repeat One is ON.
+- iOS or any device other than CPH2179.
+- No committed automated regression test covers these behaviours yet (`K-08`).

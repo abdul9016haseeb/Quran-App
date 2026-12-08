@@ -1,7 +1,7 @@
 # Requirements — Tamil Quran App
 
 **Version:** 0.1 (UI foundation + offline Quran milestone)
-**Last updated:** 19 November 2026
+**Last updated:** 8 December 2026
 **Status of this document:** working specification derived from the owner's brief
 and the supplied mockups. Where the owner has not decided something, it is listed
 as an open question rather than assumed.
@@ -133,11 +133,31 @@ Numbering is stable; use these IDs in tasks and reviews.
   playback.
 - **FR-35** All ayahs of the selected surah render from the bundled database.
 - **FR-36** Opening the reader with an unknown surah id fails gracefully.
+- **FR-37** While a verse is playing, the reader aligns the beginning of that
+  verse to the top of the reading area below the header when playback starts,
+  resumes, or advances to another verse. Manual scrolling remains available
+  between verse transitions; pausing playback leaves scrolling unrestricted.
+- **FR-38** The audio dock provides a Repeat One switch for the active verse.
+  While it is on, that verse repeats after each completion until the switch is
+  turned off. Turning it off mid-verse lets that verse finish and then continues
+  with the next verse; with Repeat One off, the last verse of a surah stops at
+  the end rather than wrapping to the first.
+
+*Status (8 Dec 2026): the top-aligned auto-scroll in FR-37 and Repeat One in
+FR-38 are implemented in the working tree on `feature/surah-reader-screen`,
+uncommitted and pending owner acceptance.*
 
 ### 3.5 Search
 
 - **FR-40** Search accepts surah metadata (Tamil name, transliteration, Arabic
-  name, meaning, number) and ayah text in Tamil and Arabic.
+  name, meaning, number) and ayah text in Tamil and Arabic. Arabic ayah text
+  matches whether the query is vocalised or unvocalised: matching ignores
+  Quranic diacritics and Arabic formatting marks, and treats relevant Alef,
+  Ya/Alef Maqsura and Teh Marbuta spellings as equivalent. Uthmani spellings
+  using superscript Alef (U+0670) also match the equivalent Imla'i form typed
+  with a plain Alef. Matching is search-only: displayed Arabic and Tamil text
+  are never altered. Tamil ayah text matches the stored translation, which
+  remains unmodified.
 - **FR-41** Surah and ayah results are grouped or labelled clearly and open the
   Reader.
 - **FR-42** Ayah search runs locally against the bundled FTS5 index; it must not
@@ -215,12 +235,16 @@ Numbering is stable; use these IDs in tasks and reviews.
   labels/roles on interactive elements; support dynamic type where practical;
   no text embedded in images.
 - **NFR-02 Performance:** 60 fps scrolling on mid-range Android for the reader
-  and lists; no unnecessary re-renders from the preferences provider.
+  and lists. The static 114-surah index avoids a cold `FlatList` mount, playback
+  progress ticks are isolated to the audio dock, and preferences or audio
+  updates must not re-render the reader list unnecessarily.
 - **NFR-03 Responsiveness:** works from 320 dp width to tablet widths; safe-area
   insets respected on all edges.
 - **NFR-04 Typography:** Tamil glyphs must not clip; line heights accommodate
   ascenders/descenders; Arabic must render right-to-left correctly.
-- **NFR-05 Offline:** the app performs no network requests in this milestone.
+- **NFR-05 Offline reading/search:** reading and search make no network requests;
+  the only network access is per-verse recitation, which starts only on an
+  explicit play tap and is never downloaded or cached.
 - **NFR-06 Privacy:** no analytics, no permissions, no identifiers collected.
 - **NFR-07 Maintainability:** feature-first structure, typed routes, tokens, no
   dead code, no `any`.
@@ -269,8 +293,10 @@ The milestone is complete when all of the following are true:
 7. `npx expo-doctor` passes.
 8. An Android build launches and every screen can be visited without a crash.
 9. `PROJECT_STATE.md`, `CHANGELOG.md` and this document reflect reality.
-10. No backend, audio, sensor or AI code has been added; the only storage is the
-    approved Quran database and the theme preference.
+10. No backend, sensor or AI code has been added, and no audio is downloaded,
+    cached or bundled; recitation streams per verse from AlQuran.cloud only
+    after an explicit play tap. The only storage is the approved Quran database
+    and the theme preference.
 
 ---
 

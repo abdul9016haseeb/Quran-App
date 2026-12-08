@@ -13,8 +13,10 @@ Performs strict verification before writing.
 
 import json
 import os
+import re
 import sqlite3
 import sys
+import unicodedata
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, "scripts", "data")
@@ -146,6 +148,53 @@ TAMIL_SURAHS = [
 TAMIL_SURAHS[112] = (113, "அல்ஃபலாக்", "அதிகாலை")
 
 
+# Search-only Arabic normalization helpers (must stay aligned with
+# `normalizeArabicForSearch` in src/data/quranRepository.ts).
+# - Strips Arabic diacritics/tashkeel (U+064B..U+065F), honorific marks (U+0610..U+061A),
+#   Quranic annotation/pause marks including small waw/yeh (U+06D6..U+06ED),
+#   and tatweel U+0640 (used in Tanzil hamza-carrier forms such as بِٱلْـَٔاخِرَةِ).
+# - Maps Alef variants (آ, أ, إ, ٱ, ٲ, ٳ, ٵ) -> bare Alef (ا).
+# - Maps Alef Maqsura (ى) -> Yeh (ي) because Tanzil writes final Yeh with ى (e.g. فِى).
+# - Maps Teh Marbuta (ة) -> Heh (ه) so queries typed with final ه (e.g. سوره, الصلاه)
+#   match ة equivalently; verbatim display text in `ayahs` is never modified.
+ARABIC_NON_DAGGER_MARKS_RE = re.compile(r"[\u0610-\u061A\u0640\u064B-\u065F\u06D6-\u06ED]")
+ARABIC_ALL_MARKS_RE = re.compile(r"[\u0610-\u061A\u0640\u064B-\u065F\u0670\u06D6-\u06ED]")
+ARABIC_LETTER_TRANSLATION = str.maketrans({
+    "\u0622": "\u0627",  # آ -> ا
+    "\u0623": "\u0627",  # أ -> ا
+    "\u0625": "\u0627",  # إ -> ا
+    "\u0671": "\u0627",  # ٱ (Alef Wasla) -> ا
+    "\u0672": "\u0627",  # ٲ -> ا
+    "\u0673": "\u0627",  # ٳ -> ا
+    "\u0675": "\u0627",  # ٵ -> ا
+    "\u0649": "\u064A",  # ى -> ي
+    "\u0629": "\u0647",  # ة -> ه (Teh Marbuta -> Heh)
+})
+
+
+def normalize_arabic_for_search(text: str) -> str:
+    """Normalizes Arabic text for search indexing without modifying display text."""
+    normalized = unicodedata.normalize("NFKC", text)
+    normalized = ARABIC_ALL_MARKS_RE.sub("", normalized)
+    return normalized.translate(ARABIC_LETTER_TRANSLATION)
+
+
+def normalize_arabic_imlaei_variant(text: str) -> str:
+    """Produces an Imlaei-spelled companion form for Uthmani dagger-Alef words.
+
+    In Tanzil Uthmani, words such as ٱلْكِتَٰبُ, مَٰلِكِ, and ٱلصَّلَوٰةَ use superscript
+    Alef (U+0670) or وٰ where standard Arabic keyboards type ا (الكتاب, مالك, الصلاة).
+    Indexing this companion column alongside `arabic_normalized` lets both Uthmani
+    and standard Imlaei queries match without weakening display text fidelity.
+    """
+    normalized = unicodedata.normalize("NFKC", text)
+    normalized = ARABIC_NON_DAGGER_MARKS_RE.sub("", normalized)
+    normalized = normalized.replace("\u0649\u0670", "\u0649")
+    normalized = normalized.replace("\u0648\u0670", "\u0627")
+    normalized = normalized.replace("\u0670", "\u0627")
+    return normalized.translate(ARABIC_LETTER_TRANSLATION)
+
+
 def load_tanzil():
     print("Loading Tanzil Uthmani text...")
     tanzil_ayahs = {}
@@ -275,13 +324,16 @@ def build_database(tanzil, quranenc, chapters_meta, ayah_meta):
     cur.execute("CREATE INDEX idx_ayahs_juz ON ayahs(juz);")
     cur.execute("CREATE INDEX idx_ayahs_page ON ayahs(page);")
 
-    # FTS5 search table
+    # FTS5 search table: preserves verbatim `arabic_uthmani` and `tamil_translation`
+    # while indexing search-only `arabic_normalized` and `arabic_imlaei` columns.
     cur.execute("""
         CREATE VIRTUAL TABLE ayahs_search USING fts5(
             ayah_id UNINDEXED,
             surah_id UNINDEXED,
             ayah_number UNINDEXED,
             arabic_uthmani,
+            arabic_normalized,
+            arabic_imlaei,
             tamil_translation,
             tokenize = 'unicode61'
         );
@@ -336,14 +388,38 @@ def build_database(tanzil, quranenc, chapters_meta, ayah_meta):
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?);
             """, (ayah_id, s, a, uthmani, translation, footnotes, meta["juz"], meta["page"]))
 
+            arabic_norm = normalize_arabic_for_search(uthmani)
+            arabic_imlaei = normalize_arabic_imlaei_variant(uthmani)
+            assert arabic_norm, f"Empty normalized Arabic for {s}:{a}"
+
             cur.execute("""
-                INSERT INTO ayahs_search (ayah_id, surah_id, ayah_number, arabic_uthmani, tamil_translation)
-                VALUES (?, ?, ?, ?, ?);
-            """, (ayah_id, s, a, uthmani, translation))
+                INSERT INTO ayahs_search (
+                    ayah_id,
+                    surah_id,
+                    ayah_number,
+                    arabic_uthmani,
+                    arabic_normalized,
+                    arabic_imlaei,
+                    tamil_translation
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?);
+            """, (
+                ayah_id,
+                s,
+                a,
+                uthmani,
+                arabic_norm,
+                arabic_imlaei if arabic_imlaei != arabic_norm else "",
+                translation,
+            ))
 
             total_ayahs += 1
 
     conn.commit()
+
+    # Checkpoint WAL and switch back to DELETE mode so the bundled asset stays self-contained.
+    cur.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    cur.execute("PRAGMA journal_mode = DELETE;")
 
     # Integrity verification
     cur.execute("PRAGMA integrity_check;")

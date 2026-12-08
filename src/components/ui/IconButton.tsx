@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 
 import { useAppTheme } from '../../app/providers/PreferencesProvider';
+import type { AppTheme } from '../../theme/tokens';
 
 export type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -29,7 +30,38 @@ const sizes = {
   lg: 46,
 } as const;
 
-export function IconButton({
+function getVariantPalette(variant: IconButtonVariant, theme: AppTheme) {
+  switch (variant) {
+    case 'soft':
+      return {
+        background: theme.colors.surfaceMuted,
+        color: theme.colors.text,
+      };
+    case 'onGreen':
+      return {
+        background: theme.colors.headerAction,
+        color: theme.colors.headerText,
+      };
+    case 'gold':
+      return {
+        background: theme.colors.goldSoft,
+        color: theme.colors.goldText,
+      };
+    case 'danger':
+      return {
+        background: theme.colors.dangerSoft,
+        color: theme.colors.danger,
+      };
+    case 'plain':
+    default:
+      return {
+        background: 'transparent',
+        color: theme.colors.textSecondary,
+      };
+  }
+}
+
+function IconButtonComponent({
   name,
   label,
   onPress,
@@ -40,29 +72,8 @@ export function IconButton({
 }: IconButtonProps) {
   const theme = useAppTheme();
   const dimension = size >= 22 ? sizes.lg : sizes.md;
-
-  const palette = {
-    plain: {
-      background: 'transparent',
-      color: theme.colors.textSecondary,
-    },
-    soft: {
-      background: theme.colors.surfaceMuted,
-      color: theme.colors.text,
-    },
-    onGreen: {
-      background: theme.colors.headerAction,
-      color: theme.colors.headerText,
-    },
-    gold: {
-      background: theme.colors.goldSoft,
-      color: theme.colors.goldText,
-    },
-    danger: {
-      background: theme.colors.dangerSoft,
-      color: theme.colors.danger,
-    },
-  }[variant];
+  const hitPad = Math.max(0, Math.ceil((44 - dimension) / 2));
+  const palette = getVariantPalette(variant, theme);
 
   return (
     <Pressable
@@ -70,7 +81,7 @@ export function IconButton({
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
       disabled={disabled}
-      hitSlop={8}
+      hitSlop={hitPad > 0 ? hitPad : undefined}
       onPress={onPress}
       style={({ pressed }) => [
         styles.base,
@@ -88,6 +99,8 @@ export function IconButton({
     </Pressable>
   );
 }
+
+export const IconButton = React.memo(IconButtonComponent);
 
 const styles = StyleSheet.create({
   base: {

@@ -76,6 +76,61 @@ export function useSurahAyahs(surahId: number): {
   return { ayahs, loading: false, error: null };
 }
 
+const ARABIC_STRIP_MARKS_RE =
+  /[\u0610-\u061A\u0640\u064B-\u065F\u0670\u06D6-\u06ED]/g;
+
+const ARABIC_LETTER_MAP: Readonly<Record<string, string>> = {
+  '\u0622': '\u0627', // آ -> ا
+  '\u0623': '\u0627', // أ -> ا
+  '\u0625': '\u0627', // إ -> ا
+  '\u0671': '\u0627', // ٱ (Alef Wasla) -> ا
+  '\u0672': '\u0627', // ٲ -> ا
+  '\u0673': '\u0627', // ٳ -> ا
+  '\u0675': '\u0627', // ٵ -> ا
+  '\u0649': '\u064A', // ى -> ي (matches Tanzil final Yeh & Alef Maqsura)
+  '\u0629': '\u0647', // ة -> ه (Teh Marbuta folded symmetrically with search index)
+};
+
+const ARABIC_CHAR_RE = /[\u0622\u0623\u0625\u0629\u0649\u0671-\u0673\u0675]/g;
+const SEARCH_TOKEN_RE = /[\p{L}\p{M}\p{N}]+/gu;
+
+/**
+ * Normalises Arabic characters for search-only matching using the same logical
+ * rules as `scripts/build_quran_db.py`. Non-Arabic text (including Tamil) is
+ * NFKC-normalised and otherwise left unchanged.
+ */
+export function normalizeArabicForSearch(text: string): string {
+  return text
+    .normalize('NFKC')
+    .replace(ARABIC_STRIP_MARKS_RE, '')
+    .replace(ARABIC_CHAR_RE, (ch) => ARABIC_LETTER_MAP[ch] ?? ch);
+}
+
+/**
+ * Builds a parameterised FTS5 MATCH expression from user input.
+ * Each alphanumeric/letter token is double-quoted with a trailing `*` prefix
+ * wildcard so FTS5 operators (`AND`, `OR`, `NOT`, `NEAR`) and punctuation
+ * cannot trigger malformed MATCH syntax errors.
+ */
+export function buildFtsMatchQuery(query: string): string | null {
+  const normalized = normalizeArabicForSearch(query.trim());
+  if (!normalized) {
+    return null;
+  }
+
+  const tokens = normalized.match(SEARCH_TOKEN_RE);
+  if (!tokens || tokens.length === 0) {
+    return null;
+  }
+
+  const totalTokenLength = tokens.reduce((sum, token) => sum + token.length, 0);
+  if (totalTokenLength < 2) {
+    return null;
+  }
+
+  return tokens.map((token) => `"${token}"*`).join(' ');
+}
+
 /**
  * Hook to search Quran verses in Tamil and Arabic using the offline FTS5 index.
  */
@@ -91,8 +146,8 @@ export function useQuranSearch(query: string): {
       return [];
     }
 
-    const sanitized = trimmed.replace(/['"*:^]/g, '').trim();
-    if (!sanitized) {
+    const matchQuery = buildFtsMatchQuery(trimmed);
+    if (!matchQuery) {
       return [];
     }
 
@@ -105,7 +160,7 @@ export function useQuranSearch(query: string): {
         tamil_translation: string;
       }>(
         'SELECT ayah_id, surah_id, ayah_number, arabic_uthmani, tamil_translation FROM ayahs_search WHERE ayahs_search MATCH ? LIMIT 40;',
-        [`${sanitized}*`]
+        [matchQuery]
       );
       return rows.map((r) => ({
         id: r.ayah_id,

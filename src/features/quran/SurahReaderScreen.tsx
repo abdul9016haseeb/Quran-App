@@ -2,7 +2,12 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useCallback, useMemo } from 'react';
-import { FlatList, type ListRenderItemInfo, StyleSheet, View } from 'react-native';
+import {
+  FlatList,
+  type ListRenderItemInfo,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -28,6 +33,7 @@ import { useSurahAyahs } from '../../data/quranRepository';
 import { AudioDock } from '../audio/components/AudioDock';
 import { useAyahAudio } from '../audio/useAyahAudio';
 import { AyahCard } from './components/AyahCard';
+import { useAyahAutoscroll } from './useAyahAutoscroll';
 import type { Ayah, ReadingMode } from '../../types/content';
 import type { RootStackParamList } from '../../navigation/types';
 
@@ -49,6 +55,7 @@ export function SurahReaderScreen() {
     arabicFontSize,
     tamilFontSize,
     reciterId,
+    bookmarks,
     isBookmarked,
     toggleBookmark,
   } = usePreferences();
@@ -60,6 +67,16 @@ export function SurahReaderScreen() {
   const isPlaceholder = ayahs.length === 0 || ayahs[0]?.isPlaceholder;
   const reciter =
     MOCK_RECITERS.find((item) => item.id === reciterId) ?? MOCK_RECITERS[0]!;
+
+  const bookmarkedAyahs = useMemo(() => {
+    const set = new Set<number>();
+    for (const item of bookmarks) {
+      if (item.surahId === surah.id) {
+        set.add(item.ayahNumber);
+      }
+    }
+    return set;
+  }, [bookmarks, surah.id]);
 
   const ayahNumbers = useMemo(
     () => ayahs.map((item) => item.ayahNumber),
@@ -73,6 +90,37 @@ export function SurahReaderScreen() {
     isBuffering: isAyahBuffering,
     audioAvailable: isAyahAudioAvailable,
   } = audio;
+
+  const { setFlatListRef, onScrollToIndexFailed } = useAyahAutoscroll({
+    surahId: surah.id,
+    ayahNumbers,
+    activeAyah,
+    isPlaying: isAyahPlaying,
+  });
+
+  const handleAudioDockToggle = useCallback(() => {
+    if (activeAyah != null) {
+      toggleAyahAudio(activeAyah);
+    }
+  }, [activeAyah, toggleAyahAudio]);
+
+  const handleOpenReciters = useCallback(() => {
+    navigation.navigate('ReciterPicker');
+  }, [navigation]);
+
+  const handleToggleAyahBookmark = useCallback(
+    (ayah: Ayah) => {
+      toggleBookmark({
+        id: `bookmark-${surah.id}-${ayah.ayahNumber}`,
+        surahId: surah.id,
+        ayahNumber: ayah.ayahNumber,
+        surahName: surah.nameTamil,
+        note: '',
+        addedLabel: 'இன்று',
+      });
+    },
+    [surah.id, surah.nameTamil, toggleBookmark],
+  );
 
   const activeBookmarked =
     activeAyah != null ? isBookmarked(surah.id, activeAyah) : false;
@@ -304,63 +352,6 @@ export function SurahReaderScreen() {
     [theme]
   );
 
-  const renderItem = useCallback(
-    ({ item }: ListRenderItemInfo<Ayah>) => (
-      <AyahCard
-        ayah={item}
-        readingMode={readingMode}
-        arabicFontSize={arabicFontSize}
-        tamilFontSize={tamilFontSize}
-        bookmarked={isBookmarked(surah.id, item.ayahNumber)}
-        active={activeAyah === item.ayahNumber}
-        playing={activeAyah === item.ayahNumber && isAyahPlaying}
-        buffering={activeAyah === item.ayahNumber && isAyahBuffering}
-        playDisabled={!isAyahAudioAvailable}
-        onToggleBookmark={() =>
-          toggleBookmark({
-            id: `bookmark-${surah.id}-${item.ayahNumber}`,
-            surahId: surah.id,
-            ayahNumber: item.ayahNumber,
-            surahName: surah.nameTamil,
-            note: '',
-            addedLabel: 'இன்று',
-          })
-        }
-        onTogglePlay={() => toggleAyahAudio(item.ayahNumber)}
-      />
-    ),
-    [
-      readingMode,
-      arabicFontSize,
-      tamilFontSize,
-      isBookmarked,
-      surah.id,
-      surah.nameTamil,
-      activeAyah,
-      isAyahPlaying,
-      isAyahBuffering,
-      isAyahAudioAvailable,
-      toggleAyahAudio,
-      toggleBookmark,
-    ]
-  );
-
-  const keyExtractor = useCallback((item: Ayah) => item.id, []);
-
-  const renderSeparator = useCallback(
-    () => (
-      <View
-        style={{
-          height: StyleSheet.hairlineWidth * 2,
-          backgroundColor: theme.colors.textMuted,
-          opacity: 0.35,
-          marginVertical: theme.spacing.lg,
-        }}
-      />
-    ),
-    [theme.colors.textMuted, theme.spacing.lg]
-  );
-
   return (
     <Screen edges={['top', 'left', 'right']}>
       <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
@@ -385,48 +376,172 @@ export function SurahReaderScreen() {
         }
       />
 
-      <FlatList<Ayah>
-        data={ayahs}
-        keyExtractor={keyExtractor}
-        renderItem={renderItem}
-        ItemSeparatorComponent={renderSeparator}
-        ListHeaderComponent={renderHeader}
-        ListFooterComponent={renderFooter}
-        contentContainerStyle={{
-          padding: theme.spacing.lg,
-          paddingBottom:
-            activeAyah != null
-              ? 136 + insets.bottom
-              : theme.spacing.xl + insets.bottom,
-        }}
-        showsVerticalScrollIndicator={false}
-        initialNumToRender={8}
-        maxToRenderPerBatch={10}
-        windowSize={5}
-        removeClippedSubviews
+      <SurahAyahList
+        ayahs={ayahs}
+        readingMode={readingMode}
+        arabicFontSize={arabicFontSize}
+        tamilFontSize={tamilFontSize}
+        activeAyah={activeAyah}
+        isAyahPlaying={isAyahPlaying}
+        isAyahBuffering={isAyahBuffering}
+        isAyahAudioAvailable={isAyahAudioAvailable}
+        bookmarkedAyahs={bookmarkedAyahs}
+        onToggleBookmark={handleToggleAyahBookmark}
+        onTogglePlay={toggleAyahAudio}
+        setFlatListRef={setFlatListRef}
+        onScrollToIndexFailed={onScrollToIndexFailed}
+        listHeader={renderHeader}
+        listFooter={renderFooter}
+        bottomInset={insets.bottom}
       />
 
       {activeAyah != null ? (
         <AudioDock
+          player={audio.player}
           reciterName={reciter.name}
           activeLabel={`${surah.nameTamil} · வசனம் ${activeAyah}`}
           isPlaying={audio.isPlaying}
           isBuffering={audio.isBuffering}
-          progress={audio.progress}
-          positionSeconds={audio.positionSeconds}
-          durationSeconds={audio.durationSeconds}
           error={audio.error}
           bottomInset={insets.bottom}
-          onTogglePlay={() => audio.toggle(activeAyah)}
+          getRepeatOne={audio.getRepeatOne}
+          subscribeRepeatOne={audio.subscribeRepeatOne}
+          onToggleRepeatOne={audio.toggleRepeatOne}
+          onTogglePlay={handleAudioDockToggle}
           onNext={audio.next}
           onPrevious={audio.previous}
-          onOpenReciters={() => navigation.navigate('ReciterPicker')}
+          onOpenReciters={handleOpenReciters}
           onClose={audio.close}
         />
       ) : null}
     </Screen>
   );
 }
+
+interface SurahAyahListProps {
+  ayahs: readonly Ayah[];
+  readingMode: ReadingMode;
+  arabicFontSize: number;
+  tamilFontSize: number;
+  activeAyah: number | null;
+  isAyahPlaying: boolean;
+  isAyahBuffering: boolean;
+  isAyahAudioAvailable: boolean;
+  bookmarkedAyahs: ReadonlySet<number>;
+  onToggleBookmark: (ayah: Ayah) => void;
+  onTogglePlay: (ayahNumber: number) => void;
+  setFlatListRef: (node: FlatList<Ayah> | null) => void;
+  onScrollToIndexFailed: (info: {
+    index: number;
+    highestMeasuredFrameIndex: number;
+    averageItemLength: number;
+  }) => void;
+  listHeader: React.ReactElement;
+  listFooter: React.ReactElement;
+  bottomInset: number;
+}
+
+/**
+ * Memoised virtualised ayah list tuned so upcoming verses render well ahead of
+ * scrolling without Android subview clipping stalls or audio-tick re-renders.
+ */
+const SurahAyahList = React.memo(function SurahAyahList({
+  ayahs,
+  readingMode,
+  arabicFontSize,
+  tamilFontSize,
+  activeAyah,
+  isAyahPlaying,
+  isAyahBuffering,
+  isAyahAudioAvailable,
+  bookmarkedAyahs,
+  onToggleBookmark,
+  onTogglePlay,
+  setFlatListRef,
+  onScrollToIndexFailed,
+  listHeader,
+  listFooter,
+  bottomInset,
+}: SurahAyahListProps) {
+  const theme = useAppTheme();
+
+  const renderItem = useCallback(
+    ({ item }: ListRenderItemInfo<Ayah>) => (
+      <AyahCard
+        ayah={item}
+        readingMode={readingMode}
+        arabicFontSize={arabicFontSize}
+        tamilFontSize={tamilFontSize}
+        bookmarked={bookmarkedAyahs.has(item.ayahNumber)}
+        active={activeAyah === item.ayahNumber}
+        playing={activeAyah === item.ayahNumber && isAyahPlaying}
+        buffering={activeAyah === item.ayahNumber && isAyahBuffering}
+        playDisabled={!isAyahAudioAvailable}
+        onToggleBookmark={onToggleBookmark}
+        onTogglePlay={onTogglePlay}
+      />
+    ),
+    [
+      readingMode,
+      arabicFontSize,
+      tamilFontSize,
+      bookmarkedAyahs,
+      activeAyah,
+      isAyahPlaying,
+      isAyahBuffering,
+      isAyahAudioAvailable,
+      onToggleBookmark,
+      onTogglePlay,
+    ],
+  );
+
+  const keyExtractor = useCallback((item: Ayah) => item.id, []);
+
+  const renderSeparator = useCallback(
+    () => (
+      <View
+        style={{
+          height: StyleSheet.hairlineWidth * 2,
+          backgroundColor: theme.colors.textMuted,
+          opacity: 0.35,
+          marginVertical: theme.spacing.lg,
+        }}
+      />
+    ),
+    [theme.colors.textMuted, theme.spacing.lg],
+  );
+
+  const contentContainerStyle = useMemo(
+    () => ({
+      padding: theme.spacing.lg,
+      paddingBottom:
+        activeAyah != null
+          ? 136 + bottomInset
+          : theme.spacing.xl + bottomInset,
+    }),
+    [activeAyah, bottomInset, theme.spacing.lg, theme.spacing.xl],
+  );
+
+  return (
+    <FlatList<Ayah>
+      ref={setFlatListRef}
+      data={ayahs}
+      keyExtractor={keyExtractor}
+      renderItem={renderItem}
+      ItemSeparatorComponent={renderSeparator}
+      ListHeaderComponent={listHeader}
+      ListFooterComponent={listFooter}
+      contentContainerStyle={contentContainerStyle}
+      showsVerticalScrollIndicator={false}
+      initialNumToRender={8}
+      maxToRenderPerBatch={4}
+      updateCellsBatchingPeriod={25}
+      windowSize={9}
+      removeClippedSubviews={false}
+      onScrollToIndexFailed={onScrollToIndexFailed}
+    />
+  );
+});
 
 const styles = StyleSheet.create({
   metaRow: {

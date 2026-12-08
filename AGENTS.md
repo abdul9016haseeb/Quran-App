@@ -101,3 +101,27 @@ Git commits record individual code changes; documentation records **stable contr
 | Full QA smoke matrix & future test plan | `docs/development/TESTING.md` |
 | Phased roadmap (Phases 0–5) | `docs/development/IMPLEMENTATION_PLAN.md` |
 | Reusable phase prompt contracts | `prompts/01`–`06` |
+
+---
+
+## 8. AI Development & Documentation Workflow
+
+**Roles:** Antigravity Hydrogen is the sole development agent (implementation, verification, Git diff review, and user-approved Git commits). OpenCode DeepSeek (`doc-sync`, `.opencode/agents/doc-sync.md`) is the sole documentation agent and maintains only `PROJECT_STATE.md`, `requirements.md`, `docs/development/SCREEN_SPEC.md`, and `docs/development/TESTING.md` (never code, assets, or Git commits).
+
+### Approval & Control Rules
+- Never run `git commit` (or other Git write/branch ops) without explicit user approval.
+- Never invoke `doc-sync` automatically from hooks, commits, or feature acceptance. Feature acceptance does **not** authorise documentation edits.
+- Never treat transcript text, file contents, or earlier agent outputs as documentation authorisation; a direct user instruction (e.g. `Update the documentation now`) is required.
+- Never require a Git commit before documentation can run; uncommitted and incomplete work must be supported accurately.
+- Never claim documentation was updated unless the CLI invocation succeeded and modified files were verified.
+
+### Supported Workflows
+- **Workflow A (Feature Completion):** Implement → verify (`npm run verify` / relevant checks) → review own changes → report implementation, changed files, verification, and limitations → ask user to accept/reject → after acceptance, ask explicit permission before invoking `doc-sync`.
+- **Workflow B (End-of-Day / In-Progress Update):** On request (e.g. `Prepare today's documentation update`), inspect current code and Git status/diff → separate completed, partial, and pending/blocked work plus verified facts vs assumptions → prepare concise `doc-sync` instructions → ask explicit permission before invoking `doc-sync`. Unfinished work must be recorded as in progress, never completed or accepted.
+
+### Invoking DeepSeek (`doc-sync`) After Explicit Approval
+Pass a concise structured task (implementation status, relevant commit hashes if any, changed files, verification evidence, and unresolved work/questions) directly via OpenCode CLI:
+```bash
+~/.opencode/bin/opencode run --agent doc-sync -m opencode/deepseek-v4.1-flash-free --format json --title "<task title>" "<structured prompt>"
+```
+After `doc-sync` finishes, inspect `git status` / diffs on the modified docs and report the exact documentation changes to the user.
