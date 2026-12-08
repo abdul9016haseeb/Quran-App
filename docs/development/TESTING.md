@@ -1,6 +1,6 @@
 # Testing and QA — Tamil Quran App
 
-**Last updated:** 19 November 2026
+**Last updated:** 8 December 2026
 **Applies to:** Phase 0 UI + Phase 1 offline Quran content
 
 There is no automated test suite yet. This document defines the manual and
@@ -64,7 +64,7 @@ Run after any navigation, theme or component change.
 | 10 | Reader mode Arabic-only | Tamil hidden, Arabic RTL, no layout jump |
 | 11 | Reader mode Tamil-only | Arabic hidden, line height intact |
 | 12 | Reader bookmark | Icon fills; entry appears in Bookmarks |
-| 13 | Reader audio dock | Controls update state; "not connected" copy present |
+| 13 | Reader audio dock | Play/pause, previous/next and progress act on the streamed verse; AlQuran.cloud attribution is shown; nothing is downloaded or cached |
 | 14 | Prayer tab | Location, five prayers, tomorrow, monthly table |
 | 15 | Prayer → Qibla shortcut | Separate screen, same caveat |
 | 16 | Settings | All rows navigate or explain; reset works |
@@ -110,9 +110,11 @@ These verify that real scripture is intact and that mock UI is still labelled.
 - [ ] Tanzil (CC BY 3.0) and QuranEnc attribution is visible in the reader/About.
 - [ ] Prayer times are described as illustrative.
 - [ ] Qibla bearing is described as a sample.
-- [ ] Reciter rows state that audio is unavailable.
+- [ ] Reciter rows mark Saad Al-Ghamdi as having no verified ayah-level audio;
+      the other seven offer streaming audio.
 - [ ] About states MIT and links the repository.
-- [ ] No network request is made (verify with device network inspector).
+- [ ] Reading and search make no network request; audio requests occur only
+      after an explicit verse play (verify with device network inspector).
 
 ---
 
@@ -182,3 +184,88 @@ A build is not releasable until:
 - accessibility and small-screen checks pass,
 - the app makes no unlicensed network call,
 - `PROJECT_STATE.md` and `CHANGELOG.md` match the build.
+
+---
+
+## 11. Arabic search regression (K-14)
+
+Run after any change to `assets/quran.db`, the database builder
+(`scripts/build_quran_db.py`) or the search layer (`src/data/quranRepository.ts`).
+The expected totals below are **complete, uncapped FTS5 matches** from the
+regenerated bundled database. The Search screen renders at most 40 ayah rows per
+query, so a larger total is not a UI defect and a capped list is not evidence of
+the full count.
+
+| Query | Expected total | Notes |
+|---|---|---|
+| `الرحيم` | 34 | unvocalised |
+| `ٱلرَّحِيمِ` | 34 | vocalised Uthmani form; must equal the unvocalised total |
+| `الرحمن` | 45 | unvocalised |
+| `الكتاب` | 151 | standard Imla'i spelling; must match Uthmani dagger-Alef text |
+| `அல்லாஹ்` | 2,194 | Tamil; translation search must keep working |
+
+Pass conditions:
+
+- Vocalised and unvocalised Arabic spellings of the same word return the same
+  total.
+- Search result rows show the stored Tamil translation unchanged; the reader
+  shows the stored Arabic and Tamil text verbatim (`ayahs.arabic_uthmani`,
+  `ayahs.tamil_translation`). Normalisation applies to matching only and must
+  never rewrite displayed text.
+- An Arabic query returning 0 rows is a regression, not an accepted limitation.
+- `arabic_normalized` and `arabic_imlaei` both exist on `ayahs_search`, and all
+  6,236 ayahs are indexed.
+
+Static checks performed:
+
+| Check | Result |
+|---|---|
+| `npm run typecheck` | passed |
+| `npm run lint` | passed |
+| `git diff --check` | passed |
+| `assets/quran.db` read-only SQLite check | `integrity_check` = `ok`; 114 surahs, 6,236 ayahs, 6,236 `ayahs_search` rows |
+
+[Verified] These are tooling results, not runtime coverage. There is still no
+automated unit/integration suite (`K-08`).
+
+---
+
+## 12. Existing-install database upgrade (K-16)
+
+Bootstrap: `src/services/storage/quranDatabaseBootstrap.ts`, invoked from
+`src/app/AppRoot.tsx` before `SQLiteProvider` mounts.
+
+### Owner-performed Android emulator test — 7 December 2026 [Owner-verified]
+
+1. Backed up the existing Quran and preferences databases.
+2. Seeded the installed app with the previous database from Git commit `dc480ca`.
+3. Confirmed the old database lacked `arabic_normalized` and `arabic_imlaei`.
+4. Installed the updated application over the existing installation without
+   uninstalling or clearing app data.
+5. Confirmed the new database contained both required columns.
+6. Confirmed SQLite integrity returned `ok`.
+7. Confirmed 114 surahs and 6,236 ayahs.
+8. Confirmed the Arabic search for `الرحيم` returned 34 matches.
+9. Confirmed the theme preference remained `light` before and after.
+10. Force-stopped and relaunched the application.
+11. Confirmed the Quran database SHA-256 hash remained identical across the two
+    post-upgrade snapshots.
+
+The emulator model, Android API level and build metadata were not recorded; do
+not invent them in reports.
+
+**Not verified:** the no-repeat-copy path on ordinary later launches is enforced
+by the bootstrap logic (a compatible database returns `ready` without any file
+copy), but it was not separately instrumented during this test; only hash
+stability after relaunch was observed.
+
+### Expected behaviour
+
+- Required-column detection uses `PRAGMA table_info(ayahs_search)` and checks
+  for both `arabic_normalized` and `arabic_imlaei`.
+- An outdated database is closed, deleted (including WAL/SHM sidecars) and
+  re-imported from the bundled asset, then re-verified. A failed re-verification
+  raises an error instead of continuing with a broken index.
+- A compatible database is not copied again on subsequent launches.
+- `user_preferences.db` is a separate database, so the theme preference survives
+  the upgrade.

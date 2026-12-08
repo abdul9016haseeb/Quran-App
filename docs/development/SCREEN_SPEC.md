@@ -1,7 +1,7 @@
 # Screen Specification — Tamil Quran App
 
 **Version:** 0.1 (UI foundation + offline Quran)
-**Last updated:** 19 November 2026
+**Last updated:** 8 December 2026
 
 This document describes what each screen does **today**, including honest
 limitations. It is a build/QA reference, not a design wishlist. Where behaviour
@@ -23,7 +23,12 @@ Visual source: `mockup/original/` (primary), `mockup/stitch_redesign/` (secondar
    Tamil (400/600/700) through `expo-font`.
 2. While loading, shows a deep-green splash with the Arabic word القرآن, the
    Tamil app name, and a gold spinner.
-3. Then mounts `SafeAreaProvider` → `PreferencesProvider` → `Suspense` →
+3. Before the screens mount, a bootstrap step
+   (`src/services/storage/quranDatabaseBootstrap.ts`) checks that `quran.db`
+   contains the FTS5 search columns. A missing or outdated database is replaced
+   with the bundled asset; an already-compatible database is not copied again,
+   and `user_preferences.db` is left intact.
+4. Then mounts `SafeAreaProvider` → `PreferencesProvider` → `Suspense` →
    `SQLiteProvider` (bundled `quran.db`) → `RootNavigator`.
 
 **Rules:** no screen may render before fonts are ready. Do not add a second font
@@ -169,6 +174,10 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 4. The active ayah's number medallion turns gold and its play control becomes
    pause when the audio dock targets it; it shows an hourglass while buffering
    and a muted icon when the selected reciter has no verified edition.
+5. While a verse is playing, the reader follows the active verse and scrolls it
+   into view. Following is on by default per surah (session-only, not
+   persisted). Dragging the list suspends following until the user taps the
+   return control or starts a different verse.
 
 ### Audio dock (streaming)
 
@@ -179,6 +188,11 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
   within the surah, and finishing a verse continues with the next one.
 - Shows a live progress bar and `position / duration`, plus the line
   "ஒலி: AlQuran.cloud (islamic.network)".
+- A follow switch chip ("பின்தொடர்") enables or disables autoscroll; it is on
+  by default and resets per surah.
+- When following is suspended by a manual scroll, a pill above the dock reads
+  "வசனம் {n}-க்குச் செல்"; tapping it re-enables follow and scrolls to the
+  playing verse.
 - On failure the attribution line is replaced by the Tamil retry message; no
   invented progress and no silent substitution of another reciter.
 - Audio is streamed per verse from the CDN: no download, no cache, no
@@ -195,6 +209,7 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 - Arabic must be right-aligned and not clipped at 46sp.
 - Long Tamil lines must wrap with the token line height.
 - Dock must not cover the last ayah; add bottom padding.
+- The return pill must not overlap the dock, and the last ayah must clear both.
 
 ---
 
@@ -214,8 +229,20 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 
 - Matches surah metadata (Tamil name, transliteration, meaning, Arabic name,
   number) and ayah text through the bundled FTS5 index.
-- Tamil search works. Unvocalized Arabic queries currently return nothing because
-  the index preserves diacritics (PROJECT_STATE K-14).
+- Arabic queries match vocalised and unvocalised spellings. Matching ignores
+  Quranic diacritics, Quranic annotation/pause marks and tatweel, and treats
+  common Alef, Ya/Alef Maqsura, Teh Marbuta and Uthmani superscript-Alef
+  spellings of the same word as equivalent.
+- Normalisation applies to matching only: the reader shows the stored Arabic
+  and Tamil text verbatim, and result rows show the stored Tamil translation
+  unchanged.
+- Tamil search works and matches the stored translation text, which is not
+  modified.
+- Existing installations whose `quran.db` predates the search columns are
+  upgraded before the screens mount, so Arabic and Tamil search work after an
+  in-place app update; the stored theme preference is preserved.
+- Ayah results are capped at 40 rows per query; the counts recorded in
+  `TESTING.md` are full database totals, not the capped UI list.
 - Ayah results open the reader at ayah 1, not the matched verse (K-15).
 - No search history, no debounce needed at this dataset size.
 
@@ -391,7 +418,8 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 ### Layout
 
 - App identity block (Arabic/Tamil/Latin names, version).
-- Milestone statement: offline reading/search delivered; no backend/audio/AI.
+- Milestone statement: offline reading/search delivered; verse audio streams from
+  AlQuran.cloud; prayer calculation, Qibla sensor and AI are not implemented.
 - Status list: what works / what is mocked / what is blocked.
 - Rights section: app code is MIT; fonts are SIL OFL; Arabic is Tanzil CC BY 3.0;
   Tamil is QuranEnc `tamil_omar`; audio is not bundled.
