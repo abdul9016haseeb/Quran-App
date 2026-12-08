@@ -17,10 +17,12 @@ interface AudioDockProps {
   positionSeconds: number;
   durationSeconds: number;
   error: string | null;
+  followEnabled: boolean;
   bottomInset: number;
   onTogglePlay: () => void;
   onNext: () => void;
   onPrevious: () => void;
+  onToggleFollow: () => void;
   onOpenReciters: () => void;
   onClose?: () => void;
 }
@@ -43,10 +45,12 @@ export function AudioDock({
   positionSeconds,
   durationSeconds,
   error,
+  followEnabled,
   bottomInset,
   onTogglePlay,
   onNext,
   onPrevious,
+  onToggleFollow,
   onOpenReciters,
   onClose,
 }: AudioDockProps) {
@@ -163,7 +167,14 @@ export function AudioDock({
       </View>
 
       <View style={{ marginTop: 8 }}>
-        <ProgressBar value={progress} height={3} color={theme.colors.gold} />
+        <View style={styles.progressRow}>
+          <View style={{ flex: 1, marginRight: 8 }}>
+            <ProgressBar value={progress} height={3} color={theme.colors.gold} />
+          </View>
+          <AppText variant="caption" style={{ fontSize: 9 }}>
+            {formatTime(positionSeconds)} / {formatTime(durationSeconds)}
+          </AppText>
+        </View>
         <View style={styles.metaRow}>
           <AppText
             variant="caption"
@@ -173,9 +184,52 @@ export function AudioDock({
           >
             {error ?? AUDIO_PROVIDER.attributionTamil}
           </AppText>
-          <AppText variant="caption" style={{ fontSize: 9 }}>
-            {formatTime(positionSeconds)} / {formatTime(durationSeconds)}
-          </AppText>
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel={
+              followEnabled
+                ? 'வசனம் பின்தொடர்தலை நிறுத்து'
+                : 'வசனம் பின்தொடர்தலை இயக்கு'
+            }
+            accessibilityState={{ checked: followEnabled }}
+            hitSlop={8}
+            onPress={onToggleFollow}
+            style={({ pressed }) => [
+              styles.followChip,
+              {
+                borderRadius: theme.radii.pill,
+                backgroundColor: followEnabled
+                  ? theme.colors.primarySoft
+                  : theme.colors.surfaceMuted,
+                borderColor: followEnabled
+                  ? theme.colors.primary
+                  : theme.colors.border,
+                opacity: pressed ? 0.72 : 1,
+              },
+            ]}
+          >
+            <Ionicons
+              name={followEnabled ? 'locate' : 'locate-outline'}
+              size={12}
+              color={
+                followEnabled
+                  ? theme.colors.onPrimarySoft
+                  : theme.colors.textMuted
+              }
+              style={{ marginRight: 4 }}
+            />
+            <AppText
+              variant="label"
+              color={
+                followEnabled
+                  ? theme.colors.onPrimarySoft
+                  : theme.colors.textMuted
+              }
+              style={{ fontSize: 10 }}
+            >
+              பின்தொடர்
+            </AppText>
+          </Pressable>
         </View>
       </View>
     </View>
@@ -203,10 +257,21 @@ const styles = StyleSheet.create({
     flex: 1,
     marginRight: 4,
   },
+  progressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   metaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 4,
+    marginTop: 5,
+  },
+  followChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderWidth: 1,
   },
 });

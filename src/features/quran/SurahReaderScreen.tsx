@@ -2,7 +2,13 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useCallback, useMemo } from 'react';
-import { FlatList, type ListRenderItemInfo, StyleSheet, View } from 'react-native';
+import {
+  FlatList,
+  type ListRenderItemInfo,
+  Pressable,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -28,6 +34,7 @@ import { useSurahAyahs } from '../../data/quranRepository';
 import { AudioDock } from '../audio/components/AudioDock';
 import { useAyahAudio } from '../audio/useAyahAudio';
 import { AyahCard } from './components/AyahCard';
+import { useAyahAutoscroll } from './useAyahAutoscroll';
 import type { Ayah, ReadingMode } from '../../types/content';
 import type { RootStackParamList } from '../../navigation/types';
 
@@ -73,6 +80,39 @@ export function SurahReaderScreen() {
     isBuffering: isAyahBuffering,
     audioAvailable: isAyahAudioAvailable,
   } = audio;
+
+  const {
+    followEnabled,
+    showReturnButton,
+    setFlatListRef,
+    setListContainerRef,
+    registerAyahNode,
+    toggleFollow,
+    returnToActiveAyah,
+    resetSuspension,
+    onUserScrollBeginDrag,
+    onScrollToIndexFailed,
+  } = useAyahAutoscroll({
+    surahId: surah.id,
+    ayahNumbers,
+    activeAyah,
+    isPlaying: isAyahPlaying,
+  });
+
+  const handleCardTogglePlay = useCallback(
+    (ayahNumber: number) => {
+      if (activeAyah !== ayahNumber) {
+        resetSuspension();
+      }
+      toggleAyahAudio(ayahNumber);
+    },
+    [activeAyah, resetSuspension, toggleAyahAudio],
+  );
+
+  const handleCloseAudio = useCallback(() => {
+    resetSuspension();
+    audio.close();
+  }, [audio, resetSuspension]);
 
   const activeBookmarked =
     activeAyah != null ? isBookmarked(surah.id, activeAyah) : false;
@@ -326,7 +366,8 @@ export function SurahReaderScreen() {
             addedLabel: 'இன்று',
           })
         }
-        onTogglePlay={() => toggleAyahAudio(item.ayahNumber)}
+        onTogglePlay={() => handleCardTogglePlay(item.ayahNumber)}
+        onContainerRef={registerAyahNode}
       />
     ),
     [
@@ -340,7 +381,8 @@ export function SurahReaderScreen() {
       isAyahPlaying,
       isAyahBuffering,
       isAyahAudioAvailable,
-      toggleAyahAudio,
+      handleCardTogglePlay,
+      registerAyahNode,
       toggleBookmark,
     ]
   );
@@ -385,26 +427,67 @@ export function SurahReaderScreen() {
         }
       />
 
-      <FlatList<Ayah>
-        data={ayahs}
-        keyExtractor={keyExtractor}
-        renderItem={renderItem}
-        ItemSeparatorComponent={renderSeparator}
-        ListHeaderComponent={renderHeader}
-        ListFooterComponent={renderFooter}
-        contentContainerStyle={{
-          padding: theme.spacing.lg,
-          paddingBottom:
-            activeAyah != null
-              ? 136 + insets.bottom
-              : theme.spacing.xl + insets.bottom,
-        }}
-        showsVerticalScrollIndicator={false}
-        initialNumToRender={8}
-        maxToRenderPerBatch={10}
-        windowSize={5}
-        removeClippedSubviews
-      />
+      <View ref={setListContainerRef} style={{ flex: 1 }}>
+        <FlatList<Ayah>
+          ref={setFlatListRef}
+          data={ayahs}
+          keyExtractor={keyExtractor}
+          renderItem={renderItem}
+          ItemSeparatorComponent={renderSeparator}
+          ListHeaderComponent={renderHeader}
+          ListFooterComponent={renderFooter}
+          contentContainerStyle={{
+            padding: theme.spacing.lg,
+            paddingBottom:
+              activeAyah != null
+                ? 148 + insets.bottom
+                : theme.spacing.xl + insets.bottom,
+          }}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={8}
+          maxToRenderPerBatch={10}
+          windowSize={5}
+          removeClippedSubviews
+          onScrollBeginDrag={onUserScrollBeginDrag}
+          onScrollToIndexFailed={onScrollToIndexFailed}
+        />
+      </View>
+
+      {showReturnButton && activeAyah != null ? (
+        <View
+          pointerEvents="box-none"
+          style={[styles.returnWrap, { bottom: insets.bottom + 144 }]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`ஓதும் வசனம் ${activeAyah}-க்குத் திரும்பு`}
+            onPress={returnToActiveAyah}
+            style={({ pressed }) => [
+              styles.returnButton,
+              {
+                backgroundColor: theme.colors.primary,
+                borderRadius: theme.radii.pill,
+                opacity: pressed ? 0.8 : 1,
+              },
+              theme.shadows.floating,
+            ]}
+          >
+            <Ionicons
+              name="locate"
+              size={15}
+              color={theme.colors.onPrimary}
+              style={{ marginRight: 6 }}
+            />
+            <AppText
+              variant="label"
+              color={theme.colors.onPrimary}
+              style={{ fontSize: 12 }}
+            >
+              வசனம் {activeAyah}-க்குச் செல்
+            </AppText>
+          </Pressable>
+        </View>
+      ) : null}
 
       {activeAyah != null ? (
         <AudioDock
@@ -416,12 +499,14 @@ export function SurahReaderScreen() {
           positionSeconds={audio.positionSeconds}
           durationSeconds={audio.durationSeconds}
           error={audio.error}
+          followEnabled={followEnabled}
           bottomInset={insets.bottom}
           onTogglePlay={() => audio.toggle(activeAyah)}
           onNext={audio.next}
           onPrevious={audio.previous}
+          onToggleFollow={toggleFollow}
           onOpenReciters={() => navigation.navigate('ReciterPicker')}
-          onClose={audio.close}
+          onClose={handleCloseAudio}
         />
       ) : null}
     </Screen>
@@ -433,5 +518,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  returnWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 25,
+  },
+  returnButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 40,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
 });

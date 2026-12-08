@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, type ComponentRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { useAppTheme } from '../../../app/providers/PreferencesProvider';
@@ -19,6 +19,7 @@ interface AyahCardProps {
   playDisabled: boolean;
   onToggleBookmark: () => void;
   onTogglePlay: () => void;
+  onContainerRef?: (ayahNumber: number, node: ComponentRef<typeof View> | null) => void;
 }
 
 function AyahCardComponent({
@@ -33,14 +34,22 @@ function AyahCardComponent({
   playDisabled,
   onToggleBookmark,
   onTogglePlay,
+  onContainerRef,
 }: AyahCardProps) {
   const theme = useAppTheme();
 
   const showArabic = readingMode === 'both' || readingMode === 'arabic';
   const showTamil = readingMode === 'both' || readingMode === 'tamil';
 
+  const handleContainerRef = useCallback(
+    (node: ComponentRef<typeof View> | null) => {
+      onContainerRef?.(ayah.ayahNumber, node);
+    },
+    [ayah.ayahNumber, onContainerRef],
+  );
+
   return (
-    <View>
+    <View ref={handleContainerRef} collapsable={false}>
       <View style={styles.topRow}>
         <View
           style={{
@@ -152,7 +161,8 @@ export const AyahCard = React.memo(AyahCardComponent, (prev, next) => {
     prev.active === next.active &&
     prev.playing === next.playing &&
     prev.buffering === next.buffering &&
-    prev.playDisabled === next.playDisabled
+    prev.playDisabled === next.playDisabled &&
+    prev.onContainerRef === next.onContainerRef
   );
 });
 
