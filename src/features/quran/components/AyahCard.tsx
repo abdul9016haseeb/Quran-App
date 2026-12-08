@@ -1,8 +1,7 @@
-import React, { useCallback, type ComponentRef } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useCallback } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { useAppTheme } from '../../../app/providers/PreferencesProvider';
-import { AppText } from '../../../components/ui/AppText';
 import { IconButton } from '../../../components/ui/IconButton';
 import { SampleBadge } from '../../../components/ui/SampleBadge';
 import type { Ayah, ReadingMode } from '../../../types/content';
@@ -17,9 +16,8 @@ interface AyahCardProps {
   playing: boolean;
   buffering: boolean;
   playDisabled: boolean;
-  onToggleBookmark: () => void;
-  onTogglePlay: () => void;
-  onContainerRef?: (ayahNumber: number, node: ComponentRef<typeof View> | null) => void;
+  onToggleBookmark: (ayah: Ayah) => void;
+  onTogglePlay: (ayahNumber: number) => void;
 }
 
 function AyahCardComponent({
@@ -34,118 +32,135 @@ function AyahCardComponent({
   playDisabled,
   onToggleBookmark,
   onTogglePlay,
-  onContainerRef,
 }: AyahCardProps) {
   const theme = useAppTheme();
 
   const showArabic = readingMode === 'both' || readingMode === 'arabic';
   const showTamil = readingMode === 'both' || readingMode === 'tamil';
 
-  const handleContainerRef = useCallback(
-    (node: ComponentRef<typeof View> | null) => {
-      onContainerRef?.(ayah.ayahNumber, node);
-    },
-    [ayah.ayahNumber, onContainerRef],
-  );
+  const handleToggleBookmark = useCallback(() => {
+    onToggleBookmark(ayah);
+  }, [ayah, onToggleBookmark]);
+
+  const handleTogglePlay = useCallback(() => {
+    onTogglePlay(ayah.ayahNumber);
+  }, [ayah.ayahNumber, onTogglePlay]);
 
   return (
-    <View ref={handleContainerRef} collapsable={false}>
+    <View>
       <View style={styles.topRow}>
         <View
-          style={{
-            minWidth: 32,
-            height: 30,
-            paddingHorizontal: 8,
-            borderRadius: theme.radii.xs,
-            backgroundColor: active
-              ? theme.colors.goldSoft
-              : theme.colors.primarySoft,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
+          style={[
+            styles.badge,
+            {
+              borderRadius: theme.radii.xs,
+              backgroundColor: active
+                ? theme.colors.goldSoft
+                : theme.colors.primarySoft,
+            },
+          ]}
         >
-          <AppText
-            variant="label"
-            color={active ? theme.colors.goldText : theme.colors.onPrimarySoft}
-            style={{ fontSize: 12 }}
+          <Text
+            maxFontSizeMultiplier={1.8}
+            style={[
+              styles.badgeText,
+              {
+                fontFamily: theme.fonts.tamilSemiBold,
+                color: active ? theme.colors.goldText : theme.colors.onPrimarySoft,
+              },
+            ]}
           >
             {ayah.ayahNumber}
-          </AppText>
+          </Text>
         </View>
 
-        {ayah.isPlaceholder ? <SampleBadge style={{ marginLeft: 8 }} /> : null}
+        {ayah.isPlaceholder ? <SampleBadge style={styles.sampleBadge} /> : null}
 
-        <View style={{ flex: 1 }} />
+        <View style={styles.spacer} />
 
-        <IconButton
-          name={bookmarked ? 'bookmark' : 'bookmark-outline'}
-          label={bookmarked ? 'குறிப்பை நீக்கு' : 'குறிப்பில் சேர்'}
-          onPress={onToggleBookmark}
-          variant={bookmarked ? 'gold' : 'plain'}
-          size={19}
-        />
-        <IconButton
-          name={
-            playDisabled
-              ? 'volume-mute-outline'
-              : buffering
-                ? 'hourglass-outline'
-                : playing
-                  ? 'pause-circle'
-                  : 'play-circle'
-          }
-          label={
-            playDisabled
-              ? 'இந்த ஓதுபவருக்கு ஒலி இல்லை'
-              : buffering
-                ? 'ஒலி ஏற்றப்படுகிறது'
-                : playing
-                  ? 'இடைநிறுத்து'
-                  : 'வசனத்தை இயக்கு'
-          }
-          onPress={onTogglePlay}
-          variant="plain"
-          size={24}
-          disabled={playDisabled}
-        />
+        <View style={[styles.actions, { gap: theme.spacing.sm }]}>
+          <IconButton
+            name={bookmarked ? 'bookmark' : 'bookmark-outline'}
+            label={bookmarked ? 'குறிப்பை நீக்கு' : 'குறிப்பில் சேர்'}
+            onPress={handleToggleBookmark}
+            variant={bookmarked ? 'gold' : 'plain'}
+            size={19}
+          />
+          <IconButton
+            name={
+              playDisabled
+                ? 'volume-mute-outline'
+                : buffering
+                  ? 'hourglass-outline'
+                  : playing
+                    ? 'pause-circle'
+                    : 'play-circle'
+            }
+            label={
+              playDisabled
+                ? 'இந்த ஓதுபவருக்கு ஒலி இல்லை'
+                : buffering
+                  ? 'ஒலி ஏற்றப்படுகிறது'
+                  : playing
+                    ? 'இடைநிறுத்து'
+                    : 'வசனத்தை இயக்கு'
+            }
+            onPress={handleTogglePlay}
+            variant="plain"
+            size={24}
+            disabled={playDisabled}
+          />
+        </View>
       </View>
 
       {showArabic ? (
-        <AppText
-          variant="arabic"
-          align="right"
-          style={{
-            fontSize: arabicFontSize,
-            lineHeight: arabicFontSize * 1.75,
-            marginTop: theme.spacing.md,
-          }}
+        <Text
+          maxFontSizeMultiplier={1.8}
+          textBreakStrategy="simple"
+          style={[
+            styles.arabicText,
+            {
+              fontFamily: theme.fonts.arabic,
+              color: theme.colors.text,
+              fontSize: arabicFontSize,
+              lineHeight: arabicFontSize * 1.75,
+              marginTop: theme.spacing.md,
+            },
+          ]}
         >
           {ayah.arabic}
-        </AppText>
+        </Text>
       ) : null}
 
       {showTamil ? (
-        <AppText
-          variant="readerTamil"
-          color={theme.colors.textSecondary}
+        <Text
+          maxFontSizeMultiplier={1.8}
+          textBreakStrategy="simple"
           style={{
+            fontFamily: theme.fonts.tamilRegular,
+            color: theme.colors.textSecondary,
             marginTop: showArabic ? theme.spacing.md : theme.spacing.sm,
             fontSize: tamilFontSize,
             lineHeight: tamilFontSize * 1.75,
           }}
         >
           {ayah.tamil}
-        </AppText>
+        </Text>
       ) : null}
 
       {ayah.isPlaceholder ? (
-        <AppText
-          variant="caption"
-          color={theme.colors.goldText}
-          style={{ marginTop: theme.spacing.sm, fontSize: 10 }}
+        <Text
+          maxFontSizeMultiplier={1.8}
+          style={{
+            fontFamily: theme.fonts.tamilRegular,
+            color: theme.colors.goldText,
+            marginTop: theme.spacing.sm,
+            fontSize: 10,
+            lineHeight: 16,
+          }}
         >
           இந்த உரை பாட வடிவமைப்புக்கான மாதிரி; குர்ஆன் வசனம் அல்ல.
-        </AppText>
+        </Text>
       ) : null}
     </View>
   );
@@ -162,7 +177,8 @@ export const AyahCard = React.memo(AyahCardComponent, (prev, next) => {
     prev.playing === next.playing &&
     prev.buffering === next.buffering &&
     prev.playDisabled === next.playDisabled &&
-    prev.onContainerRef === next.onContainerRef
+    prev.onToggleBookmark === next.onToggleBookmark &&
+    prev.onTogglePlay === next.onTogglePlay
   );
 });
 
@@ -170,5 +186,31 @@ const styles = StyleSheet.create({
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  badge: {
+    minWidth: 32,
+    height: 30,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: {
+    fontSize: 12,
+    lineHeight: 16,
+    letterSpacing: 0.3,
+  },
+  sampleBadge: {
+    marginLeft: 8,
+  },
+  spacer: {
+    flex: 1,
+  },
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  arabicText: {
+    writingDirection: 'rtl',
+    textAlign: 'right',
   },
 });

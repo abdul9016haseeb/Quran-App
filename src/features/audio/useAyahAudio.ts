@@ -1,12 +1,13 @@
 import {
   setAudioModeAsync,
   useAudioPlayer,
-  useAudioPlayerStatus,
+  type AudioPlayer,
   type AudioStatus,
 } from 'expo-audio';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getAyahAudioUrl, isReciterAudioAvailable } from './audioSource';
+import { getSteppedAyah, resolveCompletionAction } from './playbackState';
 
 const PLAYBACK_ERROR =
   'ஒலியை இயக்க முடியவில்லை. இணைய இணைப்பைச் சரிபார்த்து மீண்டும் முயலவும்.';
@@ -18,15 +19,16 @@ interface UseAyahAudioOptions {
 }
 
 export interface AyahAudioState {
+  player: AudioPlayer;
   activeAyah: number | null;
   isPlaying: boolean;
   isBuffering: boolean;
-  progress: number;
-  positionSeconds: number;
-  durationSeconds: number;
   error: string | null;
   audioAvailable: boolean;
   toggle: (ayahNumber: number) => void;
+  toggleRepeatOne: () => void;
+  getRepeatOne: () => boolean;
+  subscribeRepeatOne: (listener: () => void) => () => void;
   next: () => void;
   previous: () => void;
   close: () => void;
@@ -35,10 +37,9 @@ export interface AyahAudioState {
 /**
  * Per-ayah streaming playback for the reader.
  *
- * One native player is reused for every verse: `replace({ uri })` points it at
- * the next AlQuran.cloud file, so starting a verse is a single CDN request and
- * no audio is stored on disk. When a verse finishes, playback continues with
- * the next one; at the end of the surah it stops.
+ * Uses event-driven `playbackStatusUpdate` filtering so routine 250 ms timer
+ * ticks do not re-render SurahReaderScreen or its FlatList, and an external
+ * ref subscription for Repeat One so toggling never triggers screen re-renders.
  */
 export function useAyahAudio({
   surahId,
@@ -46,29 +47,51 @@ export function useAyahAudio({
   ayahNumbers,
 }: UseAyahAudioOptions): AyahAudioState {
   const player = useAudioPlayer(null, { updateInterval: 250 });
-  const status = useAudioPlayerStatus(player);
 
   const [activeAyah, setActiveAyah] = useState<number | null>(null);
   const [wantsPlay, setWantsPlay] = useState(false);
+  const [isBufferingState, setIsBufferingState] = useState(false);
+  const [isLoadedState, setIsLoadedState] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
 
   const activeRef = useRef<number | null>(null);
   const wantsPlayRef = useRef(false);
+  const repeatOneRef = useRef(false);
+  const repeatListenersRef = useRef(new Set<() => void>());
+  const bufferingRef = useRef(false);
+  const loadedRef = useRef(false);
+  const runtimeErrorRef = useRef<string | null>(null);
   const finishHandledRef = useRef(false);
+  const playbackGenRef = useRef(0);
   const previousReciterRef = useRef(reciterId);
-  const statusRef = useRef(status);
+  const previousSurahRef = useRef(surahId);
+  const ayahNumbersRef = useRef(ayahNumbers);
+  const statusRef = useRef<AudioStatus>(player.currentStatus);
+
+  const notifyRepeatListeners = useCallback(() => {
+    repeatListenersRef.current.forEach((listener) => {
+      listener();
+    });
+  }, []);
+
+  const getRepeatOne = useCallback(() => repeatOneRef.current, []);
+
+  const subscribeRepeatOne = useCallback((listener: () => void) => {
+    repeatListenersRef.current.add(listener);
+    return () => {
+      repeatListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const toggleRepeatOne = useCallback(() => {
+    repeatOneRef.current = !repeatOneRef.current;
+    notifyRepeatListeners();
+  }, [notifyRepeatListeners]);
 
   useEffect(() => {
-    activeRef.current = activeAyah;
-  }, [activeAyah]);
-
-  useEffect(() => {
-    wantsPlayRef.current = wantsPlay;
-  }, [wantsPlay]);
-
-  useEffect(() => {
-    statusRef.current = status;
-  }, [status]);
+    ayahNumbersRef.current = ayahNumbers;
+  }, [ayahNumbers]);
 
   useEffect(() => {
     setAudioModeAsync({
@@ -80,15 +103,48 @@ export function useAyahAudio({
     });
   }, []);
 
+  // Reset active state if the mounted reader navigates to another surah.
+  useEffect(() => {
+    if (previousSurahRef.current === surahId) return;
+    previousSurahRef.current = surahId;
+    playbackGenRef.current += 1;
+    player.pause();
+    activeRef.current = null;
+    wantsPlayRef.current = false;
+    if (repeatOneRef.current) {
+      repeatOneRef.current = false;
+      notifyRepeatListeners();
+    }
+    bufferingRef.current = false;
+    loadedRef.current = false;
+    runtimeErrorRef.current = null;
+    finishHandledRef.current = false;
+    setActiveAyah(null);
+    setWantsPlay(false);
+    setIsBufferingState(false);
+    setIsLoadedState(false);
+    setError(null);
+    setRuntimeError(null);
+  }, [notifyRepeatListeners, player, surahId]);
+
   const playAyah = useCallback(
     (ayahNumber: number) => {
       const uri = getAyahAudioUrl(reciterId, surahId, ayahNumber);
+      playbackGenRef.current += 1;
+      finishHandledRef.current = false;
       if (!uri) {
+        wantsPlayRef.current = false;
         setError('இந்த ஓதுபவருக்கு சரிபார்க்கப்பட்ட வசன ஒலி இல்லை.');
         setWantsPlay(false);
         return;
       }
       setError(null);
+      if (runtimeErrorRef.current !== null) {
+        runtimeErrorRef.current = null;
+        setRuntimeError(null);
+      }
+      activeRef.current = ayahNumber;
+      wantsPlayRef.current = true;
       setActiveAyah(ayahNumber);
       setWantsPlay(true);
       player.replace({ uri });
@@ -99,70 +155,172 @@ export function useAyahAudio({
 
   const toggle = useCallback(
     (ayahNumber: number) => {
-      if (activeAyah !== ayahNumber) {
+      if (activeRef.current !== ayahNumber) {
         playAyah(ayahNumber);
         return;
       }
       const current = statusRef.current;
-      if (current.playing) {
+      if (current.playing || wantsPlayRef.current) {
+        playbackGenRef.current += 1;
+        wantsPlayRef.current = false;
         player.pause();
         setWantsPlay(false);
         return;
       }
-      if (current.duration > 0 && current.currentTime >= current.duration - 0.3) {
-        void player.seekTo(0);
-      }
+      const gen = ++playbackGenRef.current;
+      finishHandledRef.current = false;
       setError(null);
+      wantsPlayRef.current = true;
       setWantsPlay(true);
+      if (current.duration > 0 && current.currentTime >= current.duration - 0.3) {
+        void (async () => {
+          try {
+            await player.seekTo(0);
+            if (
+              playbackGenRef.current !== gen ||
+              !wantsPlayRef.current ||
+              activeRef.current !== ayahNumber
+            ) {
+              return;
+            }
+            player.play();
+          } catch {
+            if (
+              playbackGenRef.current === gen &&
+              wantsPlayRef.current &&
+              activeRef.current === ayahNumber
+            ) {
+              playAyah(ayahNumber);
+            }
+          }
+        })();
+        return;
+      }
       player.play();
     },
-    [activeAyah, playAyah, player],
+    [playAyah, player],
   );
 
   const step = useCallback(
     (direction: 1 | -1) => {
-      if (ayahNumbers.length === 0) return;
-      const current = activeAyah ?? ayahNumbers[0];
-      const index = current == null ? -1 : ayahNumbers.indexOf(current);
-      const base = index >= 0 ? index : 0;
-      const nextIndex =
-        (base + direction + ayahNumbers.length) % ayahNumbers.length;
-      const target = ayahNumbers[nextIndex];
+      const target = getSteppedAyah(activeRef.current, ayahNumbersRef.current, direction);
       if (target == null) return;
       playAyah(target);
     },
-    [activeAyah, ayahNumbers, playAyah],
+    [playAyah],
   );
 
   const next = useCallback(() => step(1), [step]);
   const previous = useCallback(() => step(-1), [step]);
 
   const close = useCallback(() => {
+    playbackGenRef.current += 1;
     player.pause();
+    activeRef.current = null;
+    wantsPlayRef.current = false;
+    if (repeatOneRef.current) {
+      repeatOneRef.current = false;
+      notifyRepeatListeners();
+    }
+    bufferingRef.current = false;
+    loadedRef.current = false;
+    runtimeErrorRef.current = null;
+    finishHandledRef.current = false;
     setActiveAyah(null);
     setWantsPlay(false);
+    setIsBufferingState(false);
+    setIsLoadedState(false);
     setError(null);
-  }, [player]);
+    setRuntimeError(null);
+  }, [notifyRepeatListeners, player]);
 
-  // Continue with the next verse when one finishes.
+  // Listen to native player updates and evaluate completion against the latest
+  // refs so mid-ayah Repeat One changes apply cleanly without stale closures.
   useEffect(() => {
-    if (!status.didJustFinish) {
-      finishHandledRef.current = false;
-      return;
-    }
-    if (finishHandledRef.current) return;
-    finishHandledRef.current = true;
+    const subscription = player.addListener('playbackStatusUpdate', (nextStatus) => {
+      statusRef.current = nextStatus;
 
-    const current = activeRef.current;
-    if (current == null) return;
-    const index = ayahNumbers.indexOf(current);
-    const nextAyah = index >= 0 ? ayahNumbers[index + 1] : undefined;
-    if (nextAyah == null) {
-      setWantsPlay(false);
-      return;
-    }
-    playAyah(nextAyah);
-  }, [ayahNumbers, playAyah, status.didJustFinish]);
+      const nextErr =
+        (nextStatus as AudioStatus & { readonly error?: string }).error ?? null;
+      if (nextErr !== runtimeErrorRef.current) {
+        runtimeErrorRef.current = nextErr;
+        setRuntimeError(nextErr);
+        if (nextErr) {
+          playbackGenRef.current += 1;
+          wantsPlayRef.current = false;
+          setWantsPlay(false);
+          setError(PLAYBACK_ERROR);
+        }
+      }
+
+      if (nextStatus.isBuffering !== bufferingRef.current) {
+        bufferingRef.current = nextStatus.isBuffering;
+        setIsBufferingState(nextStatus.isBuffering);
+      }
+
+      if (nextStatus.isLoaded !== loadedRef.current) {
+        loadedRef.current = nextStatus.isLoaded;
+        setIsLoadedState(nextStatus.isLoaded);
+      }
+
+      if (!nextStatus.didJustFinish) {
+        finishHandledRef.current = false;
+        return;
+      }
+      if (finishHandledRef.current) return;
+      finishHandledRef.current = true;
+
+      const action = resolveCompletionAction({
+        activeAyah: activeRef.current,
+        ayahNumbers: ayahNumbersRef.current,
+        repeatOne: repeatOneRef.current,
+      });
+
+      if (action.type === 'stop') {
+        wantsPlayRef.current = false;
+        setWantsPlay(false);
+        return;
+      }
+
+      if (action.type === 'advance') {
+        playAyah(action.ayahNumber);
+        return;
+      }
+
+      const gen = ++playbackGenRef.current;
+      const repeatAyah = action.ayahNumber;
+      setError(null);
+      if (!wantsPlayRef.current) {
+        wantsPlayRef.current = true;
+        setWantsPlay(true);
+      }
+      void (async () => {
+        try {
+          await player.seekTo(0);
+          if (
+            playbackGenRef.current !== gen ||
+            !wantsPlayRef.current ||
+            activeRef.current !== repeatAyah
+          ) {
+            return;
+          }
+          player.play();
+        } catch {
+          if (
+            playbackGenRef.current === gen &&
+            wantsPlayRef.current &&
+            activeRef.current === repeatAyah
+          ) {
+            playAyah(repeatAyah);
+          }
+        }
+      })();
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [playAyah, player]);
 
   // Switching reciter mid-playback reloads the same verse from the new edition.
   useEffect(() => {
@@ -171,9 +329,11 @@ export function useAyahAudio({
 
     const current = activeRef.current;
     if (current == null) return;
+    playbackGenRef.current += 1;
     const uri = getAyahAudioUrl(reciterId, surahId, current);
     if (!uri) {
       player.pause();
+      wantsPlayRef.current = false;
       setWantsPlay(false);
       setError('இந்த ஓதுபவருக்கு சரிபார்க்கப்பட்ட வசன ஒலி இல்லை.');
       return;
@@ -183,28 +343,43 @@ export function useAyahAudio({
     if (wantsPlayRef.current) player.play();
   }, [player, reciterId, surahId]);
 
-  const runtimeError = (status as AudioStatus & { readonly error?: string }).error;
   const playbackError = runtimeError ? PLAYBACK_ERROR : error;
+  const isPlaying = activeAyah != null && wantsPlay && runtimeError == null;
+  const isBuffering =
+    activeAyah != null &&
+    (isBufferingState || (wantsPlay && !isLoadedState && playbackError == null));
+  const audioAvailable = isReciterAudioAvailable(reciterId);
 
-  const duration = Number.isFinite(status.duration) ? status.duration : 0;
-  const position = Number.isFinite(status.currentTime) ? status.currentTime : 0;
-  const progress = duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0;
-
-  return {
-    activeAyah,
-    isPlaying: activeAyah != null && wantsPlay && runtimeError == null,
-    isBuffering:
-      activeAyah != null &&
-      (status.isBuffering ||
-        (wantsPlay && !status.isLoaded && playbackError == null)),
-    progress,
-    positionSeconds: position,
-    durationSeconds: duration,
-    error: playbackError,
-    audioAvailable: isReciterAudioAvailable(reciterId),
-    toggle,
-    next,
-    previous,
-    close,
-  };
+  return useMemo(
+    () => ({
+      player,
+      activeAyah,
+      isPlaying,
+      isBuffering,
+      error: playbackError,
+      audioAvailable,
+      toggle,
+      toggleRepeatOne,
+      getRepeatOne,
+      subscribeRepeatOne,
+      next,
+      previous,
+      close,
+    }),
+    [
+      player,
+      activeAyah,
+      isPlaying,
+      isBuffering,
+      playbackError,
+      audioAvailable,
+      toggle,
+      toggleRepeatOne,
+      getRepeatOne,
+      subscribeRepeatOne,
+      next,
+      previous,
+      close,
+    ],
+  );
 }

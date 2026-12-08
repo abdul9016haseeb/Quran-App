@@ -70,7 +70,11 @@ export function MainTabs() {
       }}
     >
       <Tab.Screen name="Home" component={HomeScreen} />
-      <Tab.Screen name="Quran" component={SurahIndexScreen} />
+      <Tab.Screen
+        name="Quran"
+        component={SurahIndexScreen}
+        options={{ lazy: false }}
+      />
       <Tab.Screen name="Prayer" component={PrayerTimesScreen} />
       <Tab.Screen name="Settings" component={SettingsScreen} />
     </Tab.Navigator>

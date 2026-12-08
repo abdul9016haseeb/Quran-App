@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useCallback, useMemo, useState } from 'react';
-import { FlatList, type ListRenderItemInfo, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
 import { useAppTheme } from '../../app/providers/PreferencesProvider';
@@ -18,7 +18,6 @@ import {
 } from '../../components/ui/SegmentedControl';
 import { MOCK_SURAHS, TOTAL_SURAH_COUNT } from '../../data/mock/surahs';
 import { SurahRow } from './components/SurahRow';
-import type { Surah } from '../../types/content';
 import type { RootStackParamList } from '../../navigation/types';
 
 type ListMode = 'surah' | 'juz' | 'page';
@@ -167,24 +166,33 @@ export function SurahIndexScreen() {
     [theme]
   );
 
-  const renderSurahItem = useCallback(
-    ({ item, index }: ListRenderItemInfo<Surah>) => (
-      <View style={{ backgroundColor: theme.colors.surface }}>
-        <SurahRow
-          surah={item}
-          showDivider={index !== filtered.length - 1}
-          onPress={() =>
-            navigation.navigate('SurahReader', {
-              surahId: item.id,
-            })
-          }
-        />
-      </View>
-    ),
-    [theme.colors.surface, filtered.length, navigation]
+  const handleSelectSurah = useCallback(
+    (surahId: number) => {
+      navigation.navigate('SurahReader', { surahId });
+    },
+    [navigation]
   );
 
-  const keyExtractor = useCallback((item: Surah) => String(item.id), []);
+  const surahRows = useMemo(
+    () =>
+      filtered.map((item, index) => (
+        <SurahRow
+          key={item.id}
+          surah={item}
+          showDivider={index !== filtered.length - 1}
+          onSelect={handleSelectSurah}
+        />
+      )),
+    [filtered, handleSelectSurah]
+  );
+
+  const contentContainerStyle = useMemo(
+    () => ({
+      paddingHorizontal: theme.spacing.lg,
+      paddingBottom: theme.spacing.xxxl,
+    }),
+    [theme.spacing.lg, theme.spacing.xxxl]
+  );
 
   return (
     <Screen edges={['top', 'left', 'right']}>
@@ -222,13 +230,16 @@ export function SurahIndexScreen() {
       </View>
 
       {mode === 'surah' ? (
-        <FlatList<Surah>
-          data={filtered}
-          keyExtractor={keyExtractor}
-          renderItem={renderSurahItem}
-          ListHeaderComponent={renderHeader}
-          ListFooterComponent={renderFooter}
-          ListEmptyComponent={
+        <ScrollView
+          contentContainerStyle={contentContainerStyle}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          removeClippedSubviews
+        >
+          {renderHeader}
+          {surahRows.length > 0 ? (
+            surahRows
+          ) : (
             <Card style={{ marginTop: theme.spacing.md }}>
               <EmptyState
                 icon="search-outline"
@@ -236,18 +247,9 @@ export function SurahIndexScreen() {
                 description="வேறு அத்தியாயப் பெயர் அல்லது எண்ணை முயலுங்கள்."
               />
             </Card>
-          }
-          contentContainerStyle={{
-            paddingHorizontal: theme.spacing.lg,
-            paddingBottom: theme.spacing.xxxl,
-          }}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          initialNumToRender={15}
-          maxToRenderPerBatch={15}
-          windowSize={5}
-          removeClippedSubviews
-        />
+          )}
+          {renderFooter}
+        </ScrollView>
       ) : (
         <View style={{ paddingHorizontal: theme.spacing.lg }}>
           {renderHeader}
