@@ -133,10 +133,19 @@ Numbering is stable; use these IDs in tasks and reviews.
   playback.
 - **FR-35** All ayahs of the selected surah render from the bundled database.
 - **FR-36** Opening the reader with an unknown surah id fails gracefully.
-- **FR-37** While a verse is playing with follow enabled, the reader scrolls to
-  keep the active verse in view. Manual scrolling suspends following and
-  reveals a return-to-playing-verse control; the audio dock provides a follow
-  toggle to disable or re-enable the behaviour.
+- **FR-37** While a verse is playing, the reader aligns the beginning of that
+  verse to the top of the reading area below the header when playback starts,
+  resumes, or advances to another verse. Manual scrolling remains available
+  between verse transitions; pausing playback leaves scrolling unrestricted.
+- **FR-38** The audio dock provides a Repeat One switch for the active verse.
+  While it is on, that verse repeats after each completion until the switch is
+  turned off. Turning it off mid-verse lets that verse finish and then continues
+  with the next verse; with Repeat One off, the last verse of a surah stops at
+  the end rather than wrapping to the first.
+
+*Status (8 Dec 2026): the top-aligned auto-scroll in FR-37 and Repeat One in
+FR-38 are implemented in the working tree on `feature/surah-reader-screen`,
+uncommitted and pending owner acceptance.*
 
 ### 3.5 Search
 
@@ -226,7 +235,9 @@ Numbering is stable; use these IDs in tasks and reviews.
   labels/roles on interactive elements; support dynamic type where practical;
   no text embedded in images.
 - **NFR-02 Performance:** 60 fps scrolling on mid-range Android for the reader
-  and lists; no unnecessary re-renders from the preferences provider.
+  and lists. The static 114-surah index avoids a cold `FlatList` mount, playback
+  progress ticks are isolated to the audio dock, and preferences or audio
+  updates must not re-render the reader list unnecessarily.
 - **NFR-03 Responsiveness:** works from 320 dp width to tablet widths; safe-area
   insets respected on all edges.
 - **NFR-04 Typography:** Tamil glyphs must not clip; line heights accommodate

@@ -11,6 +11,11 @@ marked **[NOT IMPLEMENTED]**.
 Navigation contract: `src/navigation/types.ts`.
 Visual source: `mockup/original/` (primary), `mockup/stitch_redesign/` (secondary).
 
+**Status note (8 Dec 2026):** The list/reader performance pass, top-aligned
+auto-scroll and Repeat One behaviour described below are implemented in the
+working tree on `feature/surah-reader-screen` (HEAD `8ac6392`) but are
+**uncommitted and pending owner acceptance**.
+
 ---
 
 ## 0. Global shell
@@ -68,7 +73,7 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 | `ScreenHeader` | back button, title, subtitle, right actions |
 | `AppText` | typography variants bound to fonts/tokens |
 | `Card` | surface with radius/border/shadow |
-| `IconButton` | 44dp icon action; variants plain/gold |
+| `IconButton` | Memoised 40/46dp icon action with hit slop clamped to a 44dp minimum touch target; variants plain/gold |
 | `Pill` | compact metadata chip |
 | `SampleBadge` | "மாதிரித் தரவு" disclosure |
 | `SectionHeading` | section title + optional action |
@@ -135,6 +140,11 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 ### Behaviour
 
 - Surah mode: filter by Tamil name, transliteration, Arabic name or number.
+- The surah list is a static `ScrollView` of 114 memoised rows (not a
+  virtualised `FlatList`) with clipping removal enabled and a stable row
+  callback, so tab switches and fast scrolling stay responsive.
+- The Quran tab is mounted eagerly (`lazy: false`) so the list is ready on the
+  first tab switch.
 - Juz/Page modes: explanatory empty state, **no fabricated divisions**.
 - Tapping a row → `SurahReader` with `surahId`.
 - Empty search → "முடிவுகள் இல்லை" state.
@@ -173,11 +183,14 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
    A hairline divider separates consecutive verses.
 4. The active ayah's number medallion turns gold and its play control becomes
    pause when the audio dock targets it; it shows an hourglass while buffering
-   and a muted icon when the selected reciter has no verified edition.
-5. While a verse is playing, the reader follows the active verse and scrolls it
-   into view. Following is on by default per surah (session-only, not
-   persisted). Dragging the list suspends following until the user taps the
-   return control or starts a different verse.
+   and a muted icon when the selected reciter has no verified edition. No
+   full-row background tint is applied; the gold badge and icon state are the
+   only active-ayah signals.
+5. While a verse is playing, the reader aligns the beginning of that verse to
+   the top of the reading area below the header when playback starts, resumes,
+   or advances to another verse. Manual scrolling works between verse
+   transitions; pausing playback leaves scrolling unrestricted. There is no
+   follow toggle chip, floating return pill or drag-suspension state.
 
 ### Audio dock (streaming)
 
@@ -185,14 +198,15 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
   activated and disappears when closed.
 - Shows the active surah + verse, the selected reciter and `AlQuran.cloud`.
 - Previous / play-pause / next act on the real stream; previous and next wrap
-  within the surah, and finishing a verse continues with the next one.
+  within the surah, and finishing a verse continues with the next one when
+  Repeat One is off. The final verse of a surah stops instead of wrapping.
 - Shows a live progress bar and `position / duration`, plus the line
-  "ஒலி: AlQuran.cloud (islamic.network)".
-- A follow switch chip ("பின்தொடர்") enables or disables autoscroll; it is on
-  by default and resets per surah.
-- When following is suspended by a manual scroll, a pill above the dock reads
-  "வசனம் {n}-க்குச் செல்"; tapping it re-enables follow and scrolls to the
-  playing verse.
+  "ஒலி: AlQuran.cloud (islamic.network)". Only this progress area updates on
+  playback ticks; it does not re-render the ayah list.
+- A Repeat One switch (repeat icon with a `1` badge, accessibility role
+  `switch`) repeats the active verse after each completion. Turning it off
+  mid-verse lets that verse finish and then advances normally; it resets when
+  the surah changes or the dock is closed.
 - On failure the attribution line is replaced by the Tamil retry message; no
   invented progress and no silent substitution of another reciter.
 - Audio is streamed per verse from the CDN: no download, no cache, no
@@ -209,7 +223,13 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 - Arabic must be right-aligned and not clipped at 46sp.
 - Long Tamil lines must wrap with the token line height.
 - Dock must not cover the last ayah; add bottom padding.
-- The return pill must not overlap the dock, and the last ayah must clear both.
+- On playback start/resume/advance, the active ayah must align to the top of the
+  reading area below the header (12 dp offset); it must not sit under the
+  header.
+- Audio progress ticks must not jank or re-render the ayah list; fast
+  multi-fling scrolling must not leave blank rows.
+- Repeat One must survive ayah completion cycles and reset cleanly on surah
+  change or dock close.
 
 ---
 

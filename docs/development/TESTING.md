@@ -3,9 +3,11 @@
 **Last updated:** 8 December 2026
 **Applies to:** Phase 0 UI + Phase 1 offline Quran content
 
-There is no automated test suite yet. This document defines the manual and
-tooling checks that gate a change, plus the test plan for the data layer that now
-exists.
+There is no committed automated test suite or CI yet (`K-08`). A 5/5 ad-hoc
+pure-logic check for the playback-state helpers was run for the uncommitted
+reader/audio change on 8 Dec 2026, but that harness is not in the repository.
+This document defines the manual and tooling checks that gate a change, plus
+the test plan for the data layer that now exists.
 
 ---
 
@@ -72,6 +74,8 @@ Run after any navigation, theme or component change.
 | 18 | Reciter picker | Selection reflected in reader dock |
 | 19 | About | Milestone status, MIT licence, repo link, source attribution |
 | 20 | Android back | Predictable at every level; no empty stack |
+| 21 | Reader auto-scroll | Playback start/resume/advance aligns the active ayah to the top below the header (12 dp offset); manual scrolling works between transitions; paused playback scrolls freely |
+| 22 | Repeat One | Dock switch repeats the active ayah across completion cycles; disabling mid-ayah lets that ayah finish then advances; the final ayah with Repeat One off stops instead of wrapping |
 
 ---
 
@@ -125,6 +129,17 @@ These verify that real scripture is intact and that mock UI is still labelled.
 - Surah list scroll: stable frame rate.
 - Theme toggle: no full-screen remount flash.
 - Memory: no unbounded growth after visiting all screens repeatedly.
+
+**Measured 8 December 2026 (CPH2179, dev mode, uncommitted work):**
+
+- Quran tab switch 95th percentile 17 ms (previously 61 ms).
+- 114-surah fast scroll: 11.25% jank with zero blank rows.
+- Al-Baqarah audio-active scroll: 30.71% jank with 0 slow draw commands
+  (previously 47.54% with 5) and zero blank gaps during fast multi-fling.
+
+These are dev-mode measurements, not release-APK figures. The release timing
+comparison, live-device final-ayah completion boundary and reciter switching
+with Repeat One ON remain unverified.
 
 Record numbers in `PROJECT_STATE.md` when measured. Do not claim 60 fps without
 measurement.
@@ -269,3 +284,41 @@ stability after relaunch was observed.
 - A compatible database is not copied again on subsequent launches.
 - `user_preferences.db` is a separate database, so the theme preference survives
   the upgrade.
+
+---
+
+## 13. Reader performance, auto-scroll and Repeat One (8 December 2026, uncommitted)
+
+Branch `feature/surah-reader-screen` (HEAD `8ac6392`). These changes are
+**uncommitted and pending owner acceptance**; do not treat them as released
+behaviour.
+
+### Static checks
+
+| Check | Result |
+|---|---|
+| `npm run verify` (`tsc --noEmit` + `eslint .`) | passed |
+| `git diff --check` | passed |
+| Playback-state pure-logic checks | 5/5 passed (ad-hoc harness; no committed Jest suite) |
+
+### Device checks — CPH2179, dev mode [Reported]
+
+1. Quran tab switch: 95th percentile 17 ms, down from 61 ms.
+2. 114-surah fast scroll: 11.25% jank with zero blank rows.
+3. Al-Baqarah with audio active: scroll jank reduced from 47.54% (5 slow draw
+   commands) to 30.71% (0 slow draw commands); zero blank gaps during fast
+   multi-fling.
+4. Top-aligned auto-scroll verified on Al-Baqarah and Al-Ikhlaas: each newly
+   playing or resumed ayah aligns below `ScreenHeader`; manual scrolling works
+   between transitions; paused playback scrolls freely.
+5. Repeat One ON repeats 112:1 across completion cycles.
+6. Repeat One disabled mid-ayah finishes 112:1 and advances cleanly to 112:2
+   with top alignment.
+
+### Not verified
+
+- Release-APK timing comparison (all performance figures above are dev mode).
+- Live-device final-ayah completion boundary with Repeat One off and on.
+- Reciter switching while Repeat One is ON.
+- iOS or any device other than CPH2179.
+- No committed automated regression test covers these behaviours yet (`K-08`).
