@@ -85,14 +85,20 @@ Numbering is stable; use these IDs in tasks and reviews.
 
 ### 3.1 App shell
 
-- **FR-01** The app launches to a branded loading state while fonts load.
-- **FR-02** After fonts load, it opens the main tabs with Home selected.
+- **FR-01** The app launches into one continuous branded launch state — green
+  `#0B5D3B` background, gold-ring emblem and spinner — that stays visible until
+  Home has completed layout; a startup failure replaces it with a Tamil error and
+  retry action.
+- **FR-02** After fonts and the bundled database are ready, it opens the main tabs
+  with Home selected.
 - **FR-03** Four tabs exist: முகப்பு (Home), குர்ஆன் (Quran), தொழுகை (Prayer),
   அமைப்புகள் (Settings).
 - **FR-04** Tab icons and labels reflect the active tab.
 - **FR-05** Stack screens (Reader, Qibla, Bookmarks, Search, Appearance, Reciter
   Picker, About) push over the tabs and can be dismissed back.
 - **FR-06** Android back behaviour follows the navigator; no custom interception.
+- **FR-07** Android launcher, adaptive and monochrome icons and the web favicon
+  use the branded green/gold emblem; Expo default artwork is not shipped.
 
 ### 3.2 Home
 
@@ -318,5 +324,6 @@ milestone:
 6. Which prayer calculation method and Asr madhab?
 7. Is offline audio required, streamed audio acceptable, or neither yet?
 8. On-device AI, server AI, or defer?
-9. Final app name, identifiers and icon (licence resolved: MIT).
+9. Final app name and identifiers; the launcher/adaptive icon artwork is now the
+   branded green/gold emblem (uncommitted, owner accepted).
 10. Who reviews Quran/translation accuracy before release?

@@ -23,20 +23,30 @@ behaviour only.
 
 `App.tsx` → `src/app/AppRoot.tsx`
 
-1. Loads Amiri (regular/bold), Noto Sans Tamil (400/500/600/700) and Noto Serif
-   Tamil (400/600/700) through `expo-font`.
-2. While loading, shows a deep-green splash with the Arabic word القرآن, the
-   Tamil app name, and a gold spinner.
+1. Loads Amiri (regular/bold), Noto Sans Tamil (400/500/600/700), Noto Serif
+   Tamil (400/600/700) and the Ionicons font through `expo-font`, so icons are
+   available with the first rendered frame.
+2. Android shows one continuous branded launch state: `#0B5D3B` background, a
+   centred gold-ring emblem (`القرآن`) and a 22 dp gold spinner below it. The
+   native splash theme (`plugins/withBrandedSplash.js`) is followed by a matching
+   `FrameLayout` overlay in `MainActivity`, which the `BrandSplash` native
+   module dismisses with a 150 ms fade once Home has laid out. There is no
+   separate React loading screen or logo, so the emblem never blinks or shifts
+   between stages.
 3. Before the screens mount, a bootstrap step
    (`src/services/storage/quranDatabaseBootstrap.ts`) checks that `quran.db`
    contains the FTS5 search columns. A missing or outdated database is replaced
    with the bundled asset; an already-compatible database is not copied again,
    and `user_preferences.db` is left intact.
 4. Then mounts `SafeAreaProvider` → `PreferencesProvider` → `Suspense` →
-   `SQLiteProvider` (bundled `quran.db`) → `RootNavigator`.
+   `SQLiteProvider` (bundled `quran.db`) → `RootNavigator`. The overlay is
+   dismissed when `HomeScreen` reports its first non-zero layout; if font or
+   database startup fails, it is cleared immediately to show a plain Tamil
+   error/retry screen instead.
 
 **Rules:** no screen may render before fonts are ready. Do not add a second font
-loading path.
+loading path. The startup overlay is Android-only; other platforms show the plain
+`#0B5D3B` root until fonts and the database are ready.
 
 ### 0.2 Navigation
 
@@ -470,7 +480,7 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 
 | Situation | Required treatment |
 |---|---|
-| Fonts loading | Branded splash with spinner |
+| Startup (fonts/database) | Single branded native splash with emblem and gold spinner until Home lays out; a Tamil error + retry replaces it on failure |
 | No search results | Icon + "முடிவுகள் இல்லை" + suggestion |
 | No bookmarks | Icon + explanation that bookmarks are session-only |
 | Unknown surah id | Fall back to first surah, never crash |

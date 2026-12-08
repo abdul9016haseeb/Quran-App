@@ -57,7 +57,7 @@ Run after any navigation, theme or component change.
 
 | # | Step | Expected |
 |---|---|---|
-| 1 | Cold launch | Branded splash, then Home; no white flash after fonts load |
+| 1 | Cold launch | One continuous branded splash (emblem + spinner) until Home lays out, then a 150 ms fade; no white flash or logo re-render |
 | 2 | Home | Hero, continue card, next prayer, quick actions visible |
 | 3 | Theme toggle from Home | Light/dark switches without restart; contrast holds |
 | 4 | Quick action: Search | Search screen opens, back returns to Home |
@@ -384,3 +384,50 @@ relaunched by instruction. Device details: Android 14 emulator,
 - iOS and any physical device.
 - There is still no committed automated test suite or CI (`K-08`); both
   harnesses are ad-hoc and are not in the repository.
+
+---
+
+## 15. Branded icon and continuous startup splash (8 December 2026)
+
+Branch `feature/surah-reader-screen`, HEAD `8314b49`; uncommitted working-tree
+changes. **Implemented**, statically **Verified**, owner-reported **Device
+verified**, and **Owner accepted** (see `PROJECT_STATE.md` §4).
+
+### Scope under test
+
+- Branded `assets/*.png` launcher, adaptive (foreground/background/monochrome)
+  and favicon artwork, Android `mipmap-*` launcher icons and
+  `drawable-*/splashscreen_logo.png` (green `#0B5D3B` + gold `#C5A059` emblem).
+- `plugins/withBrandedSplash.js` and `app.json`: `#0B5D3B` splash background,
+  `@drawable/branded_splash` for API <31, and `windowSplashScreen*` values for
+  API 31+.
+- Native `MainActivity` overlay (288 dp emblem, 22 dp gold spinner, `topMargin`
+  116 dp, fading in after 180 ms) and `BrandSplashModule.hide()`.
+- JS handoff: `src/app/brandSplash.ts`, `src/app/startupReadiness.ts`,
+  `HomeScreen` `onLayout`, and `Ionicons.font` in the `useFonts()` map.
+
+### Commands and results
+
+| Check | Command | Result |
+|---|---|---|
+| Fast gate | `npm run verify` (`tsc --noEmit` + `eslint .`) | exit 0, 0 errors/warnings |
+| Whitespace / diff integrity | `git diff --check` | exit 0 |
+| Kotlin compile | `cd android && ./gradlew :app:compileDebugKotlin --offline` | `BUILD SUCCESSFUL in 39s` |
+
+### Device testing [Owner-reported]
+
+Owner confirmed "verified in my phone": physical Oppo A15s, Android 10 (API 29).
+The owner treats the launch sequence, splash-to-Home handoff and icon rendering
+as checked on that phone; no CLI/adb capture was taken.
+
+### Not verified
+
+- No emulator run was executed from the CLI after the final edit.
+- Android 12+ (API 31+) `windowSplashScreen*` rendering, because the test phone
+  runs API 29.
+- iOS and web launch behaviour.
+- Re-running `npx expo prebuild` regenerates `android/` and would drop the manual
+  `BrandSplashModule.kt`, `MainApplication.kt` registration and `MainActivity`
+  overlay; that preservation step is not automated yet.
+- No committed automated test covers startup handoff or splash dismissal
+  (`K-08`).
