@@ -38,7 +38,7 @@ function nowTime(): string {
 }
 
 /**
- * __DEV__-only smoke-test harness for TajweedFormer V4 sample-clip validation.
+ * __DEV__-only smoke-test harness for TajweedFormer V4 validation (sample clips + live microphone).
  * Renders null in production builds and never starts downloads or microphone capture automatically.
  */
 export function TajweedSmokeHarness() {
@@ -70,8 +70,20 @@ function TajweedSmokeHarnessInner() {
     null,
   );
   const [diagnosisJson, setDiagnosisJson] = useState<string | null>(null);
+  const [micPermissionDiag, setMicPermissionDiag] = useState<string | null>(
+    null,
+  );
+  const [listenMode, setListenMode] = useState<'idle' | 'sample' | 'mic'>(
+    'idle',
+  );
+  const [firstChunkLatencyMs, setFirstChunkLatencyMs] = useState<number | null>(
+    null,
+  );
+  const [lastChunkGapMs, setLastChunkGapMs] = useState<number | null>(null);
   const [logs, setLogs] = useState<HarnessLogEntry[]>([]);
   const mountedRef = useRef(true);
+  const sessionStartMsRef = useRef<number | null>(null);
+  const lastChunkArrivalMsRef = useRef<number | null>(null);
 
   const pushLog = (line: string) => {
     console.log(`[TajweedSmoke] ${line}`);
@@ -117,20 +129,37 @@ function TajweedSmokeHarnessInner() {
     });
 
     const subChunk = addRecognitionChunkListener((ev) => {
+      const now = Date.now();
+      const sessionStart = sessionStartMsRef.current;
+      const prevArrival = lastChunkArrivalMsRef.current;
+      if (prevArrival == null && sessionStart != null) {
+        setFirstChunkLatencyMs(now - sessionStart);
+      }
+      const gapMs = prevArrival != null ? now - prevArrival : null;
+      if (gapMs != null) {
+        setLastChunkGapMs(gapMs);
+      }
+      lastChunkArrivalMsRef.current = now;
+
       setChunkCount((c) => c + 1);
       setLastChunk(ev);
       setChunkPayloadKeys(Object.keys(ev).sort());
       if (ev.newlySettledTokens.length > 0) {
         setSettledTokens((prev) => [...prev, ...ev.newlySettledTokens]);
       }
+      const settledDeltaText = ev.newlySettledTokens
+        .map((t) => t.name)
+        .join(' ');
+      const tentativeText = ev.tentativeTokens.map((t) => t.name).join(' ');
       pushLog(
-        `onRecognitionChunk #${ev.index} [${ev.startMs}..${ev.endMs}ms] speech=${ev.speech} final=${ev.isFinal} settled=${ev.settledCount} +${ev.newlySettledTokens.length} tentative=${ev.tentativeTokens.length} text="${ev.text}"`,
+        `onRecognitionChunk #${ev.index} [${ev.startMs}..${ev.endMs}ms] gap=${gapMs ?? '-'}ms speech=${ev.speech} final=${ev.isFinal} settled=${ev.settledCount} (+${ev.newlySettledTokens.length}:"${settledDeltaText}") tentative=${ev.tentativeTokens.length}:"${tentativeText}" text="${ev.text}"`,
       );
     });
 
     const subDone = addTakeCompletedListener((ev) => {
       setCompletedCount((c) => c + 1);
       setCompletedEvent(ev);
+      setListenMode('idle');
       pushLog(
         `onTakeCompleted: reason=${ev.reason} settled=${ev.settledCount} durationMs=${ev.durationMs} text="${ev.finalText}"`,
       );
@@ -200,10 +229,33 @@ function TajweedSmokeHarnessInner() {
       const diag = await diagnose();
       const serialized = JSON.stringify(diag, null, 2);
       setDiagnosisJson(serialized);
+      const micVal = diag['microphone'];
+      if (micVal && typeof micVal === 'object') {
+        setMicPermissionDiag(JSON.stringify(micVal));
+      } else if (typeof micVal === 'string') {
+        setMicPermissionDiag(micVal);
+      } else {
+        setMicPermissionDiag(null);
+      }
       pushLog(`diagnose(): ${JSON.stringify(diag)}`);
     } catch (err: unknown) {
       pushLog(`diagnose() failed: ${String(err)}`);
     }
+  };
+
+  const resetSessionCounters = () => {
+    setChunkCount(0);
+    setCompletedCount(0);
+    setErrorCount(0);
+    setSettledTokens([]);
+    setLastChunk(null);
+    setChunkPayloadKeys([]);
+    setCompletedEvent(null);
+    setLastError(null);
+    setFirstChunkLatencyMs(null);
+    setLastChunkGapMs(null);
+    sessionStartMsRef.current = Date.now();
+    lastChunkArrivalMsRef.current = null;
   };
 
   const handleRunSampleClip = async () => {
@@ -212,13 +264,8 @@ function TajweedSmokeHarnessInner() {
       return;
     }
     setBusy(true);
-    setChunkCount(0);
-    setCompletedCount(0);
-    setSettledTokens([]);
-    setLastChunk(null);
-    setChunkPayloadKeys([]);
-    setCompletedEvent(null);
-    setLastError(null);
+    setListenMode('sample');
+    resetSessionCounters();
     pushLog(`Starting sample-clip recognition: ${selectedClip}`);
     try {
       const res = await startListening({ sampleClipName: selectedClip });
@@ -227,7 +274,33 @@ function TajweedSmokeHarnessInner() {
       );
       await handleRefreshStatus();
     } catch (err: unknown) {
+      setListenMode('idle');
       pushLog(`startListening(sampleClip) rejected: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartMic = async (endOnSilenceMs?: number) => {
+    setBusy(true);
+    setListenMode('mic');
+    resetSessionCounters();
+    pushLog(
+      `Starting live mic recognition (${endOnSilenceMs != null ? `endOnSilenceMs=${endOnSilenceMs}` : 'continuous'})...`,
+    );
+    try {
+      const res = await startListening(
+        endOnSilenceMs != null ? { endOnSilenceMs } : {},
+      );
+      pushLog(
+        `startListening(mic) resolved: started=${res.started} backend=${res.backend.name}/${res.backend.stage}`,
+      );
+      await handleRefreshStatus();
+      await handleDiagnose();
+    } catch (err: unknown) {
+      setListenMode('idle');
+      pushLog(`startListening(mic) rejected: ${String(err)}`);
+      await handleRefreshStatus();
     } finally {
       setBusy(false);
     }
@@ -307,7 +380,7 @@ function TajweedSmokeHarnessInner() {
                   { color: theme.colors.headerMuted },
                 ]}
               >
-                Sample-clip verification only · Microphone path disabled
+                Dev verification harness · Sample clips & live microphone
               </Text>
             </View>
             <Pressable
@@ -403,6 +476,53 @@ function TajweedSmokeHarnessInner() {
               ]}
             >
               <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                Live Microphone (model.listen)
+              </Text>
+              <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
+                Listening: {String(status?.isListening ?? false)} · Mode:{' '}
+                {listenMode}
+                {'\n'}Mic Diag: {micPermissionDiag ?? 'tap Diagnose / Start Mic'}
+              </Text>
+              <View style={styles.btnRow}>
+                <ActionButton
+                  disabled={
+                    busy || !status?.modelReady || Boolean(status?.isListening)
+                  }
+                  label="Start Mic"
+                  onPress={() => handleStartMic()}
+                  primary
+                />
+                <ActionButton
+                  disabled={
+                    busy || !status?.modelReady || Boolean(status?.isListening)
+                  }
+                  label="Mic (2s Silence)"
+                  onPress={() => handleStartMic(2000)}
+                />
+                <ActionButton
+                  disabled={!status?.isListening}
+                  label="Stop"
+                  onPress={handleStop}
+                />
+                <ActionButton
+                  disabled={!status?.isListening}
+                  label="Cancel"
+                  onPress={handleCancel}
+                />
+              </View>
+            </View>
+
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  borderRadius: theme.radii.md,
+                },
+              ]}
+            >
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
                 Built-in Sample Clips ({status?.sampleClips.length ?? 0})
               </Text>
               {status?.sampleClips.length ? (
@@ -482,7 +602,14 @@ function TajweedSmokeHarnessInner() {
               <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
                 Chunk Events: {chunkCount} · Take Completed Events:{' '}
                 {completedCount} · Errors: {errorCount}
-                {'\n'}Settled Tokens Accumulated: {settledTokens.length}
+                {'\n'}Latency: first={firstChunkLatencyMs ?? '-'}ms · gap=
+                {lastChunkGapMs ?? '-'}ms · speech=
+                {lastChunk ? String(lastChunk.speech) : '-'} · final=
+                {lastChunk ? String(lastChunk.isFinal) : '-'}
+                {'\n'}Settled Accumulated: {settledTokens.length} · Stream:{' '}
+                {settledTokens.map((t) => t.name).join(' ') || '-'}
+                {'\n'}Tentative ({lastChunk?.tentativeTokens.length ?? 0}):{' '}
+                {lastChunk?.tentativeTokens.map((t) => t.name).join(' ') || '-'}
                 {'\n'}Chunk Payload Keys: {chunkPayloadKeys.join(', ') || '-'}
                 {'\n'}Latest Text: {lastChunk?.text ?? '-'}
                 {'\n'}Completed Reason: {completedEvent?.reason ?? '-'}

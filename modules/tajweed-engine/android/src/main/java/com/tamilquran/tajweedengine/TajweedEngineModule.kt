@@ -58,7 +58,40 @@ private object TajweedProcessRuntime {
   @Volatile var activeLatestSettled: Int = 0
   @Volatile var activeLatestEndMs: Long = 0L
   val activeJobs = mutableListOf<Job>()
+
+  private const val MAX_EXPECTED_CANCELLATIONS = 8
+  private val expectedCancellations = LinkedHashMap<Long, ExpectedCancellation>()
+
+  fun markExpectedCancellation(
+    token: Long,
+    reason: String,
+    finalText: String,
+    settledCount: Int,
+    durationMs: Long,
+    backend: TajweedBackend?,
+  ): ExpectedCancellation {
+    val entry = ExpectedCancellation(reason, finalText, settledCount, durationMs, backend)
+    synchronized(expectedCancellations) {
+      expectedCancellations[token] = entry
+      while (expectedCancellations.size > MAX_EXPECTED_CANCELLATIONS) {
+        val oldestKey = expectedCancellations.keys.firstOrNull() ?: break
+        expectedCancellations.remove(oldestKey)
+      }
+    }
+    return entry
+  }
+
+  fun getExpectedCancellation(token: Long): ExpectedCancellation? =
+    synchronized(expectedCancellations) { expectedCancellations[token] }
 }
+
+private data class ExpectedCancellation(
+  val reason: String,
+  val finalText: String,
+  val settledCount: Int,
+  val durationMs: Long,
+  val backend: TajweedBackend?,
+)
 
 class TajweedEngineModule : Module() {
   private val moduleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -191,11 +224,28 @@ class TajweedEngineModule : Module() {
     }
 
     OnActivityEntersBackground {
+      val sessionSnapshot = TajweedProcessRuntime.activeSession
+      val tokenSnapshot = TajweedProcessRuntime.activeSessionToken
+      if (sessionSnapshot != null && !TajweedProcessRuntime.activeSampleAudio && tokenSnapshot != 0L) {
+        val backend = try {
+          sessionSnapshot.backend
+        } catch (_: Throwable) {
+          null
+        }
+        TajweedProcessRuntime.markExpectedCancellation(
+          token = tokenSnapshot,
+          reason = "BACKGROUND",
+          finalText = TajweedProcessRuntime.activeLatestText,
+          settledCount = TajweedProcessRuntime.activeLatestSettled,
+          durationMs = TajweedProcessRuntime.activeLatestEndMs,
+          backend = backend,
+        )
+      }
       val client = TajweedProcessRuntime.client ?: TajweedClient.current
       client?.background()
       // SDK stops an active microphone listen() session on background; ensure cleanup and
       // never auto-restart when returning to foreground.
-      if (TajweedProcessRuntime.activeSession != null && !TajweedProcessRuntime.activeSampleAudio) {
+      if (sessionSnapshot != null && !TajweedProcessRuntime.activeSampleAudio) {
         moduleScope.launch {
           TajweedProcessRuntime.sessionMutex.withLock {
             if (TajweedProcessRuntime.activeSession != null && !TajweedProcessRuntime.activeSampleAudio) {
@@ -213,7 +263,18 @@ class TajweedEngineModule : Module() {
 
     OnDestroy {
       val session = TajweedProcessRuntime.activeSession
+      val token = TajweedProcessRuntime.activeSessionToken
       if (session != null) {
+        if (token != 0L) {
+          TajweedProcessRuntime.markExpectedCancellation(
+            token = token,
+            reason = "CANCELLED",
+            finalText = TajweedProcessRuntime.activeLatestText,
+            settledCount = TajweedProcessRuntime.activeLatestSettled,
+            durationMs = TajweedProcessRuntime.activeLatestEndMs,
+            backend = null,
+          )
+        }
         try {
           session.cancel()
         } catch (_: Throwable) {
@@ -383,14 +444,7 @@ class TajweedEngineModule : Module() {
         var lastSpeech = false
 
         session.chunks
-          .catch { err ->
-            if (err is CancellationException) return@catch
-            if (err is TajweedError) {
-              val mapped = mapTajweedError(err)
-              TajweedProcessRuntime.lastError = mapped
-              emitEngineError(mapped)
-            }
-          }
+          .catch { err -> handleSessionFlowFailure(token, completionSent, err) }
           .collect { chunk ->
             if (TajweedProcessRuntime.activeSessionToken != token) return@collect
 
@@ -441,14 +495,7 @@ class TajweedEngineModule : Module() {
 
       val eventsJob = moduleScope.launch {
         session.events
-          .catch { err ->
-            if (err is CancellationException) return@catch
-            if (err is TajweedError) {
-              val mapped = mapTajweedError(err)
-              TajweedProcessRuntime.lastError = mapped
-              emitEngineError(mapped)
-            }
-          }
+          .catch { err -> handleSessionFlowFailure(token, completionSent, err) }
           .collect { event ->
             if (event !is TajweedEvent.Ended) return@collect
 
@@ -456,8 +503,27 @@ class TajweedEngineModule : Module() {
               if (TajweedProcessRuntime.activeSessionToken != token) {
                 return@withLock
               }
-              if (event.reason == TajweedEvent.Ended.Reason.ERROR && event.error != null) {
-                val mapped = mapTajweedError(event.error!!)
+              val expected = TajweedProcessRuntime.getExpectedCancellation(token)
+              val eventError = event.error
+              if (
+                expected != null &&
+                  event.reason == TajweedEvent.Ended.Reason.ERROR &&
+                  (eventError == null || isCancellationError(eventError))
+              ) {
+                emitTakeCompletedOnce(
+                  completionSent = completionSent,
+                  reason = expected.reason,
+                  finalText = expected.finalText,
+                  settledCount = expected.settledCount,
+                  durationMs = expected.durationMs,
+                  backend = expected.backend ?: session.backend,
+                )
+                clearActiveSessionIfMatchingLocked(token)
+                return@withLock
+              }
+
+              if (event.reason == TajweedEvent.Ended.Reason.ERROR && eventError != null) {
+                val mapped = mapTajweedError(eventError)
                 TajweedProcessRuntime.lastError = mapped
                 emitEngineError(mapped)
               }
@@ -537,6 +603,30 @@ class TajweedEngineModule : Module() {
         payload
       }
     } catch (err: Throwable) {
+      val expected = TajweedProcessRuntime.getExpectedCancellation(token)
+      if (isCancellationError(err) && expected != null) {
+        return TajweedProcessRuntime.sessionMutex.withLock {
+          val latestExpected = TajweedProcessRuntime.getExpectedCancellation(token) ?: expected
+          if (TajweedProcessRuntime.activeSessionToken == token) {
+            clearActiveSessionLocked()
+          }
+          emitTakeCompletedOnce(
+            completionSent = completionSent,
+            reason = latestExpected.reason,
+            finalText = latestExpected.finalText,
+            settledCount = latestExpected.settledCount,
+            durationMs = latestExpected.durationMs,
+            backend = latestExpected.backend,
+          )
+          mapOf(
+            "reason" to latestExpected.reason,
+            "finalText" to latestExpected.finalText,
+            "settledCount" to latestExpected.settledCount,
+            "durationMs" to latestExpected.durationMs,
+            "backend" to latestExpected.backend?.let(::mapBackend),
+          )
+        }
+      }
       TajweedProcessRuntime.sessionMutex.withLock {
         if (TajweedProcessRuntime.activeSessionToken == token) {
           clearActiveSessionLocked()
@@ -554,6 +644,7 @@ class TajweedEngineModule : Module() {
 
   private fun cancelActiveSessionLocked(reason: String) {
     val session = TajweedProcessRuntime.activeSession ?: return
+    val token = TajweedProcessRuntime.activeSessionToken
     val completionSent = TajweedProcessRuntime.activeCompletionSent
     val finalText = TajweedProcessRuntime.activeLatestText
     val settledCount = TajweedProcessRuntime.activeLatestSettled
@@ -562,6 +653,16 @@ class TajweedEngineModule : Module() {
       session.backend
     } catch (_: Throwable) {
       null
+    }
+    if (token != 0L) {
+      TajweedProcessRuntime.markExpectedCancellation(
+        token = token,
+        reason = reason,
+        finalText = finalText,
+        settledCount = settledCount,
+        durationMs = durationMs,
+        backend = backend,
+      )
     }
     try {
       session.cancel()
@@ -577,6 +678,38 @@ class TajweedEngineModule : Module() {
       backend = backend,
     )
   }
+
+  private suspend fun handleSessionFlowFailure(
+    token: Long,
+    completionSent: AtomicBoolean,
+    err: Throwable,
+  ) {
+    if (err is CancellationException) return
+    val expected = TajweedProcessRuntime.getExpectedCancellation(token)
+    if (isCancellationError(err) && expected != null) {
+      TajweedProcessRuntime.sessionMutex.withLock {
+        val latestExpected = TajweedProcessRuntime.getExpectedCancellation(token) ?: expected
+        emitTakeCompletedOnce(
+          completionSent = completionSent,
+          reason = latestExpected.reason,
+          finalText = latestExpected.finalText,
+          settledCount = latestExpected.settledCount,
+          durationMs = latestExpected.durationMs,
+          backend = latestExpected.backend,
+        )
+        clearActiveSessionIfMatchingLocked(token)
+      }
+      return
+    }
+    if (err is TajweedError) {
+      val mapped = mapTajweedError(err)
+      TajweedProcessRuntime.lastError = mapped
+      emitEngineError(mapped)
+    }
+  }
+
+  private fun isCancellationError(err: Throwable): Boolean =
+    err is CancellationException || (err is TajweedError && err.code == "cancelled")
 
   private fun clearActiveSessionIfMatchingLocked(token: Long) {
     if (TajweedProcessRuntime.activeSessionToken == token) {
