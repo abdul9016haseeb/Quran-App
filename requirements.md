@@ -1,7 +1,7 @@
 # Requirements — Tamil Quran App
 
 **Version:** 0.1 (UI foundation + offline Quran milestone)
-**Last updated:** 8 December 2026
+**Last updated:** 9 December 2026
 **Status of this document:** working specification derived from the owner's brief
 and the supplied mockups. Where the owner has not decided something, it is listed
 as an open question rather than assumed.
@@ -21,8 +21,9 @@ Tamil, beautiful Arabic, correct prayer information, and (later) recitation and
 recitation feedback. The current milestone delivers the interface **plus verified
 offline Quran reading and search** from a bundled database (Tanzil Uthmani +
 QuranEnc `tamil_omar`), and **online per-verse recitation** streamed from
-AlQuran.cloud. Prayer times, Qibla and AI remain unimplemented and visibly
-labelled.
+AlQuran.cloud. Prayer times, Qibla and user-facing recitation feedback remain
+unimplemented and visibly labelled; an Android-only on-device
+recitation-verification experiment is in progress and is scoped in §2.3.
 
 ### 1.1 Audience
 
@@ -65,17 +66,57 @@ labelled.
 ### 2.2 Explicitly out of scope
 
 - Backend, API, cloud, auth, sync
-- Additional databases or persisted state beyond the bundled Quran database and
-  the on-device settings store (`user_preferences.db`: theme, font sizes,
-  reading mode, reciter)
+- Additional databases or persisted state beyond the bundled Quran database, the
+  on-device settings store (`user_preferences.db`: theme, font sizes, reading
+  mode, reciter) and the recitation model cache described in §2.3
 - Audio downloads/offline caching, bundling of recitation files, background
-  playback, audio recording
-- Location, compass sensors, notifications, permissions (no microphone)
-- AI, speech recognition, Tajweed scoring, microphone
+  playback, and any audio recording or upload implemented by app code
+- Location, compass sensors, notifications, and runtime permission requests
+  outside the §2.3 `__DEV__` harness
+- Server/cloud AI, production speech recognition, user-facing Tajweed scoring
+  and microphone capture on iOS; only the narrow Android-only on-device R&D
+  carve-out in §2.3 is approved
 - Store submission, signing, CI/CD, EAS configuration
 - Localisation beyond Tamil-first copy
 
 Adding any of these requires an owner decision recorded in `DECISIONS.md`.
+
+### 2.3 Approved Android-only recitation-verification R&D (partial)
+
+The owner authorised a first Android-only step towards on-device recitation
+verification and committed its infrastructure in `e828f79`. The carve-out is
+deliberately narrow:
+
+- **In place:** a local Expo Module (`modules/tajweed-engine/`) wrapping the
+  third-party `ai.quranlab:tajweedformer:4.1.0` Maven SDK behind a typed
+  TypeScript facade, an Expo config plugin (`plugins/withTajweedFormer.js`), and
+  a `__DEV__`-only smoke harness that exercises both the SDK's built-in sample
+  clips and live microphone listening through `model.listen()` (the
+  live-microphone harness extension and a cancellation-classification fix in the
+  Kotlin module are uncommitted). Nothing starts on launch; model download,
+  microphone capture and audio recording happen only after an explicit developer
+  tap.
+- **Not in place:** any production/user-facing recitation screen or microphone
+  capture, Quran reference alignment, a calibrated recitation-decision engine,
+  Tajweed scoring or feedback, any claim of recitation accuracy, a production SDK
+  key, Play signing-certificate registration, and iOS (the module is
+  Android-only).
+- **Constraints:** Android 8.0 (API 26) is the minimum supported Android version
+  because of the SDK. The SDK registers with its service over the network on
+  first use and downloads/caches its model on device; that cache is the only new
+  persisted storage. Its manifest contributes a `RECORD_AUDIO` permission, which
+  only the `__DEV__` harness exercises through the standard Android runtime
+  prompt — no shipping screen requests a permission or captures audio. Offline
+  reading and search must stay unaffected (NFR-05). Privacy posture, including
+  the accepted anonymous SDK telemetry and SDK-managed opt-in audio sharing, is
+  defined in NFR-06.
+- **Status:** not a completed requirement; acceptance criteria will be written
+  when the feature is designed. Stage 1–3 device evidence, plus the uncommitted
+  cancellation-classification fix in the native module and its separate Waydroid
+  (LineageOS 20 / Android 13 / x86_64) regression run, are recorded in
+  `docs/development/TESTING.md` §16–§18 and summarised in `PROJECT_STATE.md`
+  §3–§4. The Waydroid run is an emulated Android 13 runtime check and is not
+  evidence of physical-device, ARM, thermal or release-build readiness.
 
 ---
 
@@ -250,10 +291,24 @@ Numbering is stable; use these IDs in tasks and reviews.
   insets respected on all edges.
 - **NFR-04 Typography:** Tamil glyphs must not clip; line heights accommodate
   ascenders/descenders; Arabic must render right-to-left correctly.
-- **NFR-05 Offline reading/search:** reading and search make no network requests;
-  the only network access is per-verse recitation, which starts only on an
-  explicit play tap and is never downloaded or cached.
-- **NFR-06 Privacy:** no analytics, no permissions, no identifiers collected.
+- **NFR-05 Offline reading/search:** reading and search make no network requests
+  and work without connectivity. Network access is limited to per-verse
+  recitation (explicit play tap, never downloaded or cached) and, inside the
+  §2.3 R&D carve-out only, first-use SDK registration plus an explicit "Prepare
+  Model" download that caches the SDK model on device. Neither happens at launch,
+  so startup and text reading stay network-independent; the recitation engine
+  cannot be set up for the first time without connectivity, but inference itself
+  runs locally on device once the model is prepared.
+- **NFR-06 Privacy:** offline reading and search collect no analytics and no
+  identifiers and make no network requests. The §2.3 recitation SDK adds a
+  `RECORD_AUDIO` manifest permission, a first-use network registration and an
+  on-device model cache; under the owner-selected "Quran Lab Option A", the
+  vendor's anonymous SDK telemetry is accepted. Sharing recitation audio for
+  improvement stays strictly opt-in: it is governed by the SDK's own per-learner
+  consent UI, and the app must never enable it by default, force it on, or add
+  its own audio-upload mechanism. Only the `__DEV__` harness (§2.3 / SCREEN_SPEC
+  §14) requests the `RECORD_AUDIO` runtime permission and captures audio, and
+  only after explicit taps; no production/shipping UI does either.
 - **NFR-07 Maintainability:** feature-first structure, typed routes, tokens, no
   dead code, no `any`.
 - **NFR-08 Honesty:** every unimplemented capability is labelled in the UI, not
@@ -301,11 +356,14 @@ The milestone is complete when all of the following are true:
 7. `npx expo-doctor` passes.
 8. An Android build launches and every screen can be visited without a crash.
 9. `PROJECT_STATE.md`, `CHANGELOG.md` and this document reflect reality.
-10. No backend, sensor or AI code has been added, and no audio is downloaded,
-    cached or bundled; recitation streams per verse from AlQuran.cloud only
-    after an explicit play tap. The only storage is the approved Quran database
-    and the on-device settings store (`user_preferences.db`: theme, font sizes,
-    reading mode, reciter); bookmarks and reading position are not persisted.
+10. No backend, sensor or server-AI code has been added, and no audio is
+    downloaded, cached or bundled; recitation streams per verse from
+    AlQuran.cloud only after an explicit play tap. The only AI code is the
+    approved Android-only on-device R&D carve-out in §2.3, which ships no
+    user-facing feature. The only storage is the approved Quran database, the
+    on-device settings store (`user_preferences.db`: theme, font sizes, reading
+    mode, reciter) and the §2.3 model cache; bookmarks and reading position are
+    not persisted.
 
 ---
 
@@ -323,7 +381,9 @@ milestone:
 5. Is cross-device sync wanted, and are accounts acceptable?
 6. Which prayer calculation method and Asr madhab?
 7. Is offline audio required, streamed audio acceptable, or neither yet?
-8. On-device AI, server AI, or defer?
+8. On-device AI, server AI, or defer? Android on-device infrastructure has begun
+   under §2.3 as an authorised experiment; the production model, feedback scope
+   and release criteria are still open (`P-10`).
 9. Final app name and identifiers; the launcher/adaptive icon artwork is now the
    branded green/gold emblem (uncommitted, owner accepted).
 10. Who reviews Quran/translation accuracy before release?

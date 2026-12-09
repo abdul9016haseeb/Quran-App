@@ -1,7 +1,7 @@
 # Testing and QA — Tamil Quran App
 
-**Last updated:** 8 December 2026
-**Applies to:** Phase 0 UI + Phase 1 offline Quran content
+**Last updated:** 9 December 2026
+**Applies to:** Phase 0 UI + Phase 1 offline Quran content + Android recitation-verification R&D (partial)
 
 There is no committed automated test suite or CI yet (`K-08`). A 5/5 ad-hoc
 pure-logic check for the playback-state helpers was run for the reader/audio
@@ -431,3 +431,358 @@ as checked on that phone; no CLI/adb capture was taken.
   overlay; that preservation step is not automated yet.
 - No committed automated test covers startup handoff or splash dismissal
   (`K-08`).
+
+---
+
+## 16. Android TajweedFormer V4 infrastructure and Stage 2 sample-clip smoke test (9 December 2026)
+
+Branch `feature/quran-audio-ai-transcription`, HEAD `e828f79`. **Implemented**
+and **Verified** statically and by native build; **Device verified** on CPH2179
+for the sample-clip path only. **Owner accepted:** Stage 1 native infrastructure
+and the Stage 2 sample-clip smoke test (committed in `e828f79`); the complete
+Quran recitation/verification feature is **not** built or accepted. The
+unrelated uncommitted `src/features/home/HomeScreen.tsx` change was excluded from
+`e828f79` and is out of scope here.
+
+### Scope under test
+
+- `modules/tajweed-engine/` — Android-only local Expo Module
+  (`expo-module.config.json` declares `"platforms": ["android"]`) wrapping
+  `ai.quranlab:tajweedformer:4.1.0` from Maven Central. Process-scoped
+  `TajweedClient`/`TajweedModel`, Kotlin coroutines on `Dispatchers.IO`,
+  mutex-guarded engine/session operations, one active session at a time.
+- Typed facade (`src/index.ts`, `TajweedEngine.types.ts`):
+  `prepareModel`, `getStatus`, `diagnose`, `startListening`, `stopListening`,
+  `cancelListening`, `removeModels`; events `onEngineState`,
+  `onRecognitionChunk`, `onTakeCompleted`, `onEngineError`.
+- Capture path: `model.listen(...)` inside the SDK (sample clip or microphone).
+  Raw PCM and raw `FloatArray` head tensors never cross the React Native bridge;
+  only settled tokens, tentative tokens, decoded text and status/error payloads
+  are emitted.
+- `plugins/withTajweedFormer.js`: `android.minSdkVersion=26`, `libqlcore.so` in
+  `keepDebugSymbols`, and `QURANLAB_KEY` read from the git-ignored
+  `android/local.properties` into `BuildConfig.QURANLAB_KEY`.
+- `src/features/dev/TajweedSmokeHarness.tsx`, mounted as
+  `{__DEV__ && homeReady ? <TajweedSmokeHarness /> : null}` in
+  `src/app/AppRoot.tsx`. Nothing downloads, prepares or listens at startup; every
+  action is an explicit tap.
+
+### Static and native-build checks
+
+| Check | Command | Result |
+|---|---|---|
+| Expo autolinking | `npx --no-install expo-modules-autolinking resolve -p android` | `TajweedEngine` module resolved |
+| Fast gate | `npm run verify` (`tsc --noEmit` + `eslint .`) | exit 0, 0 errors/warnings |
+| Whitespace / diff integrity | `git diff --check` | exit 0 |
+| Android debug build | `npm run apk:debug` | `BUILD SUCCESSFUL in 53s` |
+| Merged APK inspection | `app-debug.apk` contents | `arm64-v8a/libqlcore.so`, `libtajweedformer_jni.so`, `libtajweedformer_opus.so`, `minSdkVersion="26"`, `RECORD_AUDIO` present |
+
+`package.json` `apk:release` now passes
+`-PreactNativeArchitectures=arm64-v8a,armeabi-v7a`, so the release script no
+longer produces x86/x86_64 artefacts.
+
+### Device checks — CPH2179 [Reported by the build agent; not re-observed during this documentation audit]
+
+- Device: physical Oppo A15s (`CPH2179`), Android 10 / API 29, ABI
+  `arm64-v8a`. Development (`__DEV__`) build, because the harness only renders
+  there. [Inferred from the harness `__DEV__` guard]
+- Key/attestation: development key accepted (`key.accepted: true`,
+  `config: "fresh"`), TEE Keystore, hardware attestation
+  (`attestation.state: "attested"`), `lease: "valid"`,
+  `core: "4.1.0-c4 android-arm64-v8a"`.
+- Model: `v4.0`, version `4.0.0`, build
+  `5deaf748fe5f02f150d7c7b074356097583c7e5b`; CPU backend; context `c16_l64`;
+  `chunkMs: 320`. Download `55,527,216` bytes (~55.53 MB); `75,836,872` bytes
+  (~75.84 MB) on disk.
+
+| `prepareModel()` timing | Elapsed |
+|---|---|
+| First cold call (includes download) | 54,373 ms |
+| Subsequent in-process call | 287 ms |
+| Cached call after `force-stop` + relaunch | 3,944 ms |
+
+No model download or engine initialisation occurs at app startup.
+
+### Stage 2 sample-clip run
+
+The model exposed 5 built-in sample clips: `Abdul_001001`, `Husary_001001`,
+`Saood_001001`, `Husary_112001`, `Husary_112001_vsub2`. Only `Abdul_001001` was
+exercised.
+
+| Observation | Result |
+|---|---|
+| `onRecognitionChunk` events | 13 |
+| Settled tokens accumulated | 21 |
+| `onTakeCompleted` events | 1 — `reason: "SOURCE_END"`, `durationMs: 5120` |
+| Errors (`onEngineError`) | 0 |
+| Dropped chunks | 0 |
+| `RECORD_AUDIO` runtime grant | `granted=false`; microphone `notAsked` |
+
+Raw decoded model output for `Abdul_001001` (verbatim; **not** a Tajweed or
+recitation-accuracy check):
+
+```text
+ب i س م i ل aa ه i ر a ح م aa ن i ر a ح ii م
+```
+
+### Not verified in this Stage 2 record
+
+- Live microphone listening, stop/cancel and background/foreground behaviour
+  during an active session — not exercised in the Stage 2 run; later covered by
+  the Stage 3 session in §17.
+- Quran reference alignment, calibrated Tajweed feedback and any user-facing
+  recitation UI — not implemented.
+- Any recitation-accuracy benchmark; the decoded string above is raw model
+  output.
+- Errors, stalls or memory behaviour beyond the single sample-clip run.
+- Production SDK key, Play signing-certificate registration, release-mode
+  behaviour, and iOS (the module is Android-only).
+- No committed automated test covers this module (`K-08`).
+
+---
+
+## 17. Stage 3 — live microphone lifecycle testing (9 December 2026)
+
+Branch `feature/quran-audio-ai-transcription`, HEAD `e828f79` plus an uncommitted
+harness edit. **Partially implemented:** the Stage 3 work is a `__DEV__`
+harness extension only; no SDK or app UI code changed. **Device
+verified** (reported and owner-confirmed on device) for the checks below, subject
+to the outstanding issues listed at the end. **Owner accepted:** not yet — Stage 3
+is awaiting review and follow-up fixes. Stage 1–2 remain owner-accepted (`e828f79`,
+§16). These results predate the uncommitted cancellation-classification fix in
+`TajweedEngineModule.kt`; that fix and its separate Waydroid regression run are
+recorded in §18.
+
+The unrelated uncommitted `src/features/home/HomeScreen.tsx` change is a separate
+UI experiment, is not part of this stage, and was excluded from this record.
+
+### Scope under test
+
+- `src/features/dev/TajweedSmokeHarness.tsx` (uncommitted): a new **Live
+  Microphone (model.listen)** card with Start Mic, Mic (2s Silence), Stop and
+  Cancel actions, a microphone diagnosis readout, first-chunk latency and
+  inter-chunk gap tracking, and separate accumulated-settled vs latest-tentative
+  token display. Still gated by `if (!__DEV__) return null`; every action is an
+  explicit tap.
+- Unchanged by the harness work in this stage: `modules/tajweed-engine/` Kotlin
+  module, the SDK version, `plugins/withTajweedFormer.js`, and all production
+  screens. (The separate uncommitted Kotlin cancellation fix is §18.)
+
+### Device and build
+
+Physical Oppo A15s (`CPH2179`), Android 10 / API 29, ABI `arm64-v8a`, `DEBUGGABLE`
+development build with the `__DEV__` harness visible. All performance numbers
+below come from that debuggable dev build and are **not** release benchmarks.
+
+### Live microphone results
+
+| Claim | Evidence | Status |
+|---|---|---|
+| Live capture through `model.listen()` works | Android `AudioService` recorded `VOICE_RECOGNITION` sessions `riid:1159`–`1247` | [Verified] |
+| Streaming events reach TypeScript | `onRecognitionChunk` events on the 320 ms chunk window; unchanged silent chunks suppressed in `TajweedEngineModule.kt` | [Verified] |
+| Settled/tentative token transitions | Tentative tokens resolve into `newlySettledTokens` across consecutive chunks; both streams render in the harness | [Verified] |
+| `stopListening()` releases `AudioRecord` | `AudioRecord: stop(118)` → `~AudioRecord(118)` in ~77 ms, `AudioService` rec stop, exactly one `onTakeCompleted` with `reason=FINISHED` | [Verified] |
+| `cancelListening()` works | Harness cancel run completed | [Owner-verified] |
+| Cancellation preserves partial results | Owner observed | [Owner-verified] |
+| Backgrounding ends recognition without auto-restart | Owner observed; `OnActivityEntersBackground` cleanup path with `reason=BACKGROUND` | [Owner-verified] |
+| Microphone permission denial is handled | Owner observed | [Owner-verified] |
+| Re-granting permission restores capture | `MicrophonePermissionActivity` → `GrantPermissionsActivity`, then live capture `riid:1247` | [Owner-verified] |
+| No recording client left behind | `AudioService` rec start/stop pairs matched; `AudioFlinger` `Standby: yes`, `AUDIO_DEVICE_NONE` | [Verified] |
+| No native or Java crash | `adb logcat -b crash -d` empty | [Verified] |
+
+Completion reasons observed: normal stop → `FINISHED` (single completion event),
+explicit cancel → `CANCELLED`, app backgrounding → `BACKGROUND`.
+
+**Log retention caveat:** for some short cancel/background/permission-denial runs
+the detailed JS `[TajweedSmoke]` lines rotated out of Android's 256 KiB main
+logcat ring buffer. Do not claim every individual JS event timestamp was
+independently captured; the reasons above were read from the completions that
+survived.
+
+### First long microphone session — DEBUGGABLE dev-build measurements
+
+Recorded once to characterise behaviour, not to benchmark. Session was a
+continuous live-mic run, not a Quran-accuracy test.
+
+| Measurement | Value |
+|---|---|
+| Session duration | 108,400 ms |
+| Settled tokens | 344 |
+| CPU (8 cores) | ~133% during capture, ~57.1% after stop |
+| Native heap | ~195.89 MB |
+| Dalvik heap | ~29.63 MB |
+| Total PSS | ~444.56 MB |
+| Battery temperature | 35 °C → 36 °C |
+| Completion GC | 19 MB young GC at session end |
+| Choreographer | 39 and 26 skipped frames |
+| OpenGLRenderer | 1,435 ms frame stall (`Davey!`) |
+
+Representative raw model output (verbatim, **not** accuracy evidence): the live
+stream progressed across Al-Fatihah into Al-Mu'minun phonetic tokens, e.g.
+`ق u ل ف a ء ن aa ت u س ح a ر uu ن`. A follow-up sample-clip run of
+`Husary_112001_vsub2` produced 16 settled tokens at `durationMs=6720`,
+`reason=SOURCE_END`, decoded as `ق u ل ب i ر a ل aa ه u ء a ح a د`. These strings
+show the pipeline streams recognised tokens; they do not verify Quran
+transcription accuracy.
+
+### Outstanding engineering issues (open, not fixed)
+
+1. **Cancellation error classification.** `RecognizerException$Cancelled` (a
+   `TajweedError` subclass with `code="cancelled"`) originally reached
+   `onEngineError` through the `TajweedEngineModule.kt` `chunksJob`/`eventsJob`
+   `.catch` handlers, the `Ended.Reason.ERROR` handler, and the
+   `stopListeningInternal` race. **Fixed in the working tree (uncommitted) on
+   9 December 2026:** lifecycle-initiated `CANCELLED` and `BACKGROUND`
+   completions are now recorded as expected cancellations and emit a single
+   `onTakeCompleted` instead of an engine error, genuine `TajweedError`s such as
+   `microphone_denied` still reach `onEngineError`, and the `stopListening()` +
+   cancel race resolves through the expected-cancellation path.
+   `npm run verify`, `git diff --check` and
+   `./gradlew :tajweed-engine:compileDebugKotlin --offline` pass (0 warnings),
+   so it is **Verified**; the Waydroid runtime regression is in §18.
+   **Owner accepted:** not yet — the fix is uncommitted with the Stage 3 harness
+   change.
+2. **Performance investigation.** The 1,435 ms frame stall, 19 MB young GC,
+   skipped frames and CPU/RAM figures above need follow-up. Candidate areas to
+   examine: repeated cumulative decoded-text payloads, unbounded settled-token
+   arrays held in React state, per-chunk object allocation, development logging
+   overhead, and release-build behaviour. **Root cause is not established.**
+3. **Accuracy and product features.** Word alignment accuracy, mistake
+   localisation, Tajweed-violation accuracy, false-positive/negative rates,
+   multi-reciter accuracy, a Quran reference matcher, a calibrated
+   recitation-decision engine and a production Mushaf feedback UI are **not
+   implemented and not verified**.
+
+### Not verified
+
+- Any measure of Quran transcription accuracy, alignment or Tajweed scoring.
+- Release-build (non-debuggable) performance; the stall and memory figures are
+  development-build observations only.
+- Behaviour on any device other than `CPH2179` in this Stage 3 record; the
+  Waydroid x86_64 regression run is recorded separately in §18. No Android
+  emulator run was performed for this stage.
+- Any committed automated test for the module or harness (`K-08`).
+- Production SDK key, Play signing-certificate registration, and iOS.
+
+### Commands run
+
+| Check | Command | Result |
+|---|---|---|
+| Fast gate | `npm run verify` (`tsc --noEmit` + `eslint .`) | exit 0, 0 errors/warnings |
+| Whitespace / diff integrity | `git diff --check` | exit 0 |
+
+No Android release benchmark and no automated unit tests were run for
+`TajweedEngine`.
+
+---
+
+## 18. Waydroid (LineageOS 20 / Android 13 / x86_64) cancellation-classification regression (9 December 2026)
+
+Branch `feature/quran-audio-ai-transcription`, HEAD `e828f79` plus uncommitted
+working-tree changes (the Stage 3 harness extension and the
+`TajweedEngineModule.kt` cancellation fix). **Implemented** (uncommitted Kotlin
+fix), **Verified** statically and by native compile, and **Device verified** on
+the Waydroid container for the checks below. **Owner accepted:** not yet — both
+the Kotlin fix and the harness change are uncommitted and awaiting review. Stage
+1–2 remain owner-accepted (`e828f79`, §16).
+
+The results below were reported by the build agent for this documentation sync
+and were not re-observed during the audit. The unrelated uncommitted
+`src/features/home/HomeScreen.tsx` change was not part of this run.
+
+### What the fix changes
+
+- User- and lifecycle-initiated cancellations (`cancelListening()`,
+  `OnActivityEntersBackground`, `OnDestroy`, and the `stopListening()` + cancel
+  race) now emit exactly one `onTakeCompleted` with `CANCELLED`/`BACKGROUND` and
+  **no** `onEngineError(code="cancelled")`.
+- Genuine engine failures are preserved: a `TajweedError` that is not a
+  cancellation (for example `microphone_denied`) still reaches `onEngineError`
+  and is recorded in `lastError`.
+- A `stopListening()` that races a cancellation resolves through the
+  expected-cancellation path instead of surfacing a spurious error (code paths in
+  `ExpectedCancellation`, `markExpectedCancellation`, `handleSessionFlowFailure`,
+  `isCancellationError`).
+
+### Environment under test
+
+| Item | Value |
+|---|---|
+| Runtime | Waydroid container `192.168.240.112:5555`, model `WayDroid_x86_64_Device` |
+| Distribution | LineageOS `20.0-20260927-VANILLA-waydroid_x86_64`; `ro.build.display.id` = `lineage_waydroid_x86_64-userdebug 13 TQ3A.230901.001 eng.aleast.20260927.215901 test-keys` |
+| Android platform | Android 13 / API 33 |
+| ABI | `x86_64` (`abilist`: `x86_64,x86,arm64-v8a,armeabi-v7a,armeabi`) |
+| SDK / native core | `4.1.0` / `4.1.0-c4 android-x86_64` |
+| Model | `v4.0`, version `4.0.0`, CPU backend, `context=c16_l64`, `chunkMs=320` |
+| Debug APK native libs (`x86_64`) | `libqlcore.so`, `libtajweedformer_jni.so`, `libtajweedformer_opus.so` |
+| Key/attestation | Software KeyStore; `attestation.state="unattested"`, `why="unsupported"` — **not** comparable to the Oppo A15s TEE hardware attestation in §16/§17 |
+
+This is an x86_64 emulated Android runtime, not a physical ARM device; nothing
+below establishes physical-device RAM, thermal or release-mode behaviour.
+
+### Regression results
+
+Test A and Test D were verified earlier in the same session on this Waydroid
+image; Tests E, B and C were run afterwards as separate isolated captures on the
+rebuilt debug APK containing the uncommitted cancellation fix. Every test that
+recorded audio used its own session (distinct `AudioService` recording `riid`), so
+no two captures shared a recording client.
+
+| Test | Scenario | Key evidence | Status |
+|---|---|---|---|
+| A | Normal stop | Laptop mic `riid:6327`; duration `133,160 ms`; `343` settled tokens; exactly one `onTakeCompleted(reason=FINISHED)`; `0` errors; final state `ready`; `listening=false`; `rec stop riid:6327` | [Device verified] |
+| D | `RECORD_AUDIO` denial | User tapped "Don't allow" → `[TajweedSmoke] onEngineError: code=microphone_denied`; `startListening` rejected; state stayed `ready`; `listening=false`; zero `AudioService` recording session; no crash | [Device verified] |
+| E | Permission recovery | `RECORD_AUDIO` granted (`USER_SET\|USER_FIXED`); live laptop-mic capture `riid:9943`; duration `16,400 ms`; `37` settled tokens; one `onTakeCompleted(reason=FINISHED)`; `0` errors; `lastError=null`; `state=ready`; `modelReady=true`; `listening=false`; `rec stop riid:9943`; `AudioFlinger Standby: yes`; 0 crashes | [Device verified] |
+| B | Explicit cancellation | Duration `9,280 ms`; `34` settled tokens preserved; one `onTakeCompleted(reason=CANCELLED)`; `0` errors — **no** `onEngineError: cancelled`; `lastError=null`; `state=ready`; `modelReady=true`; `listening=false`; `rec stop riid:9951`; `AudioFlinger Standby: yes`; 0 crashes | [Device verified] |
+| C | Background lifecycle | Duration `9,600 ms`; `40` settled tokens preserved; one `onTakeCompleted(reason=BACKGROUND)`; `0` errors; `lastError=null`; returning to the foreground did **not** restart the microphone; `state=ready`; `modelReady=true`; `listening=false`; `rec stop riid:9959`; `AudioFlinger Standby: yes`; 0 crashes | [Device verified] |
+
+Settled-token counts above are raw model output, **not** Quran transcription
+accuracy evidence.
+
+Android 13 / LineageOS permission caveat: after the denial in Test D, Android set
+`USER_FIXED`, so a second "Start Mic" tap failed immediately (`96 ms`) without a
+re-prompt. That is Android 13 runtime-permission behaviour in this environment
+and must not be presented as identical to ColorOS on Android 10.
+
+### Audio input and output
+
+- Input: the physical laptop microphone on the CachyOS host was routed into
+  Waydroid as `Built-In Mic` and streamed real chunks at roughly the 320 ms
+  cadence.
+- Output: system-level speaker playback activity was observed (`AudioOut_D`,
+  `DeviceId:2`, MediaPlayer `piid:9935`), but **in-app AlQuran.cloud Ayah
+  playback on Waydroid is not verified** — an earlier tap missed the Play button
+  bounds. Do not claim in-app Ayah playback works on Waydroid.
+
+### Physical device (CPH2179) status
+
+On the rebuilt APK, the physical Oppo A15s (`CPH2179`, Android 10 / API 29)
+previously passed Normal Stop, Cancel, Background and Permission Recovery. The
+in-app permission-denial (`microphone_denied`) check has **not** been repeated on
+that rebuilt APK, and the Waydroid API 33 denial does not prove ColorOS Android 10
+behaviour.
+
+### Commands run
+
+| Check | Command | Result |
+|---|---|---|
+| Fast gate | `npm run verify` (`tsc --noEmit` + `eslint .`) | exit 0, 0 errors/warnings |
+| Whitespace / diff integrity | `git diff --check` | exit 0 |
+| Native compile | `./gradlew :tajweed-engine:compileDebugKotlin --offline` | success, 0 warnings |
+| Debug APK rebuild | debug build reinstalled on Waydroid | launched, harness visible |
+
+### Not verified in this record
+
+- In-app AlQuran.cloud Ayah playback on Waydroid.
+- Physical-device (`CPH2179`) in-app permission denial on the rebuilt APK.
+- The concurrent `stopListening()` + `cancelListening()` / `BACKGROUND` race on a
+  device; only the code path was reviewed and compiled.
+- Release-build (`assembleRelease`) performance and memory/GC behaviour. The
+  `1,435 ms` CPH2179 dev-build frame stall and ~444 MB PSS remain open, and the
+  Waydroid x86_64 run does not establish physical-device RAM, thermal or release
+  performance.
+- Quran reference matcher, calibrated recitation-decision engine, production
+  Mushaf feedback UI and any accuracy benchmark — not implemented and not
+  performed.
+- Production SDK key, Play signing-certificate registration, and iOS.
+- Any committed automated test for the module or harness (`K-08`).

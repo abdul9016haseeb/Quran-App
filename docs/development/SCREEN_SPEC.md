@@ -1,12 +1,12 @@
 # Screen Specification — Tamil Quran App
 
 **Version:** 0.1 (UI foundation + offline Quran)
-**Last updated:** 8 December 2026
+**Last updated:** 9 December 2026
 
 This document describes what each screen does **today**, including honest
 limitations. It is a build/QA reference, not a design wishlist. Where behaviour
 is mocked, it is marked **[MOCK]**; where something is not implemented, it is
-marked **[NOT IMPLEMENTED]**.
+marked **[NOT IMPLEMENTED]**; developer-only tooling is marked **[DEV ONLY]**.
 
 Navigation contract: `src/navigation/types.ts`.
 Visual source: `mockup/original/` (primary), `mockup/stitch_redesign/` (secondary).
@@ -43,6 +43,10 @@ behaviour only.
    dismissed when `HomeScreen` reports its first non-zero layout; if font or
    database startup fails, it is cleared immediately to show a plain Tamil
    error/retry screen instead.
+5. In `__DEV__` builds only, once Home has laid out, the root also mounts
+   `TajweedSmokeHarness` (§14). It is a floating developer overlay, excluded from
+   production behaviour by the `__DEV__` guard, and it changes nothing in Home,
+   Settings or navigation.
 
 **Rules:** no screen may render before fonts are ready. Do not add a second font
 loading path. The startup overlay is Android-only; other platforms show the plain
@@ -502,3 +506,59 @@ Tab bar height is `62 + bottom inset`; labels use Noto Sans Tamil 10sp.
 - Scroll containers do not trap focus.
 - Arabic content is not read as Tamil by the accessibility layer where it can be
   avoided (separate text nodes).
+
+---
+
+## 14. Developer-only Tajweed smoke harness [DEV ONLY]
+
+**File:** `src/features/dev/TajweedSmokeHarness.tsx`, mounted from
+`src/app/AppRoot.tsx` behind a `__DEV__` guard and only after Home has laid out.
+Not a route and not part of the shipped UI.
+
+### Layout
+
+- A small floating **TF4 DEV** pill (primary background, gold border) at the
+  bottom-right, above the tab bar; it overlays whichever screen is showing.
+- Tapping it opens a full-screen modal:
+  1. Header "TajweedFormer V4 Smoke Harness (`__DEV__`)" with subtitle
+     "Dev verification harness · Sample clips & live microphone" and a Close
+     action.
+  2. **Engine Status** card — native availability, lifecycle state, key
+     configured, model ready, model id/version/build, context, `chunkMs`,
+     backend, download progress and prepare time; actions Prepare Model, Status,
+     Diagnose.
+  3. **Live Microphone (model.listen)** card — listening flag and mode,
+     microphone diagnosis readout, and actions Start Mic, Mic (2s Silence),
+     Stop, Cancel. Start actions stay disabled until the model is ready and while
+     a session is already running.
+  4. **Built-in Sample Clips** card — the model's clip list with kind and
+     duration; actions Run Sample Clip, Stop, Cancel.
+  5. **Recognition & Completion** card — chunk/completion/error counts,
+     first-chunk latency and inter-chunk gap, last chunk speech/final flags,
+     accumulated settled-token stream, latest tentative tokens, payload keys,
+     latest text, completion reason and final text.
+  6. Last-error and `diagnose()` cards when present.
+  7. Event log (30 most recent entries, also mirrored to `console.log` as
+     `[TajweedSmoke] ...`).
+
+### Behaviour and constraints
+
+- Nothing downloads, prepares or listens automatically: the model is fetched only
+  on "Prepare Model", and recognition starts only on "Run Sample Clip",
+  "Start Mic" or "Mic (2s Silence)".
+- The sample-clip path uses the SDK's own audio and never touches the microphone
+  or a runtime permission. The live-microphone path calls the SDK's
+  `model.listen()` and therefore triggers the standard Android `RECORD_AUDIO`
+  runtime prompt on first use; denial is handled without a crash, and granting the
+  permission later restores capture. Both paths are reachable only from explicit
+  developer taps and only in `__DEV__` builds.
+- Lifecycle: Stop ends the session normally (single `FINISHED` completion); Cancel
+  emits a `CANCELLED` completion and keeps partial results; backgrounding the app
+  ends an active session with `BACKGROUND` and never auto-restarts on return to
+  the foreground. Harness copy is English-only and is not localised.
+- This is developer tooling, not a feature: no user-facing recitation, Quran
+  alignment or Tajweed feedback exists yet.
+- **[NOT IMPLEMENTED]** Production microphone capture, Quran reference alignment,
+  a calibrated recitation-decision engine, calibrated feedback and any production
+  recitation-verification screen. Stage-3 live-microphone results are recorded in
+  `TESTING.md` §17 (Stage 2 sample-clip results in §16), not here.
