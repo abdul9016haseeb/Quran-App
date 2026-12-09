@@ -1,0 +1,56 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.tamilquran'
+version = '0.1.0'
+
+def resolveQuranLabKey = {
+  def localPropsFile = rootProject.file('local.properties')
+  if (localPropsFile.exists()) {
+    def props = new Properties()
+    localPropsFile.withInputStream { stream -> props.load(stream) }
+    def fromLocal = props.getProperty('QURANLAB_KEY')
+    if (fromLocal != null && !fromLocal.trim().isEmpty()) {
+      return fromLocal.trim()
+    }
+  }
+  def fromProject = project.findProperty('QURANLAB_KEY')
+  if (fromProject != null && !fromProject.toString().trim().isEmpty()) {
+    return fromProject.toString().trim()
+  }
+  return ''
+}
+
+def quranLabKeyEscaped = resolveQuranLabKey()
+  .replace('\\', '\\\\')
+  .replace('"', '\\"')
+
+android {
+  namespace 'com.tamilquran.tajweedengine'
+
+  defaultConfig {
+    def rootMinSdk = rootProject.ext.has('minSdkVersion') ? (rootProject.ext.get('minSdkVersion') as int) : 26
+    minSdkVersion Math.max(rootMinSdk, 26)
+    versionCode 1
+    versionName '0.1.0'
+    buildConfigField 'String', 'QURANLAB_KEY', "\"${quranLabKeyEscaped}\""
+  }
+
+  buildFeatures {
+    buildConfig true
+  }
+
+  packagingOptions {
+    jniLibs {
+      keepDebugSymbols += ['**/libqlcore.so']
+    }
+  }
+}
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+  implementation 'ai.quranlab:tajweedformer:4.1.0'
+}

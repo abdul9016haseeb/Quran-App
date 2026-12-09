@@ -1,0 +1,687 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+
+import {
+  addEngineErrorListener,
+  addEngineStateListener,
+  addRecognitionChunkListener,
+  addTakeCompletedListener,
+  cancelListening,
+  diagnose,
+  getStatus,
+  isTajweedEngineAvailable,
+  prepareModel,
+  startListening,
+  stopListening,
+  type TajweedEngineErrorEvent,
+  type TajweedEngineStatus,
+  type TajweedRecognitionChunkEvent,
+  type TajweedTakeCompletedEvent,
+  type TajweedTokenInfo,
+} from '../../../modules/tajweed-engine/src';
+import { useAppTheme } from '../../app/providers/PreferencesProvider';
+
+interface HarnessLogEntry {
+  at: string;
+  line: string;
+}
+
+function nowTime(): string {
+  return new Date().toISOString().slice(11, 23);
+}
+
+/**
+ * __DEV__-only smoke-test harness for TajweedFormer V4 sample-clip validation.
+ * Renders null in production builds and never starts downloads or microphone capture automatically.
+ */
+export function TajweedSmokeHarness() {
+  if (!__DEV__) {
+    return null;
+  }
+  return <TajweedSmokeHarnessInner />;
+}
+
+function TajweedSmokeHarnessInner() {
+  const theme = useAppTheme();
+  const [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<TajweedEngineStatus | null>(null);
+  const [selectedClip, setSelectedClip] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [prepareElapsedMs, setPrepareElapsedMs] = useState<number | null>(null);
+  const [chunkCount, setChunkCount] = useState(0);
+  const [stateCount, setStateCount] = useState(0);
+  const [completedCount, setCompletedCount] = useState(0);
+  const [errorCount, setErrorCount] = useState(0);
+  const [settledTokens, setSettledTokens] = useState<TajweedTokenInfo[]>([]);
+  const [lastChunk, setLastChunk] = useState<TajweedRecognitionChunkEvent | null>(
+    null,
+  );
+  const [chunkPayloadKeys, setChunkPayloadKeys] = useState<string[]>([]);
+  const [completedEvent, setCompletedEvent] =
+    useState<TajweedTakeCompletedEvent | null>(null);
+  const [lastError, setLastError] = useState<TajweedEngineErrorEvent | null>(
+    null,
+  );
+  const [diagnosisJson, setDiagnosisJson] = useState<string | null>(null);
+  const [logs, setLogs] = useState<HarnessLogEntry[]>([]);
+  const mountedRef = useRef(true);
+
+  const pushLog = (line: string) => {
+    console.log(`[TajweedSmoke] ${line}`);
+    if (!mountedRef.current) return;
+    setLogs((prev) => [{ at: nowTime(), line }, ...prev.slice(0, 29)]);
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    if (!isTajweedEngineAvailable) {
+      pushLog('TajweedEngine native module unavailable on this runtime.');
+      return;
+    }
+
+    getStatus()
+      .then((initial) => {
+        if (!mountedRef.current) return;
+        setStatus(initial);
+        if (initial.sampleClips.length > 0) {
+          setSelectedClip((cur) => cur ?? initial.sampleClips[0]!.name);
+        }
+        pushLog(
+          `Initial status: state=${initial.state} keyConfigured=${initial.keyConfigured} modelReady=${initial.modelReady}`,
+        );
+      })
+      .catch((err: unknown) => {
+        pushLog(`getStatus error: ${String(err)}`);
+      });
+
+    const subState = addEngineStateListener((ev) => {
+      setStateCount((c) => c + 1);
+      setStatus(ev);
+      if (ev.sampleClips.length > 0) {
+        setSelectedClip((cur) => cur ?? ev.sampleClips[0]!.name);
+      }
+      const progressNote =
+        ev.progressDoneBytes != null
+          ? ` done=${ev.progressDoneBytes} total=${ev.progressTotalBytes ?? 'unknown'}`
+          : '';
+      pushLog(
+        `onEngineState: ${ev.state} modelReady=${ev.modelReady}${progressNote}`,
+      );
+    });
+
+    const subChunk = addRecognitionChunkListener((ev) => {
+      setChunkCount((c) => c + 1);
+      setLastChunk(ev);
+      setChunkPayloadKeys(Object.keys(ev).sort());
+      if (ev.newlySettledTokens.length > 0) {
+        setSettledTokens((prev) => [...prev, ...ev.newlySettledTokens]);
+      }
+      pushLog(
+        `onRecognitionChunk #${ev.index} [${ev.startMs}..${ev.endMs}ms] speech=${ev.speech} final=${ev.isFinal} settled=${ev.settledCount} +${ev.newlySettledTokens.length} tentative=${ev.tentativeTokens.length} text="${ev.text}"`,
+      );
+    });
+
+    const subDone = addTakeCompletedListener((ev) => {
+      setCompletedCount((c) => c + 1);
+      setCompletedEvent(ev);
+      pushLog(
+        `onTakeCompleted: reason=${ev.reason} settled=${ev.settledCount} durationMs=${ev.durationMs} text="${ev.finalText}"`,
+      );
+      getStatus()
+        .then((next) => {
+          if (mountedRef.current) setStatus(next);
+        })
+        .catch(() => {});
+    });
+
+    const subErr = addEngineErrorListener((ev) => {
+      setErrorCount((c) => c + 1);
+      setLastError(ev);
+      pushLog(
+        `onEngineError: code=${ev.code} msg="${ev.message}" cause=${JSON.stringify(ev.cause ?? null)}`,
+      );
+    });
+
+    return () => {
+      mountedRef.current = false;
+      subState.remove();
+      subChunk.remove();
+      subDone.remove();
+      subErr.remove();
+    };
+  }, []);
+
+  const handlePrepare = async () => {
+    setBusy(true);
+    setLastError(null);
+    const t0 = Date.now();
+    pushLog('Calling prepareModel()...');
+    try {
+      const next = await prepareModel();
+      const elapsed = Date.now() - t0;
+      setPrepareElapsedMs(elapsed);
+      setStatus(next);
+      if (next.sampleClips.length > 0) {
+        setSelectedClip(next.sampleClips[0]!.name);
+      }
+      pushLog(
+        `prepareModel() resolved in ${elapsed}ms: version=${next.modelVersion} build=${next.modelBuild} clips=${next.sampleClips.length}`,
+      );
+    } catch (err: unknown) {
+      const elapsed = Date.now() - t0;
+      setPrepareElapsedMs(elapsed);
+      pushLog(`prepareModel() rejected after ${elapsed}ms: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRefreshStatus = async () => {
+    try {
+      const next = await getStatus();
+      setStatus(next);
+      pushLog(
+        `Refreshed status: state=${next.state} modelReady=${next.modelReady} listening=${next.isListening}`,
+      );
+    } catch (err: unknown) {
+      pushLog(`getStatus failed: ${String(err)}`);
+    }
+  };
+
+  const handleDiagnose = async () => {
+    try {
+      const diag = await diagnose();
+      const serialized = JSON.stringify(diag, null, 2);
+      setDiagnosisJson(serialized);
+      pushLog(`diagnose(): ${JSON.stringify(diag)}`);
+    } catch (err: unknown) {
+      pushLog(`diagnose() failed: ${String(err)}`);
+    }
+  };
+
+  const handleRunSampleClip = async () => {
+    if (!selectedClip) {
+      pushLog('No sample clip selected.');
+      return;
+    }
+    setBusy(true);
+    setChunkCount(0);
+    setCompletedCount(0);
+    setSettledTokens([]);
+    setLastChunk(null);
+    setChunkPayloadKeys([]);
+    setCompletedEvent(null);
+    setLastError(null);
+    pushLog(`Starting sample-clip recognition: ${selectedClip}`);
+    try {
+      const res = await startListening({ sampleClipName: selectedClip });
+      pushLog(
+        `startListening(sampleClip) resolved: started=${res.started} backend=${res.backend.name}/${res.backend.stage}`,
+      );
+      await handleRefreshStatus();
+    } catch (err: unknown) {
+      pushLog(`startListening(sampleClip) rejected: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStop = async () => {
+    try {
+      const res = await stopListening();
+      pushLog(`stopListening(): reason=${res.reason} text="${res.finalText}"`);
+      await handleRefreshStatus();
+    } catch (err: unknown) {
+      pushLog(`stopListening() failed: ${String(err)}`);
+    }
+  };
+
+  const handleCancel = async () => {
+    try {
+      await cancelListening();
+      pushLog('cancelListening() resolved.');
+      await handleRefreshStatus();
+    } catch (err: unknown) {
+      pushLog(`cancelListening() failed: ${String(err)}`);
+    }
+  };
+
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Open TajweedFormer Dev Smoke Harness"
+        onPress={() => setOpen(true)}
+        style={({ pressed }) => [
+          styles.fab,
+          {
+            backgroundColor: theme.colors.primary,
+            borderColor: theme.colors.gold,
+            borderRadius: theme.radii.pill,
+            opacity: pressed ? 0.8 : 0.92,
+          },
+        ]}
+      >
+        <Text style={[styles.fabText, { color: theme.colors.onPrimary }]}>
+          TF4 DEV
+        </Text>
+      </Pressable>
+
+      <Modal
+        animationType="slide"
+        onRequestClose={() => setOpen(false)}
+        visible={open}
+      >
+        <View
+          style={[
+            styles.modalRoot,
+            { backgroundColor: theme.colors.background },
+          ]}
+        >
+          <View
+            style={[
+              styles.modalHeader,
+              {
+                backgroundColor: theme.colors.header,
+                paddingHorizontal: theme.spacing.lg,
+                paddingVertical: theme.spacing.md,
+              },
+            ]}
+          >
+            <View>
+              <Text
+                style={[styles.headerTitle, { color: theme.colors.headerText }]}
+              >
+                TajweedFormer V4 Smoke Harness (__DEV__)
+              </Text>
+              <Text
+                style={[
+                  styles.headerSub,
+                  { color: theme.colors.headerMuted },
+                ]}
+              >
+                Sample-clip verification only · Microphone path disabled
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close Smoke Harness"
+              onPress={() => setOpen(false)}
+              style={[
+                styles.closeBtn,
+                {
+                  backgroundColor: theme.colors.headerAction,
+                  borderRadius: theme.radii.sm,
+                },
+              ]}
+            >
+              <Text style={{ color: theme.colors.headerText, fontSize: 12 }}>
+                Close
+              </Text>
+            </Pressable>
+          </View>
+
+          <ScrollView
+            contentContainerStyle={{
+              padding: theme.spacing.lg,
+              paddingBottom: theme.spacing.xxxl,
+              gap: theme.spacing.md,
+            }}
+          >
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  borderRadius: theme.radii.md,
+                },
+              ]}
+            >
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                Engine Status
+              </Text>
+              <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
+                Native Available: {String(isTajweedEngineAvailable)}
+                {'\n'}State: {status?.state ?? 'unknown'} (events: {stateCount})
+                {'\n'}Key Configured: {String(status?.keyConfigured ?? false)}
+                {'\n'}Model Ready: {String(status?.modelReady ?? false)}
+                {'\n'}Model: {status?.modelId ?? '-'} v
+                {status?.modelVersion ?? '-'} ({status?.modelBuild?.slice(0, 10) ?? '-'})
+                {'\n'}Context: {status?.defaultContext ?? '-'} · chunkMs:{' '}
+                {status?.chunkMs ?? '-'}
+                {'\n'}Backend:{' '}
+                {status?.backend
+                  ? `${status.backend.kind}/${status.backend.name}/${status.backend.stage}`
+                  : '-'}
+                {'\n'}Download Progress:{' '}
+                {status?.progressDoneBytes != null
+                  ? `${(status.progressDoneBytes / (1024 * 1024)).toFixed(2)} MB`
+                  : '-'}
+                {status?.progressTotalBytes != null && status.progressTotalBytes > 0
+                  ? ` / ${(status.progressTotalBytes / (1024 * 1024)).toFixed(2)} MB`
+                  : ''}
+                {'\n'}Prepare Time:{' '}
+                {prepareElapsedMs != null ? `${prepareElapsedMs} ms` : '-'}
+              </Text>
+
+              <View style={styles.btnRow}>
+                <ActionButton
+                  disabled={busy}
+                  label="Prepare Model"
+                  onPress={handlePrepare}
+                  primary
+                />
+                <ActionButton
+                  disabled={busy}
+                  label="Status"
+                  onPress={handleRefreshStatus}
+                />
+                <ActionButton
+                  disabled={busy}
+                  label="Diagnose"
+                  onPress={handleDiagnose}
+                />
+              </View>
+            </View>
+
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  borderRadius: theme.radii.md,
+                },
+              ]}
+            >
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                Built-in Sample Clips ({status?.sampleClips.length ?? 0})
+              </Text>
+              {status?.sampleClips.length ? (
+                <View style={styles.clipList}>
+                  {status.sampleClips.map((clip) => {
+                    const active = clip.name === selectedClip;
+                    return (
+                      <Pressable
+                        key={clip.name}
+                        onPress={() => setSelectedClip(clip.name)}
+                        style={[
+                          styles.clipPill,
+                          {
+                            backgroundColor: active
+                              ? theme.colors.primarySoft
+                              : theme.colors.surfaceMuted,
+                            borderColor: active
+                              ? theme.colors.primary
+                              : theme.colors.border,
+                            borderRadius: theme.radii.sm,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: active
+                              ? theme.colors.primary
+                              : theme.colors.text,
+                            fontSize: 12,
+                          }}
+                        >
+                          {clip.name} ({clip.kind}, {clip.durationMs}ms)
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : (
+                <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
+                  Prepare model first to list built-in sample clips.
+                </Text>
+              )}
+
+              <View style={styles.btnRow}>
+                <ActionButton
+                  disabled={busy || !status?.modelReady || !selectedClip}
+                  label="Run Sample Clip"
+                  onPress={handleRunSampleClip}
+                  primary
+                />
+                <ActionButton
+                  disabled={!status?.isListening}
+                  label="Stop"
+                  onPress={handleStop}
+                />
+                <ActionButton
+                  disabled={!status?.isListening}
+                  label="Cancel"
+                  onPress={handleCancel}
+                />
+              </View>
+            </View>
+
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  borderRadius: theme.radii.md,
+                },
+              ]}
+            >
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                Recognition & Completion
+              </Text>
+              <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
+                Chunk Events: {chunkCount} · Take Completed Events:{' '}
+                {completedCount} · Errors: {errorCount}
+                {'\n'}Settled Tokens Accumulated: {settledTokens.length}
+                {'\n'}Chunk Payload Keys: {chunkPayloadKeys.join(', ') || '-'}
+                {'\n'}Latest Text: {lastChunk?.text ?? '-'}
+                {'\n'}Completed Reason: {completedEvent?.reason ?? '-'}
+                {'\n'}Completed Final Text: {completedEvent?.finalText ?? '-'}
+                {'\n'}Completed Settled: {completedEvent?.settledCount ?? '-'} ·
+                Duration: {completedEvent?.durationMs ?? '-'}ms
+              </Text>
+            </View>
+
+            {lastError ? (
+              <View
+                style={[
+                  styles.card,
+                  {
+                    backgroundColor: theme.colors.dangerSoft,
+                    borderColor: theme.colors.danger,
+                    borderRadius: theme.radii.md,
+                  },
+                ]}
+              >
+                <Text
+                  style={[styles.sectionTitle, { color: theme.colors.danger }]}
+                >
+                  Last Error ({lastError.code})
+                </Text>
+                <Text style={[styles.mono, { color: theme.colors.text }]}>
+                  {lastError.message}
+                  {lastError.fix ? `\nFix: ${lastError.fix}` : ''}
+                  {lastError.cause
+                    ? `\nCause: ${JSON.stringify(lastError.cause)}`
+                    : ''}
+                </Text>
+              </View>
+            ) : null}
+
+            {diagnosisJson ? (
+              <View
+                style={[
+                  styles.card,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                    borderRadius: theme.radii.md,
+                  },
+                ]}
+              >
+                <Text
+                  style={[styles.sectionTitle, { color: theme.colors.text }]}
+                >
+                  client.diagnose()
+                </Text>
+                <Text
+                  style={[styles.mono, { color: theme.colors.textSecondary }]}
+                >
+                  {diagnosisJson}
+                </Text>
+              </View>
+            ) : null}
+
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  borderRadius: theme.radii.md,
+                },
+              ]}
+            >
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                Event Log
+              </Text>
+              {logs.map((entry, idx) => (
+                <Text
+                  key={`${entry.at}-${idx}`}
+                  style={[styles.mono, { color: theme.colors.textSecondary }]}
+                >
+                  {entry.at} {entry.line}
+                </Text>
+              ))}
+            </View>
+          </ScrollView>
+        </View>
+      </Modal>
+    </>
+  );
+}
+
+function ActionButton({
+  label,
+  onPress,
+  primary = false,
+  disabled = false,
+}: {
+  label: string;
+  onPress: () => void;
+  primary?: boolean;
+  disabled?: boolean;
+}) {
+  const theme = useAppTheme();
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.actionBtn,
+        {
+          backgroundColor: primary
+            ? theme.colors.primary
+            : theme.colors.surfaceMuted,
+          borderColor: primary ? theme.colors.primary : theme.colors.border,
+          borderRadius: theme.radii.sm,
+          opacity: disabled ? 0.45 : pressed ? 0.75 : 1,
+        },
+      ]}
+    >
+      <Text
+        style={{
+          color: primary ? theme.colors.onPrimary : theme.colors.text,
+          fontSize: 12,
+          fontWeight: '600',
+        }}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  fab: {
+    position: 'absolute',
+    right: 14,
+    bottom: 76,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderWidth: 1,
+    zIndex: 200,
+    elevation: 6,
+  },
+  fabText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  modalRoot: {
+    flex: 1,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 42,
+  },
+  headerTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  headerSub: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  closeBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  card: {
+    borderWidth: 1,
+    padding: 12,
+    gap: 8,
+  },
+  sectionTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  mono: {
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  btnRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 4,
+  },
+  actionBtn: {
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    minHeight: 36,
+    justifyContent: 'center',
+  },
+  clipList: {
+    gap: 6,
+  },
+  clipPill: {
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+});
