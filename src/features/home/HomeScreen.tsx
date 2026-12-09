@@ -504,10 +504,11 @@ export function HomeScreen() {
               onPress={openPrayerTab}
             />
             <ExploreCard
-              icon="information-circle-outline"
-              title="செயலி பற்றி"
-              caption="தரவு, உரிமங்கள், நிலை"
-              onPress={() => navigation.navigate('About')}
+              icon="mic-circle-outline"
+              title="ஓதுதல் சரிபார்ப்பு"
+              caption="குர்ஆன் ஓதலைப் பயிற்சி செய்து சரிபார்க்க"
+              badge="விரைவில்"
+              tone="recitation"
             />
           </View>
 
@@ -576,42 +577,67 @@ function ExploreCard({
   icon,
   title,
   caption,
+  badge,
+  tone = 'default',
   onPress,
 }: {
   icon: IoniconName;
   title: string;
   caption: string;
-  onPress: () => void;
+  badge?: string;
+  tone?: 'default' | 'recitation';
+  onPress?: () => void;
 }) {
   const theme = useAppTheme();
+  const isRecitation = tone === 'recitation';
+  const iconContainerColor = isRecitation
+    ? theme.colors.primarySoft
+    : theme.colors.goldSoft;
+  const iconColor = isRecitation ? theme.colors.primary : theme.colors.goldText;
+  const borderColor = isRecitation
+    ? theme.colors.borderStrong
+    : theme.colors.border;
 
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={title}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        width: '48.4%',
-        backgroundColor: theme.colors.surface,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        borderRadius: theme.radii.lg,
-        padding: theme.spacing.lg,
-        opacity: pressed ? 0.75 : 1,
-      })}
-    >
+  const content = (
+    <>
       <View
         style={{
-          width: 36,
-          height: 36,
-          borderRadius: theme.radii.sm,
-          backgroundColor: theme.colors.goldSoft,
+          flexDirection: 'row',
           alignItems: 'center',
-          justifyContent: 'center',
+          justifyContent: 'space-between',
           marginBottom: theme.spacing.md,
         }}
       >
-        <Ionicons name={icon} size={18} color={theme.colors.goldText} />
+        <View
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: theme.radii.sm,
+            backgroundColor: iconContainerColor,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Ionicons name={icon} size={19} color={iconColor} />
+        </View>
+        {badge ? (
+          <View
+            style={{
+              paddingHorizontal: 7,
+              paddingVertical: 3,
+              borderRadius: theme.radii.xs,
+              backgroundColor: theme.colors.goldSoft,
+            }}
+          >
+            <AppText
+              variant="label"
+              color={theme.colors.goldText}
+              style={{ fontSize: 9, letterSpacing: 0.2 }}
+            >
+              {badge}
+            </AppText>
+          </View>
+        ) : null}
       </View>
       <AppText variant="subheading" style={{ fontSize: 15 }}>
         {title}
@@ -619,6 +645,37 @@ function ExploreCard({
       <AppText variant="caption" style={{ fontSize: 10, marginTop: 2 }}>
         {caption}
       </AppText>
+    </>
+  );
+
+  const cardStyle = {
+    width: '48.4%' as const,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor,
+    borderRadius: theme.radii.lg,
+    padding: theme.spacing.lg,
+  };
+
+  if (!onPress) {
+    return (
+      <View
+        accessibilityLabel={badge ? `${title}, ${badge}` : title}
+        style={cardStyle}
+      >
+        {content}
+      </View>
+    );
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      onPress={onPress}
+      style={({ pressed }) => [cardStyle, { opacity: pressed ? 0.75 : 1 }]}
+    >
+      {content}
     </Pressable>
   );
 }
