@@ -9,7 +9,11 @@ import type {
   TajweedEngineErrorEvent,
   TajweedEngineStatus,
   TajweedRecognitionChunkEvent,
+  TajweedReferenceAyahInfo,
+  TajweedReferenceInfo,
+  TajweedStopListeningResult,
   TajweedTakeCompletedEvent,
+  TajweedTakeSnapshotInfo,
 } from './TajweedEngine.types';
 
 export type * from './TajweedEngine.types';
@@ -30,6 +34,38 @@ export async function prepareModel(
   options?: PrepareModelOptions,
 ): Promise<TajweedEngineStatus> {
   return assertAndroidModule().prepareModelAsync(options ?? null);
+}
+
+/**
+ * Reference-data availability (`model.reference`). Read-only: it never downloads the pack, so an install whose pack is
+ * missing reports `isDownloaded: false` and the caller decides whether to ask for one.
+ */
+export async function getReferenceInfo(): Promise<TajweedReferenceInfo> {
+  return assertAndroidModule().getReferenceInfoAsync();
+}
+
+/**
+ * Counts of one ayah's reference record. Native-only data is not bridged: no unit arrays, no thresholds are applied.
+ */
+export async function inspectReferenceAyah(options: {
+  surah: number;
+  ayah: number;
+}): Promise<TajweedReferenceAyahInfo> {
+  return assertAndroidModule().inspectReferenceAyahAsync(options);
+}
+
+/** Shape and size of the heads the last finished take retained in native memory; null before the first take. */
+export async function getTakeSnapshotInfo(): Promise<TajweedTakeSnapshotInfo | null> {
+  return assertAndroidModule().getTakeSnapshotInfoAsync();
+}
+
+/** Frees the retained take snapshot. Passing a stale `takeId` is a no-op, so it cannot clear a newer take. */
+export async function releaseTakeSnapshot(
+  takeId?: number,
+): Promise<{ released: boolean }> {
+  return assertAndroidModule().releaseTakeSnapshotAsync(
+    takeId == null ? null : { takeId },
+  );
 }
 
 export async function getStatus(): Promise<TajweedEngineStatus> {
@@ -63,7 +99,7 @@ export async function startListening(
   return assertAndroidModule().startListeningAsync(options ?? null);
 }
 
-export async function stopListening(): Promise<TajweedTakeCompletedEvent> {
+export async function stopListening(): Promise<TajweedStopListeningResult> {
   return assertAndroidModule().stopListeningAsync();
 }
 

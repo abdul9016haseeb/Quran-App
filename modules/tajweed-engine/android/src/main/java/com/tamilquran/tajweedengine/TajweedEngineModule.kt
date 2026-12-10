@@ -5,6 +5,7 @@ import ai.quranlab.tajweedformer.TajweedChunk
 import ai.quranlab.tajweedformer.TajweedClient
 import ai.quranlab.tajweedformer.TajweedError
 import ai.quranlab.tajweedformer.TajweedEvent
+import ai.quranlab.tajweedformer.TajweedHeads
 import ai.quranlab.tajweedformer.TajweedModel
 import ai.quranlab.tajweedformer.TajweedSession
 import ai.quranlab.tajweedformer.TajweedSessionOptions
@@ -52,6 +53,7 @@ private object TajweedProcessRuntime {
 
   @Volatile var activeSession: TajweedSession? = null
   @Volatile var activeSessionToken: Long = 0L
+  @Volatile var activeSessionContext: String? = null
   @Volatile var activeSampleAudio: Boolean = false
   @Volatile var activeCompletionSent: AtomicBoolean = AtomicBoolean(false)
   @Volatile var activeLatestText: String = ""
@@ -158,6 +160,121 @@ class TajweedEngineModule : Module() {
       }
     }
 
+    /**
+     * M0 diagnostics: the reference data's availability, read-only. It never downloads the pack; a build whose pack is
+     * not on the device reports `isDownloaded = false` and `names` stays empty. Reading `names()` opens the pack (a few
+     * megabytes) and runs off the main thread here.
+     */
+    AsyncFunction("getReferenceInfoAsync") { promise: Promise ->
+      moduleScope.launch {
+        val model = TajweedProcessRuntime.model
+        if (model == null) {
+          promise.resolve(referenceInfoNotReady("model_not_ready", null))
+          return@launch
+        }
+        val reference = model.reference
+        if (reference == null) {
+          promise.resolve(referenceInfoNotReady("build_has_no_reference", model.calibration?.tokensSha256))
+          return@launch
+        }
+        var readError: String? = null
+        val downloaded = try {
+          reference.isDownloaded
+        } catch (err: Throwable) {
+          readError = err.message ?: err.javaClass.simpleName
+          false
+        }
+        val names = if (downloaded) {
+          try {
+            reference.names()
+          } catch (err: Throwable) {
+            readError = err.message ?: err.javaClass.simpleName
+            emptyList()
+          }
+        } else {
+          emptyList()
+        }
+        promise.resolve(
+          mapOf(
+            "available" to true,
+            "reason" to null,
+            "isDownloaded" to downloaded,
+            "names" to names,
+            "tokensSha256" to model.calibration?.tokensSha256,
+            "readError" to readError,
+          ),
+        )
+      }
+    }
+
+    /**
+     * M0 diagnostics: the shape of one ayah's reference record (counts only, no unit arrays over the bridge). It reads
+     * a pack that is already stored and never fetches one.
+     */
+    AsyncFunction("inspectReferenceAyahAsync") { options: Map<String, Any?>?, promise: Promise ->
+      moduleScope.launch {
+        val surah = (options?.get("surah") as? Number)?.toInt()
+        val ayah = (options?.get("ayah") as? Number)?.toInt()
+        if (surah == null || ayah == null) {
+          promise.reject("invalid_arguments", "surah and ayah are required", null)
+          return@launch
+        }
+        val model = TajweedProcessRuntime.model
+        if (model == null) {
+          promise.reject("model_not_ready", "Prepare the model first.", null)
+          return@launch
+        }
+        val reference = model.reference
+        if (reference == null) {
+          promise.reject("reference_unavailable", "This model build carries no reference data.", null)
+          return@launch
+        }
+        if (!reference.isDownloaded) {
+          promise.reject("reference_missing", "The reference pack is not on this device.", null)
+          return@launch
+        }
+        try {
+          val units = reference.units(surah, ayah)
+          val words = reference.words(surah, ayah)
+          val crossAyah = reference.crossAyah(surah, ayah)
+          promise.resolve(
+            mapOf(
+              "surah" to surah,
+              "ayah" to ayah,
+              "unitCount" to units.size,
+              "wordCount" to words.size,
+              "words" to words.map { word ->
+                mapOf(
+                  "index" to word.index,
+                  "offset" to word.offset,
+                  "unitCount" to word.units.size,
+                  "stoppableAfter" to word.stoppableAfter,
+                  "flagCount" to word.flags.size,
+                  "maddCount" to word.madd.size,
+                  "formCount" to word.forms.size,
+                )
+              },
+              "crossAyahPreviousForms" to crossAyah.previous.size,
+              "crossAyahNextForms" to crossAyah.next.size,
+            ),
+          )
+        } catch (err: Throwable) {
+          promise.reject("reference_read_failed", err.message ?: "Reference read failed", err)
+        }
+      }
+    }
+
+    /** M0 diagnostics: what the last take kept, in bytes and frames. Null before the first finished take. */
+    AsyncFunction("getTakeSnapshotInfoAsync") { promise: Promise ->
+      promise.resolve(TakeSnapshotStore.peek()?.toWireMap())
+    }
+
+    /** Frees the retained take snapshot (explicit cleanup). A mismatched [takeId] is a no-op. */
+    AsyncFunction("releaseTakeSnapshotAsync") { options: Map<String, Any?>?, promise: Promise ->
+      val takeId = (options?.get("takeId") as? Number)?.toLong()
+      promise.resolve(mapOf("released" to TakeSnapshotStore.release(takeId)))
+    }
+
     AsyncFunction("startListeningAsync") { options: Map<String, Any?>?, promise: Promise ->
       moduleScope.launch {
         try {
@@ -207,6 +324,7 @@ class TajweedEngineModule : Module() {
           TajweedProcessRuntime.sessionMutex.withLock {
             cancelActiveSessionLocked(reason = "CANCELLED")
           }
+          TakeSnapshotStore.clear()
           TajweedProcessRuntime.engineMutex.withLock {
             TajweedProcessRuntime.model?.close()
             TajweedProcessRuntime.model = null
@@ -281,6 +399,7 @@ class TajweedEngineModule : Module() {
         }
       }
       clearActiveSessionLocked()
+      TakeSnapshotStore.clear()
       moduleScope.cancel()
     }
   }
@@ -432,6 +551,7 @@ class TajweedEngineModule : Module() {
       val completionSent = AtomicBoolean(false)
       TajweedProcessRuntime.activeSession = session
       TajweedProcessRuntime.activeSessionToken = token
+      TajweedProcessRuntime.activeSessionContext = contextName
       TajweedProcessRuntime.activeSampleAudio = sampleClip != null
       TajweedProcessRuntime.activeCompletionSent = completionSent
       TajweedProcessRuntime.activeLatestText = ""
@@ -485,6 +605,7 @@ class TajweedEngineModule : Module() {
             lastSpeech = chunk.speech
 
             emitRecognitionChunk(
+              takeId = token,
               chunk = chunk,
               settledCount = settledCount,
               newlySettledTokens = newlySettled,
@@ -511,6 +632,7 @@ class TajweedEngineModule : Module() {
                   (eventError == null || isCancellationError(eventError))
               ) {
                 emitTakeCompletedOnce(
+                  takeId = token,
                   completionSent = completionSent,
                   reason = expected.reason,
                   finalText = expected.finalText,
@@ -528,6 +650,7 @@ class TajweedEngineModule : Module() {
                 emitEngineError(mapped)
               }
               emitTakeCompletedOnce(
+                takeId = token,
                 completionSent = completionSent,
                 reason = event.reason.name,
                 finalText = TajweedProcessRuntime.activeLatestText,
@@ -548,6 +671,7 @@ class TajweedEngineModule : Module() {
 
       mapOf(
         "started" to true,
+        "takeId" to token,
         "usingSampleClip" to (sampleClip != null),
         "sampleClipName" to sampleClip?.name,
         "backend" to mapBackend(session.backend),
@@ -565,11 +689,21 @@ class TajweedEngineModule : Module() {
     }
     if (session == null) {
       return mapOf(
+        "takeId" to 0L,
         "reason" to "NO_ACTIVE_SESSION",
         "finalText" to "",
         "settledCount" to 0,
         "durationMs" to 0L,
         "backend" to null,
+        "snapshot" to mapOf(
+          "retained" to false,
+          "reason" to "no_active_session",
+          "bytes" to 0L,
+          "copyDurationMs" to 0L,
+          "frameCount" to 0,
+          "heads" to emptyList<Map<String, Any?>>(),
+          "missingHeads" to emptyList<String>(),
+        ),
       )
     }
 
@@ -580,19 +714,24 @@ class TajweedEngineModule : Module() {
       val settledCount = decoded.settled
       val durationMs = decoded.tokens.lastOrNull()?.lastMs ?: TajweedProcessRuntime.activeLatestEndMs
       val backend = session.backend
+      // M0: keep a bounded copy of the whole-take heads. Descriptive only: nothing is aligned or judged here.
+      val snapshot = captureTakeSnapshot(heads = heads, takeId = token)
 
       TajweedProcessRuntime.sessionMutex.withLock {
         val payload = mapOf(
+          "takeId" to token,
           "reason" to "FINISHED",
           "finalText" to finalText,
           "settledCount" to settledCount,
           "durationMs" to durationMs,
           "backend" to mapBackend(backend),
+          "snapshot" to snapshot,
         )
         if (TajweedProcessRuntime.activeSessionToken == token) {
           clearActiveSessionLocked()
         }
         emitTakeCompletedOnce(
+          takeId = token,
           completionSent = completionSent,
           reason = "FINISHED",
           finalText = finalText,
@@ -611,6 +750,7 @@ class TajweedEngineModule : Module() {
             clearActiveSessionLocked()
           }
           emitTakeCompletedOnce(
+            takeId = token,
             completionSent = completionSent,
             reason = latestExpected.reason,
             finalText = latestExpected.finalText,
@@ -619,11 +759,21 @@ class TajweedEngineModule : Module() {
             backend = latestExpected.backend,
           )
           mapOf(
+            "takeId" to token,
             "reason" to latestExpected.reason,
             "finalText" to latestExpected.finalText,
             "settledCount" to latestExpected.settledCount,
             "durationMs" to latestExpected.durationMs,
             "backend" to latestExpected.backend?.let(::mapBackend),
+            "snapshot" to mapOf(
+              "retained" to false,
+              "reason" to "take_not_finished",
+              "bytes" to 0L,
+              "copyDurationMs" to 0L,
+              "frameCount" to 0,
+              "heads" to emptyList<Map<String, Any?>>(),
+              "missingHeads" to emptyList<String>(),
+            ),
           )
         }
       }
@@ -670,6 +820,7 @@ class TajweedEngineModule : Module() {
     }
     clearActiveSessionLocked()
     emitTakeCompletedOnce(
+      takeId = token,
       completionSent = completionSent,
       reason = reason,
       finalText = finalText,
@@ -690,6 +841,7 @@ class TajweedEngineModule : Module() {
       TajweedProcessRuntime.sessionMutex.withLock {
         val latestExpected = TajweedProcessRuntime.getExpectedCancellation(token) ?: expected
         emitTakeCompletedOnce(
+          takeId = token,
           completionSent = completionSent,
           reason = latestExpected.reason,
           finalText = latestExpected.finalText,
@@ -720,6 +872,7 @@ class TajweedEngineModule : Module() {
   private fun clearActiveSessionLocked() {
     TajweedProcessRuntime.activeSession = null
     TajweedProcessRuntime.activeSampleAudio = false
+    TajweedProcessRuntime.activeSessionContext = null
     TajweedProcessRuntime.activeLatestText = ""
     TajweedProcessRuntime.activeLatestSettled = 0
     TajweedProcessRuntime.activeLatestEndMs = 0L
@@ -730,6 +883,7 @@ class TajweedEngineModule : Module() {
   }
 
   private fun emitTakeCompletedOnce(
+    takeId: Long,
     completionSent: AtomicBoolean,
     reason: String,
     finalText: String,
@@ -741,6 +895,7 @@ class TajweedEngineModule : Module() {
       sendEvent(
         "onTakeCompleted",
         mapOf(
+          "takeId" to takeId,
           "reason" to reason,
           "finalText" to finalText,
           "settledCount" to settledCount,
@@ -748,6 +903,115 @@ class TajweedEngineModule : Module() {
           "backend" to backend?.let(::mapBackend),
         ),
       )
+    }
+  }
+
+  /**
+   * M0: copies the retained heads into the bounded store and returns a small wire map for diagnostics. Never aligned,
+   * never scored. A take too large for [TakeSnapshot.MAX_RETAINED_BYTES] is measured and dropped.
+   */
+  private fun captureTakeSnapshot(
+    heads: TajweedHeads,
+    takeId: Long,
+  ): Map<String, Any?> {
+    val model = TajweedProcessRuntime.model
+    val capture = try {
+      TakeSnapshot.capture(
+        heads = heads,
+        takeId = takeId,
+        modelId = model?.id,
+        modelBuild = model?.build,
+        calibrationSha256 = model?.calibration?.sha256,
+        requestedContext = TajweedProcessRuntime.activeSessionContext,
+        modelDefaultContext = model?.defaultContext,
+      )
+    } catch (err: Throwable) {
+      return mapOf(
+        "takeId" to takeId,
+        "retained" to false,
+        "reason" to "snapshot_error",
+        "error" to (err.message ?: err.javaClass.simpleName),
+        "bytes" to 0L,
+        "copyDurationMs" to 0L,
+        "frameCount" to 0,
+        "heads" to emptyList<Map<String, Any?>>(),
+        "missingHeads" to emptyList<String>(),
+      )
+    }
+
+    val snapshot = capture.snapshot
+    if (snapshot == null) {
+      return mapOf(
+        "takeId" to takeId,
+        "retained" to false,
+        "reason" to if (capture.plannedBytes > TakeSnapshot.MAX_RETAINED_BYTES) "snapshot_too_large" else "no_heads",
+        "bytes" to capture.plannedBytes,
+        "copyDurationMs" to capture.copyDurationMs,
+        "frameCount" to 0,
+        "heads" to emptyList<Map<String, Any?>>(),
+        "missingHeads" to capture.missingHeads,
+      )
+    }
+
+    TakeSnapshotStore.put(snapshot)
+    return snapshot.toWireMap()
+  }
+
+  private fun referenceInfoNotReady(reason: String, tokensSha256: String?): Map<String, Any?> = mapOf(
+    "available" to false,
+    "reason" to reason,
+    "isDownloaded" to false,
+    "names" to emptyList<String>(),
+    "tokensSha256" to tokensSha256,
+    "readError" to null,
+  )
+
+  /**
+   * M0 diagnostics: the model's token vocabulary. 38 short names, so it crosses the bridge once per status read.
+   */
+  private fun tokensMap(model: TajweedModel?): Map<String, Any?>? {
+    val tokens = model?.tokens ?: return null
+    return mapOf(
+      "count" to tokens.count,
+      "blank" to tokens.blank,
+      "wordBar" to tokens.wordBar,
+      "names" to tokens.names,
+    )
+  }
+
+  /**
+   * M0 diagnostics: the calibration's identity and per-class status. Thresholds are included because they prove the
+   * file parsed; they are data for native code and are never applied from TypeScript.
+   */
+  private fun calibrationMap(model: TajweedModel?): Map<String, Any?>? {
+    val calibration = model?.calibration ?: return null
+    val context = model.defaultContext
+    val classes = calibration.classes
+    val presets = calibration.presets
+    return mapOf(
+      "sha256" to calibration.sha256,
+      "format" to calibration.format,
+      "modelId" to calibration.modelId,
+      "tokensSha256" to calibration.tokensSha256,
+      "defaultContext" to calibration.defaultContext,
+      "defaultPreset" to calibration.defaultPreset,
+      "contexts" to calibration.contexts,
+      "classes" to classes,
+      "presets" to presets,
+      "classStatus" to classes.associateWith { siteClass -> calibration.status(context, siteClass) },
+      "thresholds" to classes.associateWith { siteClass ->
+        presets.associateWith { preset -> calibration.threshold(context, siteClass, preset) }
+      },
+    )
+  }
+
+  /** M0 diagnostics: whether an ayah's reference units are on the device. Cheap (a stored-file check), never a fetch. */
+  private fun referenceDownloaded(model: TajweedModel?): Boolean {
+    val reference = model?.reference ?: return false
+    return try {
+      reference.isDownloaded
+    } catch (_: Throwable) {
+      false
     }
   }
 
@@ -777,6 +1041,13 @@ class TajweedEngineModule : Module() {
       "chunkMs" to model?.chunkMs(),
       "backend" to model?.backend?.let(::mapBackend),
       "isListening" to (TajweedProcessRuntime.activeSession != null),
+      "activeTakeId" to TajweedProcessRuntime.activeSessionToken.takeIf {
+        TajweedProcessRuntime.activeSession != null
+      },
+      "tokens" to tokensMap(model),
+      "calibration" to calibrationMap(model),
+      "referenceDownloaded" to referenceDownloaded(model),
+      "snapshotRetainedBytes" to TakeSnapshotStore.peek()?.byteCount,
       "sampleClips" to sampleClips,
       "progressDoneBytes" to progressDoneBytes,
       "progressTotalBytes" to progressTotalBytes,
@@ -801,6 +1072,7 @@ class TajweedEngineModule : Module() {
   }
 
   private fun emitRecognitionChunk(
+    takeId: Long,
     chunk: TajweedChunk,
     settledCount: Int,
     newlySettledTokens: List<TajweedToken>,
@@ -809,6 +1081,7 @@ class TajweedEngineModule : Module() {
     sendEvent(
       "onRecognitionChunk",
       mapOf(
+        "takeId" to takeId,
         "index" to chunk.index,
         "startMs" to chunk.startMs,
         "endMs" to chunk.endMs,

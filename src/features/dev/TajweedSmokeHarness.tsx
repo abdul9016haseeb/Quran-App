@@ -15,15 +15,22 @@ import {
   addTakeCompletedListener,
   cancelListening,
   diagnose,
+  getReferenceInfo,
   getStatus,
+  getTakeSnapshotInfo,
+  inspectReferenceAyah,
   isTajweedEngineAvailable,
   prepareModel,
+  releaseTakeSnapshot,
   startListening,
   stopListening,
   type TajweedEngineErrorEvent,
   type TajweedEngineStatus,
   type TajweedRecognitionChunkEvent,
+  type TajweedReferenceAyahInfo,
+  type TajweedReferenceInfo,
   type TajweedTakeCompletedEvent,
+  type TajweedTakeSnapshotInfo,
   type TajweedTokenInfo,
 } from '../../../modules/tajweed-engine/src';
 import { useAppTheme } from '../../app/providers/PreferencesProvider';
@@ -81,6 +88,13 @@ function TajweedSmokeHarnessInner() {
   );
   const [lastChunkGapMs, setLastChunkGapMs] = useState<number | null>(null);
   const [logs, setLogs] = useState<HarnessLogEntry[]>([]);
+  const [referenceInfo, setReferenceInfo] = useState<TajweedReferenceInfo | null>(
+    null,
+  );
+  const [referenceAyahInfo, setReferenceAyahInfo] =
+    useState<TajweedReferenceAyahInfo | null>(null);
+  const [snapshotInfo, setSnapshotInfo] =
+    useState<TajweedTakeSnapshotInfo | null>(null);
   const mountedRef = useRef(true);
   const sessionStartMsRef = useRef<number | null>(null);
   const lastChunkArrivalMsRef = useRef<number | null>(null);
@@ -89,6 +103,25 @@ function TajweedSmokeHarnessInner() {
     console.log(`[TajweedSmoke] ${line}`);
     if (!mountedRef.current) return;
     setLogs((prev) => [{ at: nowTime(), line }, ...prev.slice(0, 29)]);
+  };
+
+  const refreshSnapshotInfo = async () => {
+    try {
+      const info = await getTakeSnapshotInfo();
+      if (!mountedRef.current) return;
+      setSnapshotInfo(info);
+      if (info) {
+        pushLog(
+          `snapshot: takeId=${info.takeId} retained=${String(info.retained)} bytes=${info.bytes} copy=${info.copyDurationMs}ms frames=${info.frameCount} heads=[${info.heads
+            .map((h) => `${h.name}:${h.frames}x${h.classes}`)
+            .join(', ')}]${info.missingHeads.length > 0 ? ` missing=[${info.missingHeads.join(', ')}]` : ''}`,
+        );
+      } else {
+        pushLog('snapshot: none retained');
+      }
+    } catch (err: unknown) {
+      pushLog(`getTakeSnapshotInfo failed: ${String(err)}`);
+    }
   };
 
   useEffect(() => {
@@ -161,8 +194,14 @@ function TajweedSmokeHarnessInner() {
       setCompletedEvent(ev);
       setListenMode('idle');
       pushLog(
-        `onTakeCompleted: reason=${ev.reason} settled=${ev.settledCount} durationMs=${ev.durationMs} text="${ev.finalText}"`,
+        `onTakeCompleted: takeId=${ev.takeId} reason=${ev.reason} settled=${ev.settledCount} durationMs=${ev.durationMs} text="${ev.finalText}"`,
       );
+      // The snapshot is native state, so refresh it from the event rather than from a render dependency.
+      getTakeSnapshotInfo()
+        .then((info) => {
+          if (mountedRef.current) setSnapshotInfo(info);
+        })
+        .catch(() => {});
       getStatus()
         .then((next) => {
           if (mountedRef.current) setStatus(next);
@@ -243,6 +282,53 @@ function TajweedSmokeHarnessInner() {
     }
   };
 
+  const handleReferenceInfo = async () => {
+    try {
+      const info = await getReferenceInfo();
+      setReferenceInfo(info);
+      pushLog(
+        `reference: available=${String(info.available)}${
+          info.reason ? ` reason=${info.reason}` : ''
+        } downloaded=${String(info.isDownloaded)} names=[${info.names.join(', ')}] tokensSha256=${info.tokensSha256 ?? '-'}${
+          info.readError ? ` readError="${info.readError}"` : ''
+        }`,
+      );
+    } catch (err: unknown) {
+      pushLog(`getReferenceInfo failed: ${String(err)}`);
+    }
+  };
+
+  const handleInspectReferenceAyah = async () => {
+    for (const [surah, ayah] of [
+      [1, 1],
+      [112, 1],
+    ] as const) {
+      try {
+        const info = await inspectReferenceAyah({ surah, ayah });
+        if (mountedRef.current) setReferenceAyahInfo(info);
+        pushLog(
+          `reference ${surah}:${ayah}: units=${info.unitCount} words=${info.wordCount} wordUnits=[${info.words
+            .map((w) => w.unitCount)
+            .join(',')}] stoppable=[${info.words
+            .map((w) => (w.stoppableAfter ? '1' : '0'))
+            .join('')}] crossAyah(prev/next)=${info.crossAyahPreviousForms}/${info.crossAyahNextForms}`,
+        );
+      } catch (err: unknown) {
+        pushLog(`inspectReferenceAyah ${surah}:${ayah} failed: ${String(err)}`);
+      }
+    }
+  };
+
+  const handleReleaseSnapshot = async () => {
+    try {
+      const res = await releaseTakeSnapshot(snapshotInfo?.takeId ?? undefined);
+      pushLog(`releaseTakeSnapshot(): released=${String(res.released)}`);
+      if (mountedRef.current) setSnapshotInfo(null);
+    } catch (err: unknown) {
+      pushLog(`releaseTakeSnapshot failed: ${String(err)}`);
+    }
+  };
+
   const resetSessionCounters = () => {
     setChunkCount(0);
     setCompletedCount(0);
@@ -309,7 +395,17 @@ function TajweedSmokeHarnessInner() {
   const handleStop = async () => {
     try {
       const res = await stopListening();
-      pushLog(`stopListening(): reason=${res.reason} text="${res.finalText}"`);
+      const snap = res.snapshot;
+      pushLog(
+        `stopListening(): takeId=${res.takeId} reason=${res.reason} text="${res.finalText}"${
+          snap
+            ? ` snapshot[retained=${String(snap.retained)}${
+                snap.reason ? ` reason=${snap.reason}` : ''
+              } bytes=${snap.bytes} copy=${snap.copyDurationMs}ms frames=${snap.frameCount}]`
+            : ''
+        }`,
+      );
+      await refreshSnapshotInfo();
       await handleRefreshStatus();
     } catch (err: unknown) {
       pushLog(`stopListening() failed: ${String(err)}`);
@@ -443,6 +539,15 @@ function TajweedSmokeHarnessInner() {
                   : ''}
                 {'\n'}Prepare Time:{' '}
                 {prepareElapsedMs != null ? `${prepareElapsedMs} ms` : '-'}
+                {'\n'}Tokens: {status?.tokens?.count ?? '-'} · blank=
+                {status?.tokens?.blank ?? '-'} · wordBar=
+                {status?.tokens?.wordBar ?? '-'}
+                {'\n'}Calibration: {status?.calibration?.sha256?.slice(0, 16) ?? '-'}
+                {' '}
+                ({status?.calibration?.format || '-'} ·{' '}
+                {status?.calibration?.defaultPreset ?? '-'})
+                {'\n'}Ref downloaded: {String(status?.referenceDownloaded ?? false)} ·
+                snapshot bytes: {status?.snapshotRetainedBytes ?? '-'}
               </Text>
 
               <View style={styles.btnRow}>
@@ -461,6 +566,65 @@ function TajweedSmokeHarnessInner() {
                   disabled={busy}
                   label="Diagnose"
                   onPress={handleDiagnose}
+                />
+              </View>
+            </View>
+
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  borderRadius: theme.radii.md,
+                },
+              ]}
+            >
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                M0 Metadata & Take Snapshot (diagnostics only)
+              </Text>
+              <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
+                Reference: available={String(referenceInfo?.available ?? false)}{' '}
+                · downloaded={String(referenceInfo?.isDownloaded ?? false)} ·
+                names=[{referenceInfo?.names.join(', ') || '-'}]
+                {'\n'}Ref 1:1 / 112:1:{' '}
+                {referenceAyahInfo
+                  ? `${referenceAyahInfo.surah}:${referenceAyahInfo.ayah} units=${referenceAyahInfo.unitCount} words=${referenceAyahInfo.wordCount}`
+                  : '-'}
+                {'\n'}Snapshot: {snapshotInfo
+                  ? `takeId=${snapshotInfo.takeId} bytes=${snapshotInfo.bytes} copy=${snapshotInfo.copyDurationMs}ms frames=${snapshotInfo.frameCount} heads=${snapshotInfo.heads.length}`
+                  : 'none'}
+                {'\n'}Snapshot heads:{' '}
+                {snapshotInfo?.heads
+                  .map((h) => `${h.name} ${h.frames}x${h.classes} (${h.frameMs}ms)`)
+                  .join(', ') || '-'}
+                {'\n'}Calibration classes:{' '}
+                {status?.calibration?.classes
+                  .map((c) => `${c}=${status.calibration?.classStatus[c] ?? '?'}`)
+                  .join(' ') || '-'}
+              </Text>
+              <View style={styles.btnRow}>
+                <ActionButton
+                  disabled={busy || !status?.modelReady}
+                  label="Ref Info"
+                  onPress={handleReferenceInfo}
+                />
+                <ActionButton
+                  disabled={
+                    busy || !status?.modelReady || !status?.referenceDownloaded
+                  }
+                  label="Ref 1:1 / 112:1"
+                  onPress={handleInspectReferenceAyah}
+                />
+                <ActionButton
+                  disabled={busy}
+                  label="Snapshot"
+                  onPress={refreshSnapshotInfo}
+                />
+                <ActionButton
+                  disabled={busy || !snapshotInfo}
+                  label="Release Snapshot"
+                  onPress={handleReleaseSnapshot}
                 />
               </View>
             </View>
