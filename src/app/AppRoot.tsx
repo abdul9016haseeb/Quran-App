@@ -16,6 +16,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { RootNavigator } from '../navigation/RootNavigator';
+import { OpenRecitationPoCHarness } from '../features/dev/OpenRecitationPoCHarness';
 import {
   ensureQuranDatabaseReady,
   QURAN_DB_NAME,
@@ -174,6 +175,7 @@ export function AppRoot() {
                   assetSource={{ assetId: QURAN_DB_ASSET_ID }}
                 >
                   <RootNavigator />
+                  {__DEV__ && homeReady ? <OpenRecitationPoCHarness /> : null}
                 </SQLiteProvider>
               </Suspense>
             </StartupErrorBoundary>
