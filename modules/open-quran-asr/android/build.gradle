@@ -1,0 +1,26 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.tamilquran'
+version = '0.1.0'
+
+android {
+  namespace 'com.tamilquran.openquranasr'
+
+  defaultConfig {
+    def rootMinSdk = rootProject.ext.has('minSdkVersion') ? (rootProject.ext.get('minSdkVersion') as int) : 24
+    minSdkVersion Math.max(rootMinSdk, 24)
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+  // MIT-licensed ONNX Runtime Mobile/Android AAR from Maven Central (supports arm64-v8a, armeabi-v7a, x86_64, API 24+)
+  implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.24.3'
+  testImplementation 'junit:junit:4.13.2'
+}

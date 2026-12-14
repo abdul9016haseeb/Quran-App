@@ -1,0 +1,7 @@
+{
+  "name": "open-quran-asr",
+  "version": "0.1.0",
+  "main": "src/index.ts",
+  "private": true,
+  "license": "MIT"
+}
