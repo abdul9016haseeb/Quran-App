@@ -1,8 +1,9 @@
 # Testing and QA — Tamil Quran App
 
 **Last updated:** 14 December 2026
-**Applies to:** Phase 0 UI + Phase 1 offline Quran content + Android
-recitation-verification R&D (partial; M0 SDK 4.1.1 diagnostics)
+**Applies to:** Phase 0 UI + Phase 1 offline Quran content. The Android
+recitation-verification R&D in §16–§19 is **historical**: that integration was
+removed on `feature/open-quran-ai-stack-evaluation` (see §20).
 
 There is no committed automated test suite or CI yet (`K-08`). A 5/5 ad-hoc
 pure-logic check for the playback-state helpers was run for the reader/audio
@@ -434,6 +435,15 @@ as checked on that phone; no CLI/adb capture was taken.
   (`K-08`).
 
 ---
+
+> **Retired record (14 December 2026):** §16–§19 document the TajweedFormer /
+> Quran Lab R&D that was removed from the codebase on
+> `feature/open-quran-ai-stack-evaluation` (code baseline `0d70cf1`). They are
+> preserved verbatim as historical evidence and their results still stand as
+> history, but the files and commands they cite
+> (`modules/tajweed-engine/`, `:tajweed-engine:compileDebugKotlin`, the `__DEV__`
+> harness, SDK 4.1.1 model preparation) **no longer exist on this branch** and
+> must not be re-run. Current removal evidence is in §20.
 
 ## 16. Android TajweedFormer V4 infrastructure and Stage 2 sample-clip smoke test (9 December 2026)
 
@@ -938,3 +948,63 @@ observed over the session; the process id remained stable at `3335`.
   and any accuracy benchmark — not implemented (M1/M2).
 - The Waydroid results in §18 were captured on SDK `4.1.0` / x86_64 and do not
   establish 4.1.1 or ARM behaviour; they remain a separate record.
+
+---
+
+## 20. TajweedFormer removal verification (14 December 2026)
+
+Branch `feature/open-quran-ai-stack-evaluation`, code baseline `0d70cf1`; the
+removal itself was still a working-tree change when this section was written.
+**Implemented** and **Verified** statically and by native build. **Not Device
+verified** and **not release verified**.
+
+### What was removed
+
+- `modules/tajweed-engine/` (local Expo module, Kotlin bridge, TypeScript facade,
+  `ai.quranlab:tajweedformer` dependency), `plugins/withTajweedFormer.js` and its
+  `app.json` entry, `src/features/dev/TajweedSmokeHarness.tsx` plus its import and
+  render in `src/app/AppRoot.tsx`, `.opencode/skills/tajweed-engine-native/`, and
+  the `QURANLAB_KEY` entry in `android/local.properties` (its value was neither
+  read nor recorded). Documentation corrections accompany the change.
+
+### Checks run
+
+| Check | Command / method | Result |
+|---|---|---|
+| Typecheck + lint | `npm run verify` | exit 0 |
+| Whitespace / diff integrity | `git diff --check` | exit 0 |
+| Native Kotlin compile | `./gradlew :app:compileDebugKotlin --offline` | succeeded |
+| Expo autolinking | `npx --no-install expo-modules-autolinking resolve -p android` | no TajweedEngine module |
+| APK native libraries | `unzip -l app-debug.apk` | no `libqlcore.so`, `libtajweedformer_jni.so` or `libtajweedformer_opus.so` |
+| APK dex content | `strings` over all `classes*.dex` | 0 matches for `tajweedformer`, `quranlab`, `tajweedengine`, `libqlcore`; 0 for the key name |
+| APK manifest | `aapt` / `aapt2 dump badging`, `aapt2 dump xmltree` | `minSdkVersion` 24, `targetSdkVersion` 36 |
+| APK ABIs | `aapt dump badging` | `arm64-v8a`, `x86_64`; 20 `.so` per ABI |
+| APK size | `stat` | 108,710,783 bytes (103.7 MiB) |
+| Merged manifest | merger blame report + merged `AndroidManifest.xml` | no `RECORD_AUDIO`, `MicrophonePermissionActivity`, `RECEIVE_BOOT_COMPLETED`, `FOREGROUND_SERVICE` or WorkManager entries |
+
+### Remaining Android permissions (verified through the manifest-merger blame report)
+
+`INTERNET`, `MODIFY_AUDIO_SETTINGS` (written by the `expo-audio` config plugin),
+`READ_EXTERNAL_STORAGE`/`WRITE_EXTERNAL_STORAGE` (maxSdk 32),
+`SYSTEM_ALERT_WINDOW` and `VIBRATE` come from the app manifest;
+`ACCESS_LOCAL_NETWORK` from `com.facebook.react:react-android:0.88.1` (debug only);
+`ACCESS_NETWORK_STATE` and `WAKE_LOCK` from `androidx.media3:media3-exoplayer`
+(streaming audio); and `com.tamilquran.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`
+from `androidx.core`. None are attributable to the removed SDK, and none were
+changed.
+
+### Not verified in this record
+
+- No physical-device or emulator smoke test after removal: startup, reading,
+  search, audio playback, settings restart and splash were not re-run.
+- No release APK was built or inspected, so the release manifest permission set
+  and release native libraries are unconfirmed.
+- `minSdkVersion` is 24 again; no Android 7.0/7.1 (API 24–25) device run exists.
+- No performance, memory or thermal measurement of the post-removal build.
+- Quran reading/search/audio regression rests on `npm run verify` (types and
+  lint), not on runtime evidence.
+
+### Historical relationship
+
+§16–§19 remain the only device evidence for the removed code and are otherwise
+untouched. They describe the removed integration, not the current branch.

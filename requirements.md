@@ -22,8 +22,10 @@ recitation feedback. The current milestone delivers the interface **plus verifie
 offline Quran reading and search** from a bundled database (Tanzil Uthmani +
 QuranEnc `tamil_omar`), and **online per-verse recitation** streamed from
 AlQuran.cloud. Prayer times, Qibla and user-facing recitation feedback remain
-unimplemented and visibly labelled; an Android-only on-device
-recitation-verification experiment is in progress and is scoped in §2.3.
+unimplemented and visibly labelled. The Android-only on-device
+recitation-verification experiment scoped in §2.3 was removed from
+`feature/open-quran-ai-stack-evaluation`, so no recitation AI code ships on this
+branch.
 
 ### 1.1 Audience
 
@@ -66,62 +68,50 @@ recitation-verification experiment is in progress and is scoped in §2.3.
 ### 2.2 Explicitly out of scope
 
 - Backend, API, cloud, auth, sync
-- Additional databases or persisted state beyond the bundled Quran database, the
-  on-device settings store (`user_preferences.db`: theme, font sizes, reading
-  mode, reciter) and the recitation model cache described in §2.3
+- Additional databases or persisted state beyond the bundled Quran database and
+  the on-device settings store (`user_preferences.db`: theme, font sizes, reading
+  mode, reciter)
 - Audio downloads/offline caching, bundling of recitation files, background
   playback, and any audio recording or upload implemented by app code
 - Location, compass sensors, notifications, and runtime permission requests
-  outside the §2.3 `__DEV__` harness
-- Server/cloud AI, production speech recognition, user-facing Tajweed scoring
-  and microphone capture on iOS; only the narrow Android-only on-device R&D
-  carve-out in §2.3 is approved
+- Server/cloud AI, production speech recognition, user-facing Tajweed scoring,
+  microphone capture and on-device recitation verification (retired; see §2.3)
 - Store submission, signing, CI/CD, EAS configuration
 - Localisation beyond Tamil-first copy
 
 Adding any of these requires an owner decision recorded in `DECISIONS.md`.
 
-### 2.3 Approved Android-only recitation-verification R&D (partial)
+### 2.3 Recitation verification — retired; replacement stack undecided
 
-The owner authorised a first Android-only step towards on-device recitation
-verification and committed its infrastructure in `e828f79`. The carve-out is
-deliberately narrow:
+On-device, offline Quran recitation verification remains a possible **future**
+direction, not an approved implementation. A first Android-only R&D step was
+authorised by ADR-018, implemented and partly device-validated; it was then
+**removed from `feature/open-quran-ai-stack-evaluation` (code baseline
+`0d70cf1`) on 14 December 2026**. The app currently has no recitation AI
+implementation and no recitation-verification UI. No microphone permission is
+present in the current source configuration or the inspected debug merged
+manifest; the release merged manifest has not been verified yet.
 
-- **In place:** a local Expo Module (`modules/tajweed-engine/`) wrapping the
-  third-party `ai.quranlab:tajweedformer:4.1.1` Maven SDK behind a typed
-  TypeScript facade, an Expo config plugin (`plugins/withTajweedFormer.js`), and
-  a `__DEV__`-only smoke harness that exercises both the SDK's built-in sample
-  clips and live microphone listening through `model.listen()`. The committed M0
-  step adds read-only reference, model and calibration diagnostics plus a
-  bounded, single-slot copy of the whole-take heads retained after
-  `stopListening()` (`TakeSnapshot.kt`); nothing is aligned, scored or judged
-  from it. Nothing starts on launch; model download, microphone capture and audio
-  recording happen only after an explicit developer tap.
-- **Not in place:** any production/user-facing recitation screen or microphone
-  capture, Quran reference alignment, a calibrated recitation-decision engine,
-  Tajweed scoring or feedback, any claim of recitation accuracy, a production SDK
-  key, Play signing-certificate registration, and iOS (the module is
-  Android-only).
-- **Constraints:** Android 8.0 (API 26) is the minimum supported Android version
-  because of the SDK. The SDK registers with its service over the network on
-  first use and downloads/caches its model on device; that cache is the only new
-  persisted storage. Its manifest contributes a `RECORD_AUDIO` permission, which
-  only the `__DEV__` harness exercises through the standard Android runtime
-  prompt — no shipping screen requests a permission or captures audio. Offline
-  reading and search must stay unaffected (NFR-05). Privacy posture, including
-  the accepted anonymous SDK telemetry and SDK-managed opt-in audio sharing, is
-  defined in NFR-06.
-- **Status:** not a completed requirement; acceptance criteria will be written
-  when the feature is designed. Stage 1–2 are committed in `e828f79`; Stage 3 and
-  its cancellation-classification fix are committed in `0551ced`/`30670ad`; M0
-  (SDK 4.1.1 diagnostics and take snapshots) is committed in `86ac2a6` and
-  device-validated on a physical Oppo A15s. M1 (single-Ayah reference matcher) and
-  M2 (calibrated decision engine) are not started. Device evidence, the separate
-  Waydroid (LineageOS 20 / Android 13 / x86_64, SDK 4.1.0) regression run and the
-  M0 limitations are recorded in `docs/development/TESTING.md` §16–§19 and
-  summarised in `PROJECT_STATE.md` §3–§4. The Waydroid run is an emulated Android
-  13 runtime check and is not evidence of physical-device, ARM, thermal or
-  release-build readiness.
+- **Removed:** the `ai.quranlab:tajweedformer` Maven SDK, the local Expo module
+  (`modules/tajweed-engine/`), its config plugin, the `__DEV__` smoke harness and
+  the vendor key in local configuration. Removal verification (autolinking, APK
+  native libraries, dex, merged-manifest permissions, `minSdkVersion` 24) is
+  recorded in `docs/development/TESTING.md` §20.
+- **Historical only:** Stages 1–3 and M0 (SDK 4.1.1 diagnostics and take
+  snapshots) were implemented, committed (`e828f79`, `0551ced`, `30670ad`,
+  `86ac2a6`) and partly device-validated. Their evidence stays in `TESTING.md`
+  §16–§19 and the ADR-018 record stays in `docs/architecture/DECISIONS.md`
+  verbatim; the files and commands they cite no longer exist on this branch.
+- **Undecided — needs an owner decision in `DECISIONS.md` before any code:**
+  replacement ASR technology and vendor; licensing, redistribution and model
+  hosting terms; whether `RECORD_AUDIO` is requested and through which flow;
+  platform scope (Android-only vs wider); privacy posture, telemetry and any audio
+  sharing; model download and on-device cache storage. The removed vendor's terms
+  were **not** ruled legally incompatible — the integration was taken out of this
+  evaluation branch while those questions remain open.
+- **No candidate is chosen:** this section does not commit to Tilawi, MFA or any
+  other ASR stack. Acceptance criteria will be written only when a design is
+  approved.
 
 ---
 
@@ -298,22 +288,20 @@ Numbering is stable; use these IDs in tasks and reviews.
   ascenders/descenders; Arabic must render right-to-left correctly.
 - **NFR-05 Offline reading/search:** reading and search make no network requests
   and work without connectivity. Network access is limited to per-verse
-  recitation (explicit play tap, never downloaded or cached) and, inside the
-  §2.3 R&D carve-out only, first-use SDK registration plus an explicit "Prepare
-  Model" download that caches the SDK model on device. Neither happens at launch,
-  so startup and text reading stay network-independent; the recitation engine
-  cannot be set up for the first time without connectivity, but inference itself
-  runs locally on device once the model is prepared.
+  recitation (explicit play tap, never downloaded or cached). No recitation AI SDK
+  is integrated on this branch, so nothing registers, downloads or caches a model;
+  startup, text reading and search stay network-independent.
 - **NFR-06 Privacy:** offline reading and search collect no analytics and no
-  identifiers and make no network requests. The §2.3 recitation SDK adds a
-  `RECORD_AUDIO` manifest permission, a first-use network registration and an
-  on-device model cache; under the owner-selected "Quran Lab Option A", the
-  vendor's anonymous SDK telemetry is accepted. Sharing recitation audio for
-  improvement stays strictly opt-in: it is governed by the SDK's own per-learner
-  consent UI, and the app must never enable it by default, force it on, or add
-  its own audio-upload mechanism. Only the `__DEV__` harness (§2.3 / SCREEN_SPEC
-  §14) requests the `RECORD_AUDIO` runtime permission and captures audio, and
-  only after explicit taps; no production/shipping UI does either.
+  identifiers and make no network requests. The app requests no microphone
+  permission: `RECORD_AUDIO` is absent from the current source configuration and
+  from the inspected debug merged manifest, and the release merged manifest has
+  not been verified yet. It captures no audio, because the §2.3 recitation SDK has
+  been removed. The historical "Quran Lab Option A" posture (anonymous SDK
+  telemetry plus SDK-managed opt-in audio sharing) applied only to that removed
+  integration and is no longer active. Any replacement recitation work must
+  define and get owner approval for its privacy posture, permissions and telemetry
+  before implementation, and the app must never add its own audio-upload
+  mechanism.
 - **NFR-07 Maintainability:** feature-first structure, typed routes, tokens, no
   dead code, no `any`.
 - **NFR-08 Honesty:** every unimplemented capability is labelled in the UI, not
@@ -363,12 +351,11 @@ The milestone is complete when all of the following are true:
 9. `PROJECT_STATE.md`, `CHANGELOG.md` and this document reflect reality.
 10. No backend, sensor or server-AI code has been added, and no audio is
     downloaded, cached or bundled; recitation streams per verse from
-    AlQuran.cloud only after an explicit play tap. The only AI code is the
-    approved Android-only on-device R&D carve-out in §2.3, which ships no
-    user-facing feature. The only storage is the approved Quran database, the
-    on-device settings store (`user_preferences.db`: theme, font sizes, reading
-    mode, reciter) and the §2.3 model cache; bookmarks and reading position are
-    not persisted.
+    AlQuran.cloud only after an explicit play tap. No recitation AI code is
+    present on this branch (§2.3 is retired). The only storage is the approved
+    Quran database and the on-device settings store (`user_preferences.db`: theme,
+    font sizes, reading mode, reciter); bookmarks and reading position are not
+    persisted.
 
 ---
 
@@ -386,9 +373,11 @@ milestone:
 5. Is cross-device sync wanted, and are accounts acceptable?
 6. Which prayer calculation method and Asr madhab?
 7. Is offline audio required, streamed audio acceptable, or neither yet?
-8. On-device AI, server AI, or defer? Android on-device infrastructure has begun
-   under §2.3 as an authorised experiment; the production model, feedback scope
-   and release criteria are still open (`P-10`).
+8. On-device AI, server AI, or defer? An Android-only on-device experiment was
+   implemented and then removed from `feature/open-quran-ai-stack-evaluation`
+   (§2.3); replacement technology, licensing, platform scope and release criteria
+   remain open (`P-10`).
 9. Final app name and identifiers; the launcher/adaptive icon artwork is now the
-   branded green/gold emblem (uncommitted, owner accepted).
+   branded green/gold emblem (committed `03b7c80`, documented `7b2d018`; owner
+   accepted).
 10. Who reviews Quran/translation accuracy before release?

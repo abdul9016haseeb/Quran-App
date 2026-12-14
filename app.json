@@ -30,7 +30,6 @@
       "expo-system-ui",
       "./plugins/withBuildPerformance",
       "./plugins/withBrandedSplash",
-      "./plugins/withTajweedFormer",
       "expo-sqlite",
       [
         "expo-audio",

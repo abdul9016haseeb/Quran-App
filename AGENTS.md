@@ -18,7 +18,7 @@ is an emergency DB fallback only.
 | Navigation | React Navigation v7 | **Not** Expo Router; `src/app/` is root composition only |
 | Fonts / Icons | `expo-font` (Noto Sans/Serif Tamil, Amiri), Ionicons | Import package sub-paths only |
 | Offline data | `expo-sqlite ~58.0.18` + `assets/quran.db` | Settings in `user_preferences.db` |
-| Native | Local Expo module `modules/tajweed-engine/` (Kotlin + TS bridge), config plugins in `plugins/` | `ai.quranlab:tajweedformer:4.1.1`, **minSdk 26**, key from `android/local.properties` (ADR-018) |
+| Native | Expo config plugins in `plugins/` (`withBrandedSplash`, `withBuildPerformance`) | `android/` is generated; no local Expo module is currently present |
 
 ## 2. Critical Safety Restrictions
 
@@ -26,13 +26,13 @@ is an emergency DB fallback only.
 - **Never invent, paraphrase, or "fix" Quranic Arabic, Tamil translations, hadith or scholarly claims.**
 - `assets/quran.db` is the single scriptural source (rebuild only via `scripts/`; never hand-edit binary). Never remove or weaken `SampleBadge` / `SAMPLE_DATA_LONG` disclosures or pretend mock data is live.
 - `src/data/canonicalSurahs.ts` must not be edited from memory; corrections need a cited source and DB validation.
-- **Licences:** app source is MIT. Tanzil Arabic is CC BY 3.0; QuranEnc `tamil_omar` keeps QuranEnc's terms. **TNTJ translation is all rights reserved — never scrape, bundle, or temporarily include it.** Commercial audio, prayer APIs and the Quran Lab SDK's production terms remain unresolved (`P-03`, `P-07`, `P-10`–`P-12`).
+- **Licences:** app source is MIT. Tanzil Arabic is CC BY 3.0; QuranEnc `tamil_omar` keeps QuranEnc's terms. **TNTJ translation is all rights reserved — never scrape, bundle, or temporarily include it.** Commercial audio and prayer API terms remain unresolved (`P-03`, `P-07`, `P-10`–`P-12`).
 
 ### Scope lock
-`requirements.md` §2.2 lists what is out of scope. The only AI/audio/microphone
-exception is §2.3 (Android-only recitation-verification R&D, ADR-018); it does
-not extend to production screens, scoring claims or iOS. Anything not already in
-§2.1/§2.3 needs an owner decision in `DECISIONS.md` first: backend, auth, sync,
+`requirements.md` §2.2 lists what is out of scope. The former §2.3 Android-only
+recitation-verification R&D carve-out (ADR-018) is no longer implemented in the
+codebase; a replacement AI/audio/microphone scope needs an owner decision in
+`DECISIONS.md` first. Anything new also needs that decision: backend, auth, sync,
 new databases or persisted keys, `expo-location`/`expo-sensors`, notifications,
 new permissions, new dependencies or additional ML models.
 
@@ -61,7 +61,6 @@ Report changes; the owner decides when to commit.
 - **Exports & types:** named exports for screens; routes in `src/navigation/types.ts` before `RootNavigator`; `type` imports, no `any`, no non-null assertions to silence `tsc`.
 - **Theme & fonts:** `src/theme/tokens.ts` via `useAppTheme()`; zero raw hex or ad-hoc font sizes in screens; Tamil and RTL Arabic in separate text nodes.
 - **Accessibility:** every interactive control needs a Tamil label/role and ≥44×44 dp target. Prayer Times and Qibla stay separate screens. Disclosures live in `src/constants/app.ts`.
-- **Kotlin → JS bridge (ADR-018):** operations resolve a typed error map `{ code, message, fix, docs, cause?: { stage, reason, httpStatus, errorName, errorCode, needs } }`; never throw raw exceptions across the bridge, never log the SDK key, and never emit `onEngineError` for a cancellation — cancellation is classified as `CANCELLED` and emits one take-completed event.
 
 ## 5. Verification Ladder
 
@@ -71,12 +70,13 @@ Run only the rung that matches the change; report which rung you reached.
 |---|---|
 | Docs only | `git diff --check`; no build |
 | `src/**` TS/UI | `npm run verify` (typecheck + lint); Metro reload for JS |
-| `modules/*/src/**` bridge | `npm run verify` **+** `cd android && ./gradlew :tajweed-engine:compileDebugKotlin` |
-| `modules/*/android/**` Kotlin | module compile → `cd android && ./gradlew :app:compileDebugKotlin` |
 | `plugins/**`, `app.json`, deps, manifest | compile → `cd android && ./gradlew :app:assembleDebug` |
 | ABI/APK requested | `npm run apk:debug` (two ABIs) or `TAMIL_QURAN_ARCHS=<abi>` |
 | Optional pre-release JS bundle smoke test | `npx expo export --platform android` |
 | Device behaviour (owner-requested) | `device:list` → `device:install` → `device:logcat` |
+
+There is currently no local Expo module under `modules/`; reintroducing one
+restores a module-compile rung for that module.
 
 Never build an APK for docs, skill or JS-only changes, and never take device
 evidence without an explicit request. The export bundle check is optional and
@@ -106,13 +106,12 @@ older prompt's finish checklist conflicts, this table and `WORKFLOW.md` §9 win.
 
 ## 7. Skills & Document Router
 
-Load a skill when its row matches; do not load all three.
+Load a skill when its row matches; do not load every skill.
 
 | Task | Load |
 |---|---|
 | Screens, UI, theme, fonts, SQLite reads, Expo config | `expo-rn-ui` |
-| `modules/**`, `plugins/**`, Gradle, ABI, APK, adb, Waydroid | `android-native-build` |
-| TajweedFormer bridge, lifecycle, snapshots, diagnostics | `tajweed-engine-native` |
+| `plugins/**`, Gradle, ABI, APK, adb, Waydroid | `android-native-build` |
 
 | Need | Read |
 |---|---|

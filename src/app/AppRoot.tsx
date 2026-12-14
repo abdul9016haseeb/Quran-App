@@ -16,7 +16,6 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { RootNavigator } from '../navigation/RootNavigator';
-import { TajweedSmokeHarness } from '../features/dev/TajweedSmokeHarness';
 import {
   ensureQuranDatabaseReady,
   QURAN_DB_NAME,
@@ -179,7 +178,6 @@ export function AppRoot() {
               </Suspense>
             </StartupErrorBoundary>
           </StartupReadyContext.Provider>
-          {__DEV__ && homeReady ? <TajweedSmokeHarness /> : null}
         </PreferencesProvider>
       </SafeAreaProvider>
     </View>
