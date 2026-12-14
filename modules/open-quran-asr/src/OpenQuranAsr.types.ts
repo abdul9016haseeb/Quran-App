@@ -11,6 +11,17 @@ export interface AsrStorageInventory {
   files: AsrRuntimeFileEntry[];
 }
 
+export type PreprocessorConfigSource =
+  | 'explicit_file'
+  | 'auto_discovered'
+  | 'none';
+
+export type NormalizeAudioSource =
+  | 'explicit_override'
+  | 'explicit_config'
+  | 'auto_discovered_config'
+  | 'default_disabled';
+
 export interface AsrLoadedModelInfo {
   loaded: boolean;
   isInferring: boolean;
@@ -20,8 +31,13 @@ export interface AsrLoadedModelInfo {
   vocabPath: string | null;
   vocabSize: number;
   blankId: number;
+  expectedOutputDim?: number | null;
   numThreads: number;
   useXnnpack: boolean;
+  normalizeAudio?: boolean;
+  normalizeAudioSource?: NormalizeAudioSource;
+  preprocessorConfigSource?: PreprocessorConfigSource;
+  preprocessorConfigPath?: string | null;
   loadTimeMs: number | null;
   inputNames: string[];
   outputNames: string[];
@@ -46,6 +62,13 @@ export interface LocalWavTranscriptionResult {
   audioSamplesCount: number;
   peakAmplitude: number;
   rmsAmplitude: number;
+  normalizeAudioConfigured?: boolean;
+  normalizedAudio?: boolean;
+  normalizeAudioSource?: NormalizeAudioSource;
+  preprocessorConfigSource?: PreprocessorConfigSource;
+  preprocessorConfigPath?: string | null;
+  expectedOutputDim?: number | null;
+  effectiveBlankId?: number;
   inferenceMs: number;
   decodeMs: number;
   totalMs: number;
@@ -66,9 +89,14 @@ export interface LocalWavTranscriptionResult {
 export interface LoadModelOptions {
   modelPath: string;
   vocabPath: string;
+  addedTokensPath?: string;
+  preprocessorConfigPath?: string;
+  normalizeAudio?: boolean;
   numThreads?: number;
   useXnnpack?: boolean;
   blankId?: number;
+  ctcBlankId?: number;
+  expectedOutputDim?: number;
 }
 
 export interface TranscribeWavOptions {

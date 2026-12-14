@@ -7,6 +7,7 @@ import kotlin.math.exp
 internal data class LoadedVocab(
   val idToToken: List<String>,
   val blankId: Int,
+  val hasExplicitBlankId: Boolean = false,
 )
 
 internal data class DecodedTokenSpan(
@@ -31,10 +32,25 @@ internal data class CtcDecodeOutput(
  */
 internal object CtcDecoder {
   private val KNOWN_BLANK_TOKENS = setOf("<blk>", "<blank>", "[blank]", "<pad>", "<eps>")
-  private val STRIPPED_SPECIAL_TOKENS = setOf("<unk>", "<s>", "</s>", "<bos>", "<eos>", "[cls]", "[sep]")
+  private val STRIPPED_SPECIAL_TOKENS = setOf(
+    "<unk>",
+    "[unk]",
+    "<s>",
+    "</s>",
+    "<bos>",
+    "<eos>",
+    "[cls]",
+    "[sep]",
+    "<mask>",
+    "[mask]",
+  )
   private val TEXT_VOCAB_TRAILING_ID_RE = Regex("^(.*)\\s+(-?\\d+)\\r?$")
 
-  fun loadVocab(file: File, explicitBlankId: Int? = null): LoadedVocab {
+  fun loadVocab(
+    file: File,
+    explicitBlankId: Int? = null,
+    addedTokensFile: File? = null,
+  ): LoadedVocab {
     if (!file.exists() || !file.isFile) {
       throw IllegalArgumentException("Vocabulary file does not exist: ${file.absolutePath}")
     }
@@ -42,27 +58,66 @@ internal object CtcDecoder {
     if (raw.isBlank()) {
       throw IllegalArgumentException("Vocabulary file is empty: ${file.name}")
     }
-    return parseVocabString(raw, isJson = file.name.endsWith(".json", ignoreCase = true), explicitBlankId = explicitBlankId)
+
+    val isJson = file.name.endsWith(".json", ignoreCase = true)
+    val resolvedAddedFile: File? = when {
+      addedTokensFile != null -> {
+        if (!addedTokensFile.exists() || !addedTokensFile.isFile) {
+          throw IllegalArgumentException("Added tokens file does not exist: ${addedTokensFile.absolutePath}")
+        }
+        addedTokensFile
+      }
+      isJson -> file.parentFile
+        ?.let { File(it, "added_tokens.json") }
+        ?.takeIf { it.exists() && it.isFile }
+      else -> null
+    }
+
+    val addedRaw = resolvedAddedFile
+      ?.readText(Charsets.UTF_8)
+      ?.takeIf { it.isNotBlank() || addedTokensFile != null }
+    if (addedTokensFile != null && addedRaw.isNullOrBlank()) {
+      throw IllegalArgumentException("Added tokens file is empty: ${addedTokensFile.name}")
+    }
+
+    return parseVocabString(
+      raw = raw,
+      isJson = isJson,
+      explicitBlankId = explicitBlankId,
+      addedTokensRaw = addedRaw,
+    )
   }
 
   internal fun parseVocabString(
     raw: String,
     isJson: Boolean,
     explicitBlankId: Int? = null,
+    addedTokensRaw: String? = null,
   ): LoadedVocab {
     val trimmed = raw.trim()
-    val tokens: List<String> = if (isJson || trimmed.startsWith("[") || trimmed.startsWith("{")) {
+    val baseTokens: List<String> = if (isJson || trimmed.startsWith("[") || trimmed.startsWith("{")) {
       parseJsonVocab(trimmed)
     } else {
       parseTextVocab(raw)
     }
 
-    if (tokens.isEmpty()) {
+    if (baseTokens.isEmpty()) {
       throw IllegalArgumentException("Parsed empty vocabulary")
     }
 
-    val detectedBlank = resolveNamedOrExplicitBlank(tokens, explicitBlankId)
-    return LoadedVocab(idToToken = tokens, blankId = detectedBlank)
+    val mergedTokens = if (addedTokensRaw != null) {
+      val addedMap = parseJsonObjectVocab(addedTokensRaw.trim(), sourceLabel = "added_tokens.json")
+      mergeAddedTokens(baseTokens, addedMap)
+    } else {
+      baseTokens
+    }
+
+    val detectedBlank = resolveNamedOrExplicitBlank(mergedTokens, explicitBlankId)
+    return LoadedVocab(
+      idToToken = mergedTokens,
+      blankId = detectedBlank,
+      hasExplicitBlankId = explicitBlankId != null,
+    )
   }
 
   /**
@@ -93,6 +148,16 @@ internal object CtcDecoder {
           "Configured blankId=${vocab.blankId} is out of bounds for model outputVocabSize=$outputVocabSize",
         )
       }
+      if (!vocab.hasExplicitBlankId &&
+        vocab.blankId < vocab.idToToken.size &&
+        outputVocabSize != vocab.idToToken.size
+      ) {
+        throw IllegalArgumentException(
+          "Ambiguous CTC output dimension: vocabulary already defines named blank at id=${vocab.blankId} " +
+            "(vocabSize=${vocab.idToToken.size}), but model outputVocabSize=$outputVocabSize has extra class(es). " +
+            "Pass explicit ctcBlankId and expectedOutputDim.",
+        )
+      }
       return vocab.blankId
     }
     if (outputVocabSize == vocab.idToToken.size + 1) {
@@ -104,16 +169,33 @@ internal object CtcDecoder {
     )
   }
 
-  private fun parseJsonVocab(raw: String): List<String> {
-    var cursor = 0
+  private class VocabJsonReader(
+    private val raw: String,
+    private val sourceLabel: String,
+  ) {
+    private var cursor = 0
+
     fun skipWs() {
       while (cursor < raw.length && raw[cursor].isWhitespace()) cursor++
+    }
+
+    fun peek(): Char? {
+      skipWs()
+      return if (cursor < raw.length) raw[cursor] else null
+    }
+
+    fun expectNext(expected: Char) {
+      skipWs()
+      if (cursor >= raw.length || raw[cursor] != expected) {
+        throw IllegalArgumentException("Expected '$expected' in $sourceLabel at JSON offset $cursor")
+      }
+      cursor++
     }
 
     fun readString(): String {
       skipWs()
       if (cursor >= raw.length || raw[cursor] != '"') {
-        throw IllegalArgumentException("Expected '\"' at JSON offset $cursor")
+        throw IllegalArgumentException("Expected '\"' in $sourceLabel at JSON offset $cursor")
       }
       cursor++
       val sb = StringBuilder()
@@ -122,7 +204,7 @@ internal object CtcDecoder {
         when (ch) {
           '"' -> return sb.toString()
           '\\' -> {
-            if (cursor >= raw.length) throw IllegalArgumentException("Unterminated escape in JSON vocab")
+            if (cursor >= raw.length) throw IllegalArgumentException("Unterminated escape in $sourceLabel")
             when (val esc = raw[cursor++]) {
               '"', '\\', '/' -> sb.append(esc)
               'b' -> sb.append('\b')
@@ -131,18 +213,18 @@ internal object CtcDecoder {
               'r' -> sb.append('\r')
               't' -> sb.append('\t')
               'u' -> {
-                if (cursor + 4 > raw.length) throw IllegalArgumentException("Invalid \\u escape in JSON vocab")
+                if (cursor + 4 > raw.length) throw IllegalArgumentException("Invalid \\u escape in $sourceLabel")
                 val hex = raw.substring(cursor, cursor + 4)
                 sb.append(hex.toInt(16).toChar())
                 cursor += 4
               }
-              else -> throw IllegalArgumentException("Invalid escape \\$esc in JSON vocab")
+              else -> throw IllegalArgumentException("Invalid escape \\$esc in $sourceLabel")
             }
           }
           else -> sb.append(ch)
         }
       }
-      throw IllegalArgumentException("Unterminated JSON string")
+      throw IllegalArgumentException("Unterminated JSON string in $sourceLabel")
     }
 
     fun readInt(): Int {
@@ -150,90 +232,127 @@ internal object CtcDecoder {
       val start = cursor
       if (cursor < raw.length && raw[cursor] == '-') cursor++
       while (cursor < raw.length && raw[cursor].isDigit()) cursor++
-      if (cursor == start) {
-        throw IllegalArgumentException("Expected integer in JSON vocab at offset $cursor")
+      if (cursor == start || (cursor == start + 1 && raw[start] == '-')) {
+        throw IllegalArgumentException("Expected integer in $sourceLabel at offset $cursor")
       }
       return raw.substring(start, cursor).toInt()
     }
 
-    skipWs()
-    if (cursor >= raw.length) throw IllegalArgumentException("Empty JSON vocabulary")
-
-    return when (raw[cursor]) {
-      '[' -> {
+    fun readArray(): List<String> {
+      expectNext('[')
+      val list = mutableListOf<String>()
+      if (peek() == ']') {
         cursor++
-        val list = mutableListOf<String>()
-        skipWs()
-        if (cursor < raw.length && raw[cursor] == ']') return emptyList()
-        while (cursor < raw.length) {
-          list.add(readString())
-          skipWs()
-          if (cursor < raw.length && raw[cursor] == ',') {
-            cursor++
-            continue
-          }
-          if (cursor < raw.length && raw[cursor] == ']') {
+        return emptyList()
+      }
+      while (cursor < raw.length) {
+        list.add(readString())
+        when (peek()) {
+          ',' -> cursor++
+          ']' -> {
             cursor++
             return list
           }
-          throw IllegalArgumentException("Malformed JSON array vocab at offset $cursor")
+          else -> throw IllegalArgumentException("Malformed JSON array in $sourceLabel at offset $cursor")
         }
-        throw IllegalArgumentException("Unterminated JSON array vocab")
       }
-      '{' -> {
-        cursor++
-        val entries = mutableListOf<Pair<String, String>>()
-        var numericKeysOnly = true
-        var numericValuesOnly = true
-        skipWs()
-        if (cursor < raw.length && raw[cursor] == '}') return emptyList()
-        while (cursor < raw.length) {
-          val k = readString()
-          skipWs()
-          if (cursor >= raw.length || raw[cursor] != ':') {
-            throw IllegalArgumentException("Expected ':' in JSON vocab at offset $cursor")
-          }
-          cursor++
-          skipWs()
-          val vStr: String
-          if (cursor < raw.length && raw[cursor] == '"') {
-            vStr = readString()
-            numericValuesOnly = false
-          } else {
-            vStr = readInt().toString()
-          }
-          if (k.toIntOrNull() == null) numericKeysOnly = false
-          entries.add(k to vStr)
+      throw IllegalArgumentException("Unterminated JSON array in $sourceLabel")
+    }
 
-          skipWs()
-          if (cursor < raw.length && raw[cursor] == ',') {
-            cursor++
-            continue
-          }
-          if (cursor < raw.length && raw[cursor] == '}') {
+    fun readIdToTokenObject(): Map<Int, String> {
+      expectNext('{')
+      val entries = mutableListOf<Pair<String, String>>()
+      var numericKeysOnly = true
+      var numericValuesOnly = true
+      if (peek() == '}') {
+        cursor++
+        return emptyMap()
+      }
+      while (cursor < raw.length) {
+        val k = readString()
+        expectNext(':')
+        val vStr: String = if (peek() == '"') {
+          numericValuesOnly = false
+          readString()
+        } else {
+          readInt().toString()
+        }
+        if (k.toIntOrNull() == null) numericKeysOnly = false
+        entries.add(k to vStr)
+
+        when (peek()) {
+          ',' -> cursor++
+          '}' -> {
             cursor++
             break
           }
-          throw IllegalArgumentException("Malformed JSON object vocab at offset $cursor")
+          else -> throw IllegalArgumentException("Malformed JSON object in $sourceLabel at offset $cursor")
         }
+      }
 
-        val idToToken = mutableMapOf<Int, String>()
-        if (numericValuesOnly) {
-          for ((tok, idStr) in entries) {
-            idToToken[idStr.toInt()] = tok
-          }
-        } else if (numericKeysOnly) {
-          for ((idStr, tok) in entries) {
-            idToToken[idStr.toInt()] = tok
-          }
-        } else {
-          throw IllegalArgumentException("JSON object vocabulary must map either token->id or id->token")
+      val idToToken = mutableMapOf<Int, String>()
+      val pairs = when {
+        numericValuesOnly -> entries.map { (tok, idStr) -> idStr.toInt() to tok }
+        numericKeysOnly -> entries.map { (idStr, tok) -> idStr.toInt() to tok }
+        else -> throw IllegalArgumentException("JSON object in $sourceLabel must map either token->id or id->token")
+      }
+      for ((id, tok) in pairs) {
+        if (id < 0) {
+          throw IllegalArgumentException("Token ID must be >= 0 in $sourceLabel (got $id for '$tok')")
         }
+        val existing = idToToken[id]
+        if (existing != null) {
+          throw IllegalArgumentException("Duplicate token ID $id in $sourceLabel ('$existing' vs '$tok')")
+        }
+        idToToken[id] = tok
+      }
+      return idToToken
+    }
+  }
+
+  private fun parseJsonVocab(raw: String): List<String> {
+    val reader = VocabJsonReader(raw, sourceLabel = "vocab.json")
+    return when (reader.peek()) {
+      null -> throw IllegalArgumentException("Empty JSON vocabulary")
+      '[' -> reader.readArray()
+      '{' -> {
+        val idToToken = reader.readIdToTokenObject()
         val maxId = idToToken.keys.maxOrNull() ?: -1
-        List(maxId + 1) { id -> idToToken[id] ?: "" }
+        if (maxId < 0) emptyList() else List(maxId + 1) { id -> idToToken[id] ?: "" }
       }
       else -> throw IllegalArgumentException("Expected JSON array or object vocabulary")
     }
+  }
+
+  private fun parseJsonObjectVocab(raw: String, sourceLabel: String): Map<Int, String> {
+    if (raw.isEmpty()) return emptyMap()
+    val reader = VocabJsonReader(raw, sourceLabel = sourceLabel)
+    return reader.readIdToTokenObject()
+  }
+
+  private fun mergeAddedTokens(
+    baseTokens: List<String>,
+    addedIdToToken: Map<Int, String>,
+  ): List<String> {
+    if (addedIdToToken.isEmpty()) return baseTokens
+    val maxAddedId = addedIdToToken.keys.maxOrNull() ?: -1
+    val mergedSize = maxOf(baseTokens.size, maxAddedId + 1)
+    val merged = MutableList(mergedSize) { idx ->
+      if (idx < baseTokens.size) baseTokens[idx] else ""
+    }
+    for ((id, tok) in addedIdToToken) {
+      if (id < 0) {
+        throw IllegalArgumentException("Added token ID must be >= 0 (got $id for '$tok')")
+      }
+      val existing = merged[id]
+      if (existing.isNotEmpty() && existing != tok) {
+        throw IllegalArgumentException(
+          "Duplicate token ID $id when merging added_tokens.json ('$existing' vs '$tok')",
+        )
+      }
+      merged[id] = tok
+    }
+    return merged
   }
 
   private fun parseTextVocab(raw: String): List<String> {
@@ -264,12 +383,16 @@ internal object CtcDecoder {
     if (!allIndexed) {
       return lines
     }
-    val maxId = indexedPairs.maxOfOrNull { it.first } ?: -1
-    val out = MutableList(maxId + 1) { "" }
+    val seen = mutableMapOf<Int, String>()
     for ((id, tok) in indexedPairs) {
-      if (id in 0..maxId) out[id] = tok
+      val existing = seen[id]
+      if (existing != null) {
+        throw IllegalArgumentException("Duplicate token ID $id in text vocabulary ('$existing' vs '$tok')")
+      }
+      seen[id] = tok
     }
-    return out
+    val maxId = seen.keys.maxOrNull() ?: -1
+    return if (maxId < 0) emptyList() else List(maxId + 1) { id -> seen[id] ?: "" }
   }
 
   fun decodeGreedy(

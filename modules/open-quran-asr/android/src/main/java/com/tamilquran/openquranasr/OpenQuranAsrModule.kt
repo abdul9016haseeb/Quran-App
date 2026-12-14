@@ -78,11 +78,36 @@ class OpenQuranAsrModule : Module() {
           if (modelPath.isEmpty() || vocabPath.isEmpty()) {
             throw IllegalArgumentException("Both modelPath and vocabPath are required.")
           }
+          val addedTokensPath = (options["addedTokensPath"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+          val preprocessorConfigPath = (options["preprocessorConfigPath"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+          val rawNormalize = options["normalizeAudio"]
+          if (rawNormalize != null && rawNormalize !is Boolean) {
+            throw IllegalArgumentException("normalizeAudio option must be a boolean")
+          }
+          val explicitNormalizeAudio = rawNormalize as? Boolean
           val threads = ((options["numThreads"] as? Number)?.toInt() ?: 4).coerceIn(1, 8)
           val useXnnpack = (options["useXnnpack"] as? Boolean) ?: false
-          val explicitBlank = (options["blankId"] as? Number)?.toInt()
+          val ctcBlankId = (options["ctcBlankId"] as? Number)?.toInt()
+          val legacyBlankId = (options["blankId"] as? Number)?.toInt()
+          if (ctcBlankId != null && legacyBlankId != null && ctcBlankId != legacyBlankId) {
+            throw IllegalArgumentException(
+              "Contradictory blank ID options: ctcBlankId=$ctcBlankId != blankId=$legacyBlankId",
+            )
+          }
+          val explicitBlank = ctcBlankId ?: legacyBlankId
+          val expectedOutputDim = (options["expectedOutputDim"] as? Number)?.toInt()
 
-          val status = loadModelInternal(modelPath, vocabPath, threads, useXnnpack, explicitBlank)
+          val status = loadModelInternal(
+            modelPath = modelPath,
+            vocabPath = vocabPath,
+            addedTokensPath = addedTokensPath,
+            preprocessorConfigPath = preprocessorConfigPath,
+            explicitNormalizeAudio = explicitNormalizeAudio,
+            numThreads = threads,
+            useXnnpack = useXnnpack,
+            explicitBlankId = explicitBlank,
+            expectedOutputDim = expectedOutputDim,
+          )
           promise.resolve(status)
         } catch (err: Throwable) {
           promise.reject("model_load_failed", err.message ?: "Failed to load ONNX model", err)
@@ -204,6 +229,13 @@ class OpenQuranAsrModule : Module() {
     val lower = name.lowercase()
     return when {
       lower.endsWith(".onnx") -> "model"
+      lower in setOf(
+        "added_tokens.json",
+        "preprocessor_config.json",
+        "config.json",
+        "tokenizer_config.json",
+        "special_tokens_map.json",
+      ) -> "other"
       lower.endsWith(".json") || lower.endsWith(".txt") -> "vocab"
       lower.endsWith(".wav") -> "audio"
       else -> "other"
@@ -213,9 +245,13 @@ class OpenQuranAsrModule : Module() {
   private suspend fun loadModelInternal(
     modelPath: String,
     vocabPath: String,
+    addedTokensPath: String?,
+    preprocessorConfigPath: String?,
+    explicitNormalizeAudio: Boolean?,
     numThreads: Int,
     useXnnpack: Boolean,
     explicitBlankId: Int?,
+    expectedOutputDim: Int?,
   ): Map<String, Any?> = OpenAsrProcessState.sessionLoadMutex.withLock {
     OpenAsrProcessState.lifecycle.assertCanLoadModel()
 
@@ -224,7 +260,15 @@ class OpenQuranAsrModule : Module() {
       throw IllegalArgumentException("ONNX model file not found: $modelPath")
     }
     val vocabFile = File(vocabPath)
-    val loadedVocab = CtcDecoder.loadVocab(vocabFile, explicitBlankId)
+    val addedTokensFile = addedTokensPath?.let { File(it) }
+    val loadedVocab = CtcDecoder.loadVocab(vocabFile, explicitBlankId, addedTokensFile)
+    TensorContractValidator.validateModelConfiguration(loadedVocab, expectedOutputDim)
+    val preprocessorConfig = PreprocessorConfigParser.resolveForModel(
+      vocabFile = vocabFile,
+      modelFile = modelFile,
+      explicitConfigFile = preprocessorConfigPath?.let { File(it) },
+      explicitNormalizeAudio = explicitNormalizeAudio,
+    )
 
     val t0 = SystemClock.elapsedRealtime()
     val opts = OrtSession.SessionOptions().apply {
@@ -247,8 +291,10 @@ class OpenQuranAsrModule : Module() {
       val outputDescriptors = toDescriptors(createdSession.outputInfo)
       validatedInputs = TensorContractValidator.validateInputs(inputDescriptors)
       selectedOutputName = TensorContractValidator.selectCtcOutputName(
-        outputDescriptors,
-        loadedVocab.idToToken.size,
+        outputs = outputDescriptors,
+        vocabSize = loadedVocab.idToToken.size,
+        loadedVocab = loadedVocab,
+        expectedOutputDim = expectedOutputDim,
       )
     } catch (err: Throwable) {
       try {
@@ -268,8 +314,13 @@ class OpenQuranAsrModule : Module() {
       vocabPath = vocabFile.absolutePath,
       vocabSize = loadedVocab.idToToken.size,
       blankId = loadedVocab.blankId,
+      expectedOutputDim = expectedOutputDim,
       numThreads = numThreads,
       useXnnpack = useXnnpack,
+      normalizeAudio = preprocessorConfig.doNormalize,
+      normalizeAudioSource = preprocessorConfig.normalizeSourceKind.wireName,
+      preprocessorConfigSource = preprocessorConfig.sourceKind.wireName,
+      preprocessorConfigPath = preprocessorConfig.resolvedConfigPath,
       loadTimeMs = loadElapsed,
       inputNames = createdSession.inputNames.toList(),
       outputNames = createdSession.outputNames.toList(),
@@ -309,7 +360,10 @@ class OpenQuranAsrModule : Module() {
     var secondaryTensor: OnnxTensor? = null
 
     try {
-      val audio = WavAudioReader.load16kMono(File(wavPath))
+      val audio = WavAudioReader.load16kMono(
+        file = File(wavPath),
+        normalizeZeroMeanUnitVariance = lease.normalizeAudio,
+      )
 
       if (OpenAsrProcessState.lifecycle.isLeaseCancelled(lease)) {
         throw InferenceCancelledException("ONNX inference cancelled before execution.")
@@ -374,6 +428,7 @@ class OpenQuranAsrModule : Module() {
             scalarType = outScalarType,
             concreteShape = outTensor.info.shape,
             loadedVocab = lease.vocab,
+            expectedOutputDim = lease.expectedOutputDim,
           )
 
           decodeOutput = CtcDecoder.decodeGreedy(
@@ -423,6 +478,13 @@ class OpenQuranAsrModule : Module() {
         "audioSamplesCount" to audio.samples16kMono.size,
         "peakAmplitude" to audio.peakAmplitude.toDouble(),
         "rmsAmplitude" to audio.rmsAmplitude.toDouble(),
+        "normalizeAudioConfigured" to lease.normalizeAudio,
+        "normalizedAudio" to audio.normalized,
+        "normalizeAudioSource" to lease.normalizeAudioSource,
+        "preprocessorConfigSource" to lease.preprocessorConfigSource,
+        "preprocessorConfigPath" to lease.preprocessorConfigPath,
+        "expectedOutputDim" to lease.expectedOutputDim,
+        "effectiveBlankId" to CtcDecoder.resolveEffectiveBlankId(lease.vocab, validatedOutput.vocabSize),
         "inferenceMs" to inferenceMs,
         "decodeMs" to decodeMs,
         "totalMs" to totalMs,
@@ -521,8 +583,13 @@ class OpenQuranAsrModule : Module() {
     "vocabPath" to snap.vocabPath,
     "vocabSize" to snap.vocabSize,
     "blankId" to snap.blankId,
+    "expectedOutputDim" to snap.expectedOutputDim,
     "numThreads" to snap.numThreads,
     "useXnnpack" to snap.useXnnpack,
+    "normalizeAudio" to snap.normalizeAudio,
+    "normalizeAudioSource" to snap.normalizeAudioSource,
+    "preprocessorConfigSource" to snap.preprocessorConfigSource,
+    "preprocessorConfigPath" to snap.preprocessorConfigPath,
     "loadTimeMs" to snap.loadTimeMs,
     "inputNames" to snap.inputNames,
     "outputNames" to snap.outputNames,

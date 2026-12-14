@@ -10,6 +10,226 @@ import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.sqrt
 
+internal enum class PreprocessorConfigSourceKind(val wireName: String) {
+  EXPLICIT_FILE("explicit_file"),
+  AUTO_DISCOVERED("auto_discovered"),
+  NONE("none"),
+}
+
+internal enum class NormalizeAudioSourceKind(val wireName: String) {
+  EXPLICIT_OVERRIDE("explicit_override"),
+  EXPLICIT_CONFIG("explicit_config"),
+  AUTO_DISCOVERED_CONFIG("auto_discovered_config"),
+  DEFAULT_DISABLED("default_disabled"),
+}
+
+internal data class AudioPreprocessingConfig(
+  val doNormalize: Boolean = false,
+  val sourceKind: PreprocessorConfigSourceKind = PreprocessorConfigSourceKind.NONE,
+  val resolvedConfigPath: String? = null,
+  val normalizeSourceKind: NormalizeAudioSourceKind = NormalizeAudioSourceKind.DEFAULT_DISABLED,
+)
+
+/**
+ * Minimal pure-Kotlin reader for Hugging Face `preprocessor_config.json`.
+ * Tracks provenance and resolves explicit override > explicit config > auto-discovered config > disabled default.
+ */
+internal object PreprocessorConfigParser {
+  fun resolveForModel(
+    vocabFile: File,
+    modelFile: File,
+    explicitConfigFile: File? = null,
+    explicitNormalizeAudio: Boolean? = null,
+  ): AudioPreprocessingConfig {
+    val (targetFile, configSourceKind) = when {
+      explicitConfigFile != null -> {
+        if (!explicitConfigFile.exists() || !explicitConfigFile.isFile) {
+          throw IllegalArgumentException("Preprocessor config file does not exist: ${explicitConfigFile.absolutePath}")
+        }
+        explicitConfigFile to PreprocessorConfigSourceKind.EXPLICIT_FILE
+      }
+      else -> {
+        val discovered = listOfNotNull(
+          vocabFile.parentFile?.let { File(it, "preprocessor_config.json") },
+          modelFile.parentFile?.let { File(it, "preprocessor_config.json") },
+        ).firstOrNull { it.exists() && it.isFile }
+        if (discovered != null) {
+          discovered to PreprocessorConfigSourceKind.AUTO_DISCOVERED
+        } else {
+          null to PreprocessorConfigSourceKind.NONE
+        }
+      }
+    }
+
+    val metadataConfig = if (targetFile != null) {
+      val raw = targetFile.readText(Charsets.UTF_8)
+      if (raw.isBlank()) {
+        throw IllegalArgumentException("Preprocessor config file is empty: ${targetFile.name}")
+      }
+      parseJson(raw).copy(
+        sourceKind = configSourceKind,
+        resolvedConfigPath = targetFile.absolutePath,
+      )
+    } else {
+      AudioPreprocessingConfig(
+        doNormalize = false,
+        sourceKind = PreprocessorConfigSourceKind.NONE,
+        resolvedConfigPath = null,
+      )
+    }
+
+    val effectiveNormalize = explicitNormalizeAudio ?: metadataConfig.doNormalize
+    val normalizeSourceKind = when {
+      explicitNormalizeAudio != null -> NormalizeAudioSourceKind.EXPLICIT_OVERRIDE
+      metadataConfig.sourceKind == PreprocessorConfigSourceKind.EXPLICIT_FILE -> NormalizeAudioSourceKind.EXPLICIT_CONFIG
+      metadataConfig.sourceKind == PreprocessorConfigSourceKind.AUTO_DISCOVERED -> NormalizeAudioSourceKind.AUTO_DISCOVERED_CONFIG
+      else -> NormalizeAudioSourceKind.DEFAULT_DISABLED
+    }
+
+    return metadataConfig.copy(
+      doNormalize = effectiveNormalize,
+      normalizeSourceKind = normalizeSourceKind,
+    )
+  }
+
+  fun parseJson(raw: String): AudioPreprocessingConfig {
+    var cursor = 0
+    fun skipWs() {
+      while (cursor < raw.length && raw[cursor].isWhitespace()) cursor++
+    }
+
+    fun readString(): String {
+      skipWs()
+      if (cursor >= raw.length || raw[cursor] != '"') {
+        throw IllegalArgumentException("Expected '\"' in preprocessor_config.json at offset $cursor")
+      }
+      cursor++
+      val sb = StringBuilder()
+      while (cursor < raw.length) {
+        val ch = raw[cursor++]
+        when (ch) {
+          '"' -> return sb.toString()
+          '\\' -> {
+            if (cursor >= raw.length) throw IllegalArgumentException("Unterminated escape in preprocessor_config.json")
+            when (val esc = raw[cursor++]) {
+              '"', '\\', '/' -> sb.append(esc)
+              'b' -> sb.append('\b')
+              'f' -> sb.append('\u000C')
+              'n' -> sb.append('\n')
+              'r' -> sb.append('\r')
+              't' -> sb.append('\t')
+              'u' -> {
+                if (cursor + 4 > raw.length) throw IllegalArgumentException("Invalid \\u escape in preprocessor_config.json")
+                sb.append(raw.substring(cursor, cursor + 4).toInt(16).toChar())
+                cursor += 4
+              }
+              else -> throw IllegalArgumentException("Invalid escape \\$esc in preprocessor_config.json")
+            }
+          }
+          else -> sb.append(ch)
+        }
+      }
+      throw IllegalArgumentException("Unterminated string in preprocessor_config.json")
+    }
+
+    fun readValue(): Any? {
+      skipWs()
+      if (cursor >= raw.length) throw IllegalArgumentException("Unexpected EOF in preprocessor_config.json")
+      return when (val ch = raw[cursor]) {
+        '"' -> readString()
+        '{' -> {
+          cursor++
+          skipWs()
+          if (cursor < raw.length && raw[cursor] == '}') {
+            cursor++
+            return emptyMap<String, Any?>()
+          }
+          val map = mutableMapOf<String, Any?>()
+          while (cursor < raw.length) {
+            val k = readString()
+            skipWs()
+            if (cursor >= raw.length || raw[cursor] != ':') {
+              throw IllegalArgumentException("Expected ':' in preprocessor_config.json at offset $cursor")
+            }
+            cursor++
+            map[k] = readValue()
+            skipWs()
+            when {
+              cursor < raw.length && raw[cursor] == ',' -> cursor++
+              cursor < raw.length && raw[cursor] == '}' -> {
+                cursor++
+                return map
+              }
+              else -> throw IllegalArgumentException("Malformed object in preprocessor_config.json at offset $cursor")
+            }
+          }
+          throw IllegalArgumentException("Unterminated object in preprocessor_config.json")
+        }
+        '[' -> {
+          cursor++
+          skipWs()
+          if (cursor < raw.length && raw[cursor] == ']') {
+            cursor++
+            return emptyList<Any?>()
+          }
+          while (cursor < raw.length) {
+            readValue()
+            skipWs()
+            when {
+              cursor < raw.length && raw[cursor] == ',' -> cursor++
+              cursor < raw.length && raw[cursor] == ']' -> {
+                cursor++
+                return Unit
+              }
+              else -> throw IllegalArgumentException("Malformed array in preprocessor_config.json at offset $cursor")
+            }
+          }
+          throw IllegalArgumentException("Unterminated array in preprocessor_config.json")
+        }
+        't' -> {
+          if (!raw.startsWith("true", cursor)) throw IllegalArgumentException("Invalid literal at offset $cursor")
+          cursor += 4
+          true
+        }
+        'f' -> {
+          if (!raw.startsWith("false", cursor)) throw IllegalArgumentException("Invalid literal at offset $cursor")
+          cursor += 5
+          false
+        }
+        'n' -> {
+          if (!raw.startsWith("null", cursor)) throw IllegalArgumentException("Invalid literal at offset $cursor")
+          cursor += 4
+          null
+        }
+        else -> {
+          if (ch != '-' && !ch.isDigit()) {
+            throw IllegalArgumentException("Unexpected token '$ch' in preprocessor_config.json at offset $cursor")
+          }
+          val start = cursor
+          while (cursor < raw.length && (raw[cursor].isDigit() || raw[cursor] in setOf('-', '+', '.', 'e', 'E'))) {
+            cursor++
+          }
+          raw.substring(start, cursor)
+        }
+      }
+    }
+
+    skipWs()
+    if (cursor >= raw.length || raw[cursor] != '{') {
+      throw IllegalArgumentException("Expected JSON object in preprocessor_config.json")
+    }
+    @Suppress("UNCHECKED_CAST")
+    val root = readValue() as Map<String, Any?>
+    val rawNormalize = root["do_normalize"]
+    val doNormalize = when (rawNormalize) {
+      null -> false
+      is Boolean -> rawNormalize
+      else -> throw IllegalArgumentException("Expected boolean 'do_normalize' in preprocessor_config.json")
+    }
+    return AudioPreprocessingConfig(doNormalize = doNormalize)
+  }
+}
+
 internal data class PreparedWavAudio(
   val samples16kMono: FloatArray,
   val originalSampleRateHz: Int,
@@ -17,14 +237,16 @@ internal data class PreparedWavAudio(
   val durationMs: Long,
   val peakAmplitude: Float,
   val rmsAmplitude: Float,
+  val normalized: Boolean = false,
 )
 
 /**
  * Decodes uncompressed RIFF/WAVE PCM or IEEE float audio into 16 kHz mono float32 [-1, 1]
- * samples with bounded memory (streaming chunk decode + chunked resampling, strict low-RAM guards).
+ * samples (or optional zero-mean/unit-variance standardized features) with bounded memory.
  */
 internal object WavAudioReader {
   private const val TARGET_SAMPLE_RATE = 16_000
+  internal const val NORMALIZATION_EPSILON = 1e-7
   internal const val MIN_SAMPLE_RATE_HZ = 8_000
   internal const val MAX_SAMPLE_RATE_HZ = 96_000
   internal const val MAX_AUDIO_DURATION_SECONDS = 60
@@ -34,7 +256,10 @@ internal object WavAudioReader {
   internal const val MAX_OUTPUT_SAMPLES = TARGET_SAMPLE_RATE * MAX_AUDIO_DURATION_SECONDS
   private const val READ_CHUNK_FRAMES = 4096
 
-  fun load16kMono(file: File): PreparedWavAudio {
+  fun load16kMono(
+    file: File,
+    normalizeZeroMeanUnitVariance: Boolean = false,
+  ): PreparedWavAudio {
     if (!file.exists() || !file.isFile) {
       throw IllegalArgumentException("Audio file does not exist: ${file.absolutePath}")
     }
@@ -188,6 +413,10 @@ internal object WavAudioReader {
       val rms = if (mono16k.isEmpty()) 0f else sqrt(sumSq / mono16k.size).toFloat()
       val durationMs = ((mono16k.size.toDouble() / TARGET_SAMPLE_RATE) * 1000.0).toLong()
 
+      if (normalizeZeroMeanUnitVariance) {
+        applyZeroMeanUnitVariance(mono16k)
+      }
+
       return PreparedWavAudio(
         samples16kMono = mono16k,
         originalSampleRateHz = sampleRate,
@@ -195,7 +424,31 @@ internal object WavAudioReader {
         durationMs = durationMs,
         peakAmplitude = peak,
         rmsAmplitude = rms,
+        normalized = normalizeZeroMeanUnitVariance,
       )
+    }
+  }
+
+  /**
+   * Hugging Face `Wav2Vec2FeatureExtractor` zero-mean/unit-variance standardization:
+   * `(x - mean) / sqrt(variance + 1e-7)`. Operates in-place in Double precision.
+   */
+  internal fun applyZeroMeanUnitVariance(samples: FloatArray) {
+    if (samples.isEmpty()) return
+    var sum = 0.0
+    for (v in samples) {
+      sum += v.toDouble()
+    }
+    val mean = sum / samples.size.toDouble()
+    var sqDiffSum = 0.0
+    for (v in samples) {
+      val diff = v.toDouble() - mean
+      sqDiffSum += diff * diff
+    }
+    val variance = sqDiffSum / samples.size.toDouble()
+    val denom = sqrt(variance + NORMALIZATION_EPSILON)
+    for (i in samples.indices) {
+      samples[i] = ((samples[i].toDouble() - mean) / denom).toFloat()
     }
   }
 

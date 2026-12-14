@@ -120,29 +120,89 @@ internal object TensorContractValidator {
   }
 
   /**
+   * Validates static model configuration (`expectedOutputDim` against `loadedVocab` and `blankId`)
+   * before opening or binding a runtime session.
+   */
+  fun validateModelConfiguration(
+    loadedVocab: LoadedVocab,
+    expectedOutputDim: Int? = null,
+  ) {
+    if (expectedOutputDim == null) return
+    if (expectedOutputDim <= 0) {
+      throw IllegalArgumentException("expectedOutputDim must be > 0 (got $expectedOutputDim)")
+    }
+    val vocabSize = loadedVocab.idToToken.size
+    if (expectedOutputDim < vocabSize) {
+      throw IllegalArgumentException(
+        "Contradictory CTC model configuration: expectedOutputDim=$expectedOutputDim is smaller than vocabSize=$vocabSize",
+      )
+    }
+    if (expectedOutputDim > vocabSize + 1) {
+      throw IllegalArgumentException(
+        "Contradictory CTC model configuration: expectedOutputDim=$expectedOutputDim exceeds vocabSize=$vocabSize (+1 blank)",
+      )
+    }
+    CtcDecoder.resolveEffectiveBlankId(loadedVocab, expectedOutputDim)
+  }
+
+  /**
+   * Computes allowed output class dimensions given `loadedVocab` and optional `expectedOutputDim`.
+   */
+  internal fun allowedOutputDimensions(
+    vocabSize: Int,
+    loadedVocab: LoadedVocab? = null,
+    expectedOutputDim: Int? = null,
+  ): Set<Int> {
+    if (expectedOutputDim != null) {
+      if (loadedVocab != null) {
+        validateModelConfiguration(loadedVocab, expectedOutputDim)
+      }
+      return setOf(expectedOutputDim)
+    }
+    if (loadedVocab == null) {
+      return setOf(vocabSize, vocabSize + 1)
+    }
+    return when {
+      loadedVocab.hasExplicitBlankId -> {
+        if (loadedVocab.blankId >= vocabSize) setOf(vocabSize + 1) else setOf(vocabSize)
+      }
+      loadedVocab.blankId >= 0 -> setOf(vocabSize)
+      else -> setOf(vocabSize + 1)
+    }
+  }
+
+  /**
    * Selects the CTC output name from static `session.outputInfo` before `session.run(...)`.
    */
   fun selectCtcOutputName(
     outputs: List<TensorContractDescriptor>,
     vocabSize: Int,
+    loadedVocab: LoadedVocab? = null,
+    expectedOutputDim: Int? = null,
   ): String {
     if (outputs.isEmpty()) {
       throw IllegalArgumentException("ONNX model exposes zero outputs")
     }
+    val allowedDims = allowedOutputDimensions(vocabSize, loadedVocab, expectedOutputDim)
     val ctcCandidates = outputs.filter { desc ->
       if (desc.scalarType != ModelScalarType.FLOAT) return@filter false
       val rank = desc.shape.size
       if (rank != 2 && rank != 3) return@filter false
       if (rank == 3 && desc.shape[0] != -1L && desc.shape[0] != 1L) return@filter false
-      val axisMatches = desc.shape.drop(if (rank == 3) 1 else 0).any { d ->
-        d == -1L || d == vocabSize.toLong() || d == (vocabSize + 1).toLong()
+      val nonBatch = desc.shape.drop(if (rank == 3) 1 else 0)
+      val d0 = nonBatch[0]
+      val d1 = nonBatch[1]
+      when {
+        d0 == -1L && d1 == -1L -> true
+        d0 == -1L -> d1.toInt() in allowedDims
+        d1 == -1L -> d0.toInt() in allowedDims
+        else -> (d0.toInt() in allowedDims) || (d1.toInt() in allowedDims)
       }
-      axisMatches
     }
 
     if (ctcCandidates.isEmpty()) {
       throw IllegalArgumentException(
-        "No valid rank-2/3 FLOAT CTC output matching vocab=$vocabSize (or +1 blank) in ${outputs.map { "${it.name}:${it.shape.toList()}" }}",
+        "No valid rank-2/3 FLOAT CTC output matching allowed class dim(s)=$allowedDims in ${outputs.map { "${it.name}:${it.shape.toList()}" }}",
       )
     }
     if (ctcCandidates.size == 1) {
@@ -164,12 +224,16 @@ internal object TensorContractValidator {
     scalarType: ModelScalarType,
     concreteShape: LongArray,
     loadedVocab: LoadedVocab,
+    expectedOutputDim: Int? = null,
   ): ValidatedCtcOutput {
     if (scalarType != ModelScalarType.FLOAT) {
       throw IllegalArgumentException("Output '$outputName' must be FLOAT tensor, got $scalarType")
     }
-    val expectedA = loadedVocab.idToToken.size
-    val expectedB = expectedA + 1
+    val allowedDims = allowedOutputDimensions(
+      vocabSize = loadedVocab.idToToken.size,
+      loadedVocab = loadedVocab,
+      expectedOutputDim = expectedOutputDim,
+    )
 
     val (dim1, dim2) = when (concreteShape.size) {
       3 -> {
@@ -184,14 +248,14 @@ internal object TensorContractValidator {
       )
     }
 
-    val dim2MatchesVocab = (dim2 == expectedA || dim2 == expectedB)
-    val dim1MatchesVocab = (dim1 == expectedA || dim1 == expectedB)
+    val dim2MatchesVocab = dim2 in allowedDims
+    val dim1MatchesVocab = dim1 in allowedDims
 
     val result = when {
       dim2MatchesVocab -> ValidatedCtcOutput(outputName, frames = dim1, vocabSize = dim2, timeFirst = true)
       dim1MatchesVocab -> ValidatedCtcOutput(outputName, frames = dim2, vocabSize = dim1, timeFirst = false)
       else -> throw IllegalArgumentException(
-        "Output '$outputName' vocabulary dimension mismatch: shape=${concreteShape.toList()}, expected vocab=$expectedA or $expectedB",
+        "Output '$outputName' vocabulary dimension mismatch: shape=${concreteShape.toList()}, expected class dim in $allowedDims",
       )
     }
 

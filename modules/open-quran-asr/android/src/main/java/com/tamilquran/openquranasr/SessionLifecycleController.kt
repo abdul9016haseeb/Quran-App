@@ -9,8 +9,13 @@ internal data class AsrLifecycleSnapshot(
   val vocabPath: String? = null,
   val vocabSize: Int = 0,
   val blankId: Int = -1,
+  val expectedOutputDim: Int? = null,
   val numThreads: Int = 4,
   val useXnnpack: Boolean = false,
+  val normalizeAudio: Boolean = false,
+  val normalizeAudioSource: String = "default_disabled",
+  val preprocessorConfigSource: String = "none",
+  val preprocessorConfigPath: String? = null,
   val loadTimeMs: Long? = null,
   val inputNames: List<String> = emptyList(),
   val outputNames: List<String> = emptyList(),
@@ -22,6 +27,11 @@ internal class ActiveInferenceLease<S, V, R>(
   val validatedInputs: ValidatedModelInputs,
   val outputName: String,
   val runOptions: R,
+  val expectedOutputDim: Int? = null,
+  val normalizeAudio: Boolean = false,
+  val normalizeAudioSource: String = "default_disabled",
+  val preprocessorConfigSource: String = "none",
+  val preprocessorConfigPath: String? = null,
   internal var cancelled: Boolean = false,
 )
 
@@ -129,6 +139,11 @@ internal class SessionLifecycleController<S : Any, V : Any, R : Any>(
         validatedInputs = activeInputs!!,
         outputName = activeOutputName!!,
         runOptions = runOpts,
+        expectedOutputDim = snapshot.expectedOutputDim,
+        normalizeAudio = snapshot.normalizeAudio,
+        normalizeAudioSource = snapshot.normalizeAudioSource,
+        preprocessorConfigSource = snapshot.preprocessorConfigSource,
+        preprocessorConfigPath = snapshot.preprocessorConfigPath,
       )
       inFlightCount = 1
       activeLease = lease

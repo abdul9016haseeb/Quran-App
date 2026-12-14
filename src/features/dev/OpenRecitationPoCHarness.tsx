@@ -28,6 +28,16 @@ import { useAppTheme } from '../../app/providers/PreferencesProvider';
 import { matchTranscriptAgainstQuranDb } from '../recitation/quranMatcher';
 import type { QuranMatchOutcome } from '../recitation/types';
 
+type ModelLoadProfile = 'legacy_auto' | 'wav2vec2_arabic_smoke';
+
+const WAV2VEC2_SMOKE_CANDIDATE_PROFILE = {
+  id: 'wav2vec2_arabic_smoke' as const,
+  label: 'Wav2Vec2 Smoke (dim=36, blank=33, norm=ON)',
+  ctcBlankId: 33,
+  expectedOutputDim: 36,
+  normalizeAudio: true,
+};
+
 function formatBytesMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
@@ -55,6 +65,7 @@ function OpenRecitationPoCHarnessInner() {
   const [selectedModelPath, setSelectedModelPath] = useState<string>('');
   const [selectedVocabPath, setSelectedVocabPath] = useState<string>('');
   const [selectedWavPath, setSelectedWavPath] = useState<string>('');
+  const [modelProfile, setModelProfile] = useState<ModelLoadProfile>('legacy_auto');
   const [surahInput, setSurahInput] = useState<string>('');
   const [ayahInput, setAyahInput] = useState<string>('');
   const [transcriptResult, setTranscriptResult] =
@@ -129,16 +140,33 @@ function OpenRecitationPoCHarnessInner() {
     setErrorText(null);
     setBusy(true);
     try {
-      pushLog(`Loading ONNX model (threads=4)...`);
-      const next = await loadAsrModel({
-        modelPath: selectedModelPath,
-        vocabPath: selectedVocabPath,
-        numThreads: 4,
-        useXnnpack: false,
-      });
+      const isCandidateProfile = modelProfile === WAV2VEC2_SMOKE_CANDIDATE_PROFILE.id;
+      pushLog(
+        isCandidateProfile
+          ? `Loading ONNX model [Wav2Vec2 Smoke Profile: dim=${WAV2VEC2_SMOKE_CANDIDATE_PROFILE.expectedOutputDim}, blank=${WAV2VEC2_SMOKE_CANDIDATE_PROFILE.ctcBlankId}, normalizeAudio=true]...`
+          : 'Loading ONNX model [Legacy / Auto-Detect profile]...',
+      );
+      const next = await loadAsrModel(
+        isCandidateProfile
+          ? {
+              modelPath: selectedModelPath,
+              vocabPath: selectedVocabPath,
+              numThreads: 4,
+              useXnnpack: false,
+              ctcBlankId: WAV2VEC2_SMOKE_CANDIDATE_PROFILE.ctcBlankId,
+              expectedOutputDim: WAV2VEC2_SMOKE_CANDIDATE_PROFILE.expectedOutputDim,
+              normalizeAudio: WAV2VEC2_SMOKE_CANDIDATE_PROFILE.normalizeAudio,
+            }
+          : {
+              modelPath: selectedModelPath,
+              vocabPath: selectedVocabPath,
+              numThreads: 4,
+              useXnnpack: false,
+            },
+      );
       setStatus(next);
       pushLog(
-        `Model ready in ${next.loadTimeMs ?? 0}ms | inputs=${next.inputNames.join(',')} | vocab=${next.vocabSize}`,
+        `Model ready in ${next.loadTimeMs ?? 0}ms | vocab=${next.vocabSize} | blank=${next.blankId} | expDim=${next.expectedOutputDim ?? 'auto'} | normalizeAudio=${String(next.normalizeAudio ?? false)} (${next.normalizeAudioSource ?? 'default_disabled'}) | cfg=${next.preprocessorConfigSource ?? 'none'}`,
       );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -294,6 +322,15 @@ function OpenRecitationPoCHarnessInner() {
                 {(status?.nativeHeapAllocatedMb ?? 0).toFixed(1)} MB | Dalvik:{' '}
                 {(status?.dalvikUsedMb ?? 0).toFixed(1)} MB
               </Text>
+              <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
+                Contract: vocab={status?.vocabSize ?? 0} | blankId={status?.blankId ?? -1} | expectedDim={status?.expectedOutputDim ?? 'auto'}
+              </Text>
+              <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
+                Preprocess: normalizeAudio={String(status?.normalizeAudio ?? false)} ({status?.normalizeAudioSource ?? 'default_disabled'})
+              </Text>
+              <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
+                Preproc Config ({status?.preprocessorConfigSource ?? 'none'}): {status?.preprocessorConfigPath ?? 'none'}
+              </Text>
               <View style={styles.row}>
                 <Pressable
                   disabled={busy}
@@ -379,6 +416,42 @@ function OpenRecitationPoCHarnessInner() {
                   </Text>
                 </Pressable>
               ))}
+
+              <Text style={[styles.label, { color: theme.colors.text }]}>
+                Model Profile:
+              </Text>
+              <View style={styles.row}>
+                <Pressable
+                  disabled={busy}
+                  onPress={() => setModelProfile('legacy_auto')}
+                  style={[
+                    styles.fileChip,
+                    modelProfile === 'legacy_auto' && {
+                      borderColor: theme.colors.primary,
+                      backgroundColor: theme.colors.primarySoft,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.mono, { color: theme.colors.text }]}>
+                    Legacy / Auto-Detect
+                  </Text>
+                </Pressable>
+                <Pressable
+                  disabled={busy}
+                  onPress={() => setModelProfile(WAV2VEC2_SMOKE_CANDIDATE_PROFILE.id)}
+                  style={[
+                    styles.fileChip,
+                    modelProfile === WAV2VEC2_SMOKE_CANDIDATE_PROFILE.id && {
+                      borderColor: theme.colors.primary,
+                      backgroundColor: theme.colors.primarySoft,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.mono, { color: theme.colors.text }]}>
+                    {WAV2VEC2_SMOKE_CANDIDATE_PROFILE.label}
+                  </Text>
+                </Pressable>
+              </View>
 
               <View style={styles.row}>
                 <Pressable
@@ -519,6 +592,15 @@ function OpenRecitationPoCHarnessInner() {
                 </Text>
                 <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
                   Audio: {transcriptResult.audioDurationMs}ms ({transcriptResult.sampleRateHz}Hz, ch={transcriptResult.originalChannels}, rms={transcriptResult.rmsAmplitude.toFixed(4)})
+                </Text>
+                <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
+                  Preprocess: normalizeAudio={String(transcriptResult.normalizeAudioConfigured ?? false)} ({transcriptResult.normalizeAudioSource ?? 'default_disabled'}) | normalizedAudio={String(transcriptResult.normalizedAudio ?? false)}
+                </Text>
+                <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
+                  Preproc Config ({transcriptResult.preprocessorConfigSource ?? 'none'}): {transcriptResult.preprocessorConfigPath ?? 'none'}
+                </Text>
+                <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
+                  Output Contract: dim={transcriptResult.outputVocabSize} (expected={transcriptResult.expectedOutputDim ?? 'auto'}), blankId={transcriptResult.effectiveBlankId ?? status?.blankId ?? -1}
                 </Text>
                 <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
                   Inference: {transcriptResult.inferenceMs}ms | Decode: {transcriptResult.decodeMs}ms | RTF: {transcriptResult.rtf.toFixed(2)} | Frame posterior (uncalibrated): {(transcriptResult.meanConfidence * 100).toFixed(1)}%
