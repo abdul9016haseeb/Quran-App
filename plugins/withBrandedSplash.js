@@ -3,11 +3,14 @@ const {
   withAndroidStyles,
   withDangerousMod,
   withMainActivity,
+  withMainApplication,
 } = require('@expo/config-plugins');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const BRAND_GREEN = '#0B5D3B';
+const PLUGIN_DIR = path.dirname(module.filename);
+const TEMPLATE_DIR = path.join(PLUGIN_DIR, 'templates');
 
 const BRANDED_SPLASH_XML = `<?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
@@ -30,12 +33,91 @@ const VALUES_V31_STYLES_XML = `<resources xmlns:tools="http://schemas.android.co
 `;
 
 /**
- * Configures Android's native splash screen with #0B5D3B + centered logo
- * across both API <31 (windowBackground = @drawable/branded_splash) and
- * API 31+ (windowSplashScreenAnimatedIcon = @mipmap/ic_launcher), keeping
- * the logo continuously visible under MainActivity's integrated spinner.
+ * Renders a tracked Kotlin template for the configured application package.
+ * Throws instead of emitting a file that would not compile.
+ */
+function renderTemplate(fileName, packageName) {
+  const templatePath = path.join(TEMPLATE_DIR, fileName);
+  const source = fs.readFileSync(templatePath, 'utf8');
+  const packageLine = /^package [\w.]+$/m;
+  if (!packageLine.test(source)) {
+    throw new Error(
+      `withBrandedSplash: ${templatePath} has no "package ..." line; refusing to generate it.`,
+    );
+  }
+  return source.replace(packageLine, `package ${packageName}`);
+}
+
+/**
+ * Registers BrandSplashPackage in MainApplication.kt exactly once.
+ * `expo prebuild` regenerates the file, so this must be re-applied every time.
+ */
+function ensureBrandSplashPackage(contents) {
+  if (contents.includes('BrandSplashPackage()')) {
+    return contents;
+  }
+  const anchor = /PackageList\(this\)\.packages\.apply\s*\{/;
+  if (!anchor.test(contents)) {
+    throw new Error(
+      'withBrandedSplash: cannot find "PackageList(this).packages.apply {" in MainApplication.kt. ' +
+        'Register add(BrandSplashPackage()) manually before building.',
+    );
+  }
+  return contents.replace(anchor, (match) => `${match}\n          add(BrandSplashPackage())`);
+}
+
+/**
+ * Resolves the application package. A missing `android.package` would silently
+ * generate the splash sources into the wrong directory, so fail loudly instead.
+ */
+function resolvePackageName(config) {
+  const packageName = config.android?.package;
+  if (typeof packageName !== 'string' || packageName.trim() === '') {
+    throw new Error(
+      'withBrandedSplash: app.json has no "expo.android.package"; refusing to guess the package for the native splash sources.',
+    );
+  }
+  return packageName;
+}
+
+/**
+ * Removes a generated `setTheme(R.style.AppTheme)` call from MainActivity.kt.
+ * The branded template already omits it; this defensive strip keeps the white
+ * flash from returning if the template is refreshed from a stock prebuild.
+ */
+function stripAppThemeSetter(contents) {
+  return contents
+    .split('\n')
+    .filter((line) => !/^\s*setTheme\(R\.style\.AppTheme\)\s*;?\s*$/.test(line))
+    .join('\n');
+}
+
+/**
+ * Writes the tracked BrandSplashModule.kt into the generated Android project.
+ * The splash overlay itself lives in the MainActivity template.
+ */
+function writeBrandSplashModule(projectRoot, packageName) {
+  const javaDir = path.join(projectRoot, 'app/src/main/java', ...packageName.split('.'));
+  fs.mkdirSync(javaDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(javaDir, 'BrandSplashModule.kt'),
+    renderTemplate('BrandSplashModule.kt', packageName),
+    'utf8',
+  );
+  return javaDir;
+}
+
+/**
+ * Configures the Android startup splash from tracked sources of truth:
+ * - theme/drawable colours (API < 31 window background, API 31+ icon)
+ * - MainActivity overlay (logo + spinner, dismissed from JS)
+ * - BrandSplash native module and its package registration
+ *
+ * Never hand-edit android/ for these files; edit plugins/templates/ instead.
  */
 module.exports = function withBrandedSplash(config) {
+  const packageName = resolvePackageName(config);
+
   config = withAndroidColors(config, (modConfig) => {
     const colors = modConfig.modResults.resources.color ?? [];
     const setColor = (name, value) => {
@@ -75,10 +157,15 @@ module.exports = function withBrandedSplash(config) {
   });
 
   config = withMainActivity(config, (modConfig) => {
-    // Do not switch to a white AppTheme in onCreate when expo-splash-screen is absent.
-    modConfig.modResults.contents = modConfig.modResults.contents.replace(
-      /\s*setTheme\(R\.style\.AppTheme\);?\n?/,
-      '\n',
+    modConfig.modResults.contents = stripAppThemeSetter(
+      renderTemplate('MainActivity.kt', packageName),
+    );
+    return modConfig;
+  });
+
+  config = withMainApplication(config, (modConfig) => {
+    modConfig.modResults.contents = ensureBrandSplashPackage(
+      modConfig.modResults.contents,
     );
     return modConfig;
   });
@@ -86,10 +173,10 @@ module.exports = function withBrandedSplash(config) {
   config = withDangerousMod(config, [
     'android',
     (modConfig) => {
-      const drawableDir = path.join(
-        modConfig.modRequest.platformProjectRoot,
-        'app/src/main/res/drawable',
-      );
+      const projectRoot = modConfig.modRequest.platformProjectRoot;
+      writeBrandSplashModule(projectRoot, packageName);
+
+      const drawableDir = path.join(projectRoot, 'app/src/main/res/drawable');
       fs.mkdirSync(drawableDir, { recursive: true });
       fs.writeFileSync(
         path.join(drawableDir, 'branded_splash.xml'),
@@ -97,10 +184,7 @@ module.exports = function withBrandedSplash(config) {
         'utf8',
       );
 
-      const v31Dir = path.join(
-        modConfig.modRequest.platformProjectRoot,
-        'app/src/main/res/values-v31',
-      );
+      const v31Dir = path.join(projectRoot, 'app/src/main/res/values-v31');
       fs.mkdirSync(v31Dir, { recursive: true });
       fs.writeFileSync(
         path.join(v31Dir, 'styles.xml'),
@@ -113,3 +197,9 @@ module.exports = function withBrandedSplash(config) {
 
   return config;
 };
+
+module.exports.renderTemplate = renderTemplate;
+module.exports.resolvePackageName = resolvePackageName;
+module.exports.stripAppThemeSetter = stripAppThemeSetter;
+module.exports.ensureBrandSplashPackage = ensureBrandSplashPackage;
+module.exports.writeBrandSplashModule = writeBrandSplashModule;
