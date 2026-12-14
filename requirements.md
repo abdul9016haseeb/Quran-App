@@ -1,7 +1,7 @@
 # Requirements — Tamil Quran App
 
 **Version:** 0.1 (UI foundation + offline Quran milestone)
-**Last updated:** 9 December 2026
+**Last updated:** 14 December 2026
 **Status of this document:** working specification derived from the owner's brief
 and the supplied mockups. Where the owner has not decided something, it is listed
 as an open question rather than assumed.
@@ -88,14 +88,15 @@ verification and committed its infrastructure in `e828f79`. The carve-out is
 deliberately narrow:
 
 - **In place:** a local Expo Module (`modules/tajweed-engine/`) wrapping the
-  third-party `ai.quranlab:tajweedformer:4.1.0` Maven SDK behind a typed
+  third-party `ai.quranlab:tajweedformer:4.1.1` Maven SDK behind a typed
   TypeScript facade, an Expo config plugin (`plugins/withTajweedFormer.js`), and
   a `__DEV__`-only smoke harness that exercises both the SDK's built-in sample
-  clips and live microphone listening through `model.listen()` (the
-  live-microphone harness extension and a cancellation-classification fix in the
-  Kotlin module are uncommitted). Nothing starts on launch; model download,
-  microphone capture and audio recording happen only after an explicit developer
-  tap.
+  clips and live microphone listening through `model.listen()`. The committed M0
+  step adds read-only reference, model and calibration diagnostics plus a
+  bounded, single-slot copy of the whole-take heads retained after
+  `stopListening()` (`TakeSnapshot.kt`); nothing is aligned, scored or judged
+  from it. Nothing starts on launch; model download, microphone capture and audio
+  recording happen only after an explicit developer tap.
 - **Not in place:** any production/user-facing recitation screen or microphone
   capture, Quran reference alignment, a calibrated recitation-decision engine,
   Tajweed scoring or feedback, any claim of recitation accuracy, a production SDK
@@ -111,12 +112,16 @@ deliberately narrow:
   the accepted anonymous SDK telemetry and SDK-managed opt-in audio sharing, is
   defined in NFR-06.
 - **Status:** not a completed requirement; acceptance criteria will be written
-  when the feature is designed. Stage 1–3 device evidence, plus the uncommitted
-  cancellation-classification fix in the native module and its separate Waydroid
-  (LineageOS 20 / Android 13 / x86_64) regression run, are recorded in
-  `docs/development/TESTING.md` §16–§18 and summarised in `PROJECT_STATE.md`
-  §3–§4. The Waydroid run is an emulated Android 13 runtime check and is not
-  evidence of physical-device, ARM, thermal or release-build readiness.
+  when the feature is designed. Stage 1–2 are committed in `e828f79`; Stage 3 and
+  its cancellation-classification fix are committed in `0551ced`/`30670ad`; M0
+  (SDK 4.1.1 diagnostics and take snapshots) is committed in `86ac2a6` and
+  device-validated on a physical Oppo A15s. M1 (single-Ayah reference matcher) and
+  M2 (calibrated decision engine) are not started. Device evidence, the separate
+  Waydroid (LineageOS 20 / Android 13 / x86_64, SDK 4.1.0) regression run and the
+  M0 limitations are recorded in `docs/development/TESTING.md` §16–§19 and
+  summarised in `PROJECT_STATE.md` §3–§4. The Waydroid run is an emulated Android
+  13 runtime check and is not evidence of physical-device, ARM, thermal or
+  release-build readiness.
 
 ---
 

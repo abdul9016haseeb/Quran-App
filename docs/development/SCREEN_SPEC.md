@@ -1,7 +1,7 @@
 # Screen Specification — Tamil Quran App
 
 **Version:** 0.1 (UI foundation + offline Quran)
-**Last updated:** 9 December 2026
+**Last updated:** 14 December 2026
 
 This document describes what each screen does **today**, including honest
 limitations. It is a build/QA reference, not a design wishlist. Where behaviour
@@ -556,6 +556,12 @@ Not a route and not part of the shipped UI.
   emits a `CANCELLED` completion and keeps partial results; backgrounding the app
   ends an active session with `BACKGROUND` and never auto-restarts on return to
   the foreground. Harness copy is English-only and is not localised.
+- The "M0 Metadata & Take Snapshot (diagnostics only)" card reports reference-pack
+  availability (it never downloads a pack), one ayah's reference-record counts,
+  and the last finished take's retained-head shapes and byte sizes; its Ref Info,
+  Ref 1:1 / 112:1, Snapshot and Release Snapshot actions run only on developer
+  taps. Cancel, background or self-ended takes produce no snapshot. These are
+  diagnostics: nothing is aligned, scored or judged.
 - This is developer tooling, not a feature: no user-facing recitation, Quran
   alignment or Tajweed feedback exists yet.
 - **[NOT IMPLEMENTED]** Production microphone capture, Quran reference alignment,

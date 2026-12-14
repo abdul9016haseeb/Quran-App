@@ -1,7 +1,8 @@
 # Testing and QA — Tamil Quran App
 
-**Last updated:** 9 December 2026
-**Applies to:** Phase 0 UI + Phase 1 offline Quran content + Android recitation-verification R&D (partial)
+**Last updated:** 14 December 2026
+**Applies to:** Phase 0 UI + Phase 1 offline Quran content + Android
+recitation-verification R&D (partial; M0 SDK 4.1.1 diagnostics)
 
 There is no committed automated test suite or CI yet (`K-08`). A 5/5 ad-hoc
 pure-logic check for the playback-state helpers was run for the reader/audio
@@ -786,3 +787,154 @@ behaviour.
   performed.
 - Production SDK key, Play signing-certificate registration, and iOS.
 - Any committed automated test for the module or harness (`K-08`).
+
+---
+
+## 19. M0 — TajweedFormer SDK 4.1.1 diagnostics and take snapshots (physical Oppo A15s, 10 December 2026)
+
+Branch `feature/quran-audio-ai-transcription`. **Implemented**, **Verified**
+statically and by native build, and **Device verified** on the physical Oppo A15s
+(`CPH2179`) for the checks below. The tested working tree was uncommitted at
+HEAD `a3e773b` when the device run was made; the tested code is now committed as
+`86ac2a6` (`feat(tajweed): add SDK 4.1.1 take snapshots and diagnostics`).
+Branch HEAD at this documentation sync is `ca382de` (`chore: improve ESLint
+global ignores`), which does not change the module. **Owner accepted:** not
+recorded. M1 (single-Ayah reference matching) and M2 (calibrated decision engine)
+are **not started**; nothing here aligns, scores or judges a recitation.
+
+The results below were reported by the build agent for this documentation sync.
+They were not re-observed during the audit; the source files, dependency version
+and harness actions cited were re-read and match.
+
+### Scope under test
+
+- `ai.quranlab:tajweedformer` bumped from `4.1.0` to `4.1.1`
+  (`modules/tajweed-engine/android/build.gradle`).
+- New `TakeSnapshot.kt` in `modules/tajweed-engine/android/src/main/java/com/tamilquran/tajweedengine/`:
+  a bounded, process-local copy of the whole-take heads retained for later native
+  CTC alignment. It copies the five heads `log_probs`, `inter1_log_probs`,
+  `timing_log_probs`, `gem` and `attr_qalqalah`; `conf` is deliberately skipped
+  because the decoded layer already carries its effect through
+  `TajweedToken.confidence`. The single-slot store holds at most one snapshot and
+  enforces a 64 MiB (`MAX_RETAINED_BYTES`) hard guard; a take over the guard is
+  measured and dropped, never retained. Installing a new snapshot frees the
+  previous one; `releaseTakeSnapshotAsync`, `removeModelsAsync` and `OnDestroy`
+  free it explicitly.
+- Additive `TajweedEngineModule.kt` bridge: `getReferenceInfoAsync`,
+  `inspectReferenceAyahAsync`, `getTakeSnapshotInfoAsync`,
+  `releaseTakeSnapshotAsync`, the existing session token exposed as the take id,
+  metadata in the status payload, and snapshot capture inside the existing
+  `stopListening` → `session.finish()` path. The streaming/`listen`/`cancel`
+  lifecycle is not changed; a cancel, backgrounding or self-ended take
+  intentionally produces no snapshot. A release naming a different `takeId` is a
+  no-op, so a late release cannot discard a newer take.
+- Typed facade and wire contracts (`modules/tajweed-engine/src/index.ts`,
+  `TajweedEngine.types.ts`) plus a `__DEV__`-only
+  "M0 Metadata & Take Snapshot (diagnostics only)" card in
+  `src/features/dev/TajweedSmokeHarness.tsx` (actions Ref Info, Ref 1:1 / 112:1,
+  Snapshot, Release Snapshot). The card reports counts and byte sizes only;
+  matrices never cross the bridge. Calibration thresholds are surfaced in the
+  status payload because they prove the file parsed; they are data for native code
+  and are never applied from TypeScript.
+
+### Environment under test
+
+| Item | Value |
+|---|---|
+| Device | Oppo A15s `CPH2179`, Android 10 / API 29, physical ARM device |
+| ADB target | `192.168.43.1:5555`, serial `6PO7VOZ9BAV4LJ7S` |
+| Installed APK | Debug build rebuilt by `expo run:android` at 09:55, installed with `-r` (app data preserved) |
+| APK ABI | `arm64-v8a` only (the host rebuild superseded the earlier dual-ABI 09:47 artifact) |
+| SDK dependency / runtime | `4.1.1` / `sdk.version=4.1.1` |
+| Native core label | `4.1.0-c4 android-arm64-v8a` — the `.so` is byte-identical to the 4.1.0 build; the 4.1.1 changes are Kotlin/dex only |
+| Model | version `4.0.0`, id `5deaf748…`, CPU backend, `context=c16_l64`, `chunkMs` as configured by the session |
+| Prepare model | `33,968 ms` (model absent on device and re-downloaded) |
+| Android floor | `minSdkVersion 26` (`modules/tajweed-engine/android/build.gradle` clamps to at least 26) |
+| Model cache | `55,527,216` B downloaded, `74,673,564` B stored, `74,520` KB under `no_backup/quranlab`; retained, not deleted |
+
+This is a physical ARM device running a debug build; it does not establish
+release-build performance, thermal behaviour or a production SDK key.
+
+### Lifecycle results
+
+| Test | Scenario | Key evidence | Status |
+|---|---|---|---|
+| 1 | Normal stop | `FINISHED`, `takeId=1`; snapshot retained | [Device verified] |
+| 2 | Second normal stop | `FINISHED`, `takeId=2`; new snapshot replaced the previous one | [Device verified] |
+| 3 | Explicit cancel | `CANCELLED`, `takeId=3`; **no** engine error emitted; previous snapshot preserved | [Device verified] |
+| 4 | Background lifecycle | `BACKGROUND`, `takeId=4`; microphone not restarted on foreground return; previous snapshot preserved | [Device verified] |
+
+After the run the microphone was released: AudioFlinger reported no active record
+clients (`"No active record clients"`). No native/Java crash and no ANR were
+observed over the session; the process id remained stable at `3335`.
+
+### Snapshot dimensions and memory
+
+| Measurement | Take 1 | Take 2 |
+|---|---|---|
+| Retained frames (40 ms CTC grid) | `2,488` | `368` |
+| Retained bytes | `1,612,224` | `238,464` |
+| Copy duration | `5 ms` | `1 ms` |
+| Retained heads | 5 (0 missing) | 5 (0 missing) |
+
+- `releaseTakeSnapshotAsync` reduced the reported retained bytes to `0`.
+- Releasing and then finishing another take installed a new snapshot and freed
+  the prior copy; cancel and background left the previous snapshot in place.
+- Snapshot size per 40 ms frame is ~648 B for this model, consistent with the
+  host JVM measurement used to size the 64 MiB guard.
+- PSS measurements (whole process, noisy, not attributable to the snapshot
+  alone): baseline `390,124` KB; after take 1 `424,252` KB; after release
+  `416,256` KB; during take 2 `434,385` KB; final `405,168` KB with swap PSS
+  `45,608` KB. They must not be read as the snapshot's own cost.
+
+### Audio buffering
+
+- `droppedChunks: 0` for the run.
+- Chunk-arrival stalls of up to ~`21.5 s` were observed while the model caught up;
+  chunks continued to arrive during `finish()`.
+- Take 1 retained `2,488` frames = `99.52 s` of 40 ms frames against `99.70 s`
+  wall time (`+0.18 s`), so the retained take covered essentially the whole
+  capture despite the stalls.
+- `durationMs` on completion is the last settled token's `lastMs` (pre-existing
+  behaviour at the `session.finish()` call site), not the take length. Take 1
+  reported `74,240` ms against `99.52 s` of retained frames; this is an outstanding
+  clarification, not a snapshot defect.
+
+### Reference data
+
+- The reference pack remains not approved and **not downloaded**:
+  `isDownloaded=false`, `names=[]`. `names()` is read only when a pack is already
+  stored, so these calls never fetch one.
+- The `inspectReferenceAyahAsync` `reference_missing` path was **not** observed at
+  runtime: the harness "Ref 1:1 / 112:1" action is disabled while
+  `downloaded=false`, and Hermes CDP attach for the release/debug page was refused
+  with close code `1006` (also for a synthetic page).
+- Calibration identity, contexts, presets and thresholds are exposed in the
+  status payload, but the harness does not render or log the full calibration
+  SHA, `modelId`, `tokensSha256`, contexts, presets, thresholds or token names.
+
+### Commands run
+
+| Check | Command | Result |
+|---|---|---|
+| Fast gate | `npm run verify` (`tsc --noEmit` + `eslint .`) | exit 0, 0 errors/warnings |
+| Whitespace / diff integrity | `git diff --check` | exit 0 |
+| Module compile | `./gradlew :tajweed-engine:compileDebugKotlin` | BUILD SUCCESSFUL |
+| Debug APK | `./gradlew :app:assembleDebug` | BUILD SUCCESSFUL |
+| Device checks | `adb` over `192.168.43.1:5555` | lifecycle, snapshot, buffering and PSS captures above |
+
+### Not verified in this record
+
+- `inspectReferenceAyahAsync` `reference_missing` and the successful per-ayah
+  reference counts (the pack is not on the device; the action is disabled).
+- Stale-`takeId` release, double release, `OnDestroy` cleanup and
+  `removeModelsAsync` cleanup at runtime. Testing these would destroy the model
+  cache or require a force-stop, so they were reviewed in source only.
+- Harness rendering/logging of `startListening.takeId`, per-chunk `takeId` values,
+  full calibration identity, contexts, presets, thresholds and token names.
+- Release-build (`assembleRelease`) performance, memory and thermal behaviour.
+- Any additional 4.1.1 audio-buffer stress testing beyond the single run above.
+- Quran reference matching, CTC alignment, calibrated decisions, Tajweed feedback
+  and any accuracy benchmark — not implemented (M1/M2).
+- The Waydroid results in §18 were captured on SDK `4.1.0` / x86_64 and do not
+  establish 4.1.1 or ARM behaviour; they remain a separate record.
