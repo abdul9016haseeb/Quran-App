@@ -537,15 +537,21 @@ Not a route and not part of the shipped UI.
      first-chunk latency and inter-chunk gap, last chunk speech/final flags,
      accumulated settled-token stream, latest tentative tokens, payload keys,
      latest text, completion reason and final text.
-  6. Last-error and `diagnose()` cards when present.
-  7. Event log (30 most recent entries, also mirrored to `console.log` as
+  6. **Quran Reference Pack (explicit download)** card — available, downloaded,
+     cached and fetching state; the last fetch result (status, SDK duration,
+     reference variant names); Surah/Ayah inputs with a mapping check against the
+     flattened ayah record; actions Download Quran Reference Pack, Ref Info,
+     Inspect Reference Ayah, and presets 1:1, 1:2, 112:1, 2:255 and 2:282.
+  7. Last-error and `diagnose()` cards when present.
+  8. Event log (30 most recent entries, also mirrored to `console.log` as
      `[TajweedSmoke] ...`).
 
 ### Behaviour and constraints
 
 - Nothing downloads, prepares or listens automatically: the model is fetched only
-  on "Prepare Model", and recognition starts only on "Run Sample Clip",
-  "Start Mic" or "Mic (2s Silence)".
+  on "Prepare Model", the Quran reference pack only on "Download Quran Reference
+  Pack", and recognition starts only on "Run Sample Clip", "Start Mic" or
+  "Mic (2s Silence)".
 - The sample-clip path uses the SDK's own audio and never touches the microphone
   or a runtime permission. The live-microphone path calls the SDK's
   `model.listen()` and therefore triggers the standard Android `RECORD_AUDIO`
@@ -557,14 +563,21 @@ Not a route and not part of the shipped UI.
   ends an active session with `BACKGROUND` and never auto-restarts on return to
   the foreground. Harness copy is English-only and is not localised.
 - The "M0 Metadata & Take Snapshot (diagnostics only)" card reports reference-pack
-  availability (it never downloads a pack), one ayah's reference-record counts,
-  and the last finished take's retained-head shapes and byte sizes; its Ref Info,
-  Ref 1:1 / 112:1, Snapshot and Release Snapshot actions run only on developer
-  taps. Cancel, background or self-ended takes produce no snapshot. These are
-  diagnostics: nothing is aligned, scored or judged.
-- This is developer tooling, not a feature: no user-facing recitation, Quran
-  alignment or Tajweed feedback exists yet.
-- **[NOT IMPLEMENTED]** Production microphone capture, Quran reference alignment,
-  a calibrated recitation-decision engine, calibrated feedback and any production
-  recitation-verification screen. Stage-3 live-microphone results are recorded in
-  `TESTING.md` §17 (Stage 2 sample-clip results in §16), not here.
+  availability (it never downloads a pack; downloading belongs to the Reference
+  Pack card), one ayah's reference-record counts, and the last finished take's
+  retained-head shapes and byte sizes; its Ref Info, Ref 1:1 / 112:1, Snapshot and
+  Release Snapshot actions run only on developer taps. Cancel, background or
+  self-ended takes produce no snapshot. These are diagnostics: nothing is aligned,
+  scored or judged.
+- Reference fetching and listening are mutually exclusive: a fetch is refused
+  while a take is active, and Start Mic, Mic (2s Silence), Run Sample Clip and the
+  download action are disabled while a fetch runs. Invalid surah/ayah input is
+  rejected with a typed error and no crash.
+- This is developer tooling, not a feature: no user-facing recitation, snapshot
+  alignment or Tajweed feedback exists yet. The M1.2a aligner is an offline
+  library function with no harness control.
+- **[NOT IMPLEMENTED]** Production microphone capture, snapshot/reference
+  alignment integration, a calibrated recitation-decision engine, calibrated
+  feedback and any production recitation-verification screen. Stage-3
+  live-microphone results are recorded in `TESTING.md` §17 (Stage 2 sample-clip
+  results in §16), not here.

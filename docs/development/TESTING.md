@@ -1,15 +1,17 @@
 # Testing and QA — Tamil Quran App
 
-**Last updated:** 14 December 2026
+**Last updated:** 15 December 2026
 **Applies to:** Phase 0 UI + Phase 1 offline Quran content + Android
-recitation-verification R&D (partial; M0 SDK 4.1.1 diagnostics)
+recitation-verification R&D (partial; M0 SDK 4.1.1 diagnostics, M1.1a SDK 4.1.2,
+M1.1b reference fetching, M1.2a offline aligner)
 
-There is no committed automated test suite or CI yet (`K-08`). A 5/5 ad-hoc
-pure-logic check for the playback-state helpers was run for the reader/audio
-change (`7868558`) on 8 Dec 2026, but that harness is not in the repository.
-Two further ad-hoc harnesses for the settings-persistence schema and storage
-(14/14 and 5/5) were run for Task 1 on 8 Dec 2026; they are also not in the
-repository (see §14).
+The only committed automated tests are the 15 JVM unit tests for
+`AyahTimingAligner` (M1.2a, §22); there is still no app-level test suite or CI
+(`K-08`). A 5/5 ad-hoc pure-logic check for the playback-state helpers was run
+for the reader/audio change (`7868558`) on 8 Dec 2026, but that harness is not in
+the repository. Two further ad-hoc harnesses for the settings-persistence schema
+and storage (14/14 and 5/5) were run for Task 1 on 8 Dec 2026; they are also not
+in the repository (see §14).
 This document defines the manual and tooling checks that gate a change, plus
 the test plan for the data layer that now exists.
 
@@ -799,8 +801,9 @@ HEAD `a3e773b` when the device run was made; the tested code is now committed as
 `86ac2a6` (`feat(tajweed): add SDK 4.1.1 take snapshots and diagnostics`).
 Branch HEAD at this documentation sync is `ca382de` (`chore: improve ESLint
 global ignores`), which does not change the module. **Owner accepted:** not
-recorded. M1 (single-Ayah reference matching) and M2 (calibrated decision engine)
-are **not started**; nothing here aligns, scores or judges a recitation.
+recorded. At M0 the M1 milestones (now M1.1a–M1.2a, §20–§22) were not started;
+M1.2b and M2 remain not started, and nothing here aligns, scores or judges a
+recitation.
 
 The results below were reported by the build agent for this documentation sync.
 They were not re-observed during the audit; the source files, dependency version
@@ -912,6 +915,8 @@ observed over the session; the process id remained stable at `3335`.
 - Calibration identity, contexts, presets and thresholds are exposed in the
   status payload, but the harness does not render or log the full calibration
   SHA, `modelId`, `tokensSha256`, contexts, presets, thresholds or token names.
+- The pack was later acquired under M1.1b on SDK 4.1.2 (§21). The M0
+  observations above stay as recorded for 4.1.1.
 
 ### Commands run
 
@@ -935,6 +940,246 @@ observed over the session; the process id remained stable at `3335`.
 - Release-build (`assembleRelease`) performance, memory and thermal behaviour.
 - Any additional 4.1.1 audio-buffer stress testing beyond the single run above.
 - Quran reference matching, CTC alignment, calibrated decisions, Tajweed feedback
-  and any accuracy benchmark — not implemented (M1/M2).
+  and any accuracy benchmark — not implemented (M1/M2); M1.2a later added the
+  offline aligner described in §22.
 - The Waydroid results in §18 were captured on SDK `4.1.0` / x86_64 and do not
   establish 4.1.1 or ARM behaviour; they remain a separate record.
+
+---
+
+## 20. M1.1a — TajweedFormer SDK 4.1.2 integration (physical Oppo A15s, 15 December 2026)
+
+Branch `feature/quran-audio-ai-transcription`, recorded at HEAD `0765abb`
+(`feat(tajweed): add SDK 4.1.2 reference inspection and M1.2a Viterbi aligner`,
+15 December 2026). M1.1a, M1.1b and M1.2a share that commit. **Implemented** and
+**Device verified** on the physical Oppo A15s for the checks below; **Owner
+accepted:** acceptance is not separately recorded, and nothing here is
+user-facing.
+
+### Scope under test
+
+- `ai.quranlab:tajweedformer` moved from `4.1.1` to `4.1.2`
+  (`modules/tajweed-engine/android/build.gradle`).
+- The generated Android project was regenerated, `minSdkVersion` remained 26, and
+  `keepDebugSymbols += ['**/libqlcore.so']` stayed applied in both
+  `plugins/withTajweedFormer.js` and the module's `packagingOptions`.
+- The development SDK key configuration was restored and verified from
+  `android/local.properties` into `BuildConfig.QURANLAB_KEY`; the key is not
+  printed or committed. The existing debug signing identity was preserved.
+
+### Device results — CPH2179 [Reported]
+
+| Check | Result |
+|---|---|
+| Debug APK build | Built successfully |
+| Install | Installed as an update (`-r`), same debug signing identity |
+| SDK initialisation | Initialised successfully |
+| Development key | Accepted; TEE/attested state observed |
+| Model | `4.0.0` downloaded once and cached; a later model preparation reused the cache |
+| Sample-clip recognition | Passed |
+| Live Arabic microphone recognition | Passed |
+| Stop / cancellation / background interruption | Passed |
+| Audio resource | `AudioRecord` released after termination |
+| Stability | No crash and no ANR observed |
+
+This is a physical ARM device running a debug build. It does not establish
+release-build, thermal or production-key behaviour.
+
+### Performance observation — not a proven improvement
+
+- The historical ~`21.5 s` chunk-arrival stall recorded in §19 did **not**
+  reproduce during this bounded 4.1.2 testing.
+- A directly comparable stress benchmark against 4.1.1 was **not** completed, so
+  the observation is **not** evidence that 4.1.2 fixed the stall. It is recorded
+  as [Not verified] and the performance investigation stays open.
+
+### Not verified in this record
+
+- Any matched 4.1.1-vs-4.1.2 stress benchmark, chunk-stall root cause or
+  release-build timing.
+- `assembleRelease`, App Bundle and Play signing; the production SDK key; iOS.
+- The `durationMs` clarification carried over from §19.
+
+---
+
+## 21. M1.1b — Quran reference pack fetching and inspection (15 December 2026)
+
+Branch `feature/quran-audio-ai-transcription`, HEAD `0765abb`. **Implemented**;
+**Device verified** on the physical Oppo A15s for the fetch/inspection results
+below; **Accepted for private R&D** by owner direction in this documentation
+sync. The results were reported for the M1.1b run and are not re-observed during
+this audit; the Kotlin/TypeScript paths cited were re-read and match. This is
+private R&D plumbing for Arabic recitation analysis only — no user-facing screen.
+
+### Scope under test
+
+- **Explicit fetching.** `TajweedEngineModule.kt` adds `fetchReferencePackAsync`,
+  which calls `model.reference.fetch()` only on an explicit caller action. It is
+  never invoked by prepare, startup or harness mounting. The SDK verifies the
+  pack's SHA-256 against its signed configuration and caches it on device; no
+  learner audio is used or transmitted.
+- **State detection and cache reuse.** The bridge reads `reference.isDownloaded`
+  and reports `downloaded` vs `already_downloaded`, plus the SDK duration and
+  reference variant names. A pack already on device is reported without a second
+  download; a fetch that finishes without a readable cached pack fails with
+  `reference_fetch_incomplete`.
+- **Native inspection.** `inspectReferenceAyahAsync` now accepts opt-in
+  `includeUnits`; counts stay the default and unit ids/word units are added only
+  for development verification. Out-of-range ayahs are rejected by the SDK's own
+  ayah table (`Quran.check`), not by a guessed count.
+- **TypeScript and harness.** `fetchReferencePack` and the extended
+  `inspectReferenceAyah` are exported through `modules/tajweed-engine/src/`, and
+  the `__DEV__` harness adds a "Quran Reference Pack (explicit download)" card
+  with Surah/Ayah inputs, a mapping check and presets 1:1, 1:2, 112:1, 2:255 and
+  2:282.
+- **Mutual exclusion.** A process-scoped `referenceFetchInProgress` flag is
+  surfaced in the status payload. A fetch is refused with `session_open` while a
+  microphone session is active, and `startListening` is refused with
+  `reference_fetch_in_progress` while a fetch runs. The harness also disables
+  Start Mic, Mic (2s Silence), Run Sample Clip and the download button itself
+  during a fetch.
+- **Scope.** Arabic Quran recitation only. No Tamil voice recognition, Tamil
+  transcription or Tamil audio alignment is added.
+
+### Verified Hafs ʿan ʿĀṣim ayah results
+
+| Surah:Ayah | Flattened units | Words | Separators |
+|---|---:|---:|---:|
+| 1:1 | 24 | 4 | 3 |
+| 1:2 | 29 | 4 | 3 |
+| 112:1 | 19 | 4 | 3 |
+| 2:255 | 319 | 50 | 49 |
+| 2:282 | 929 | 128 | 127 |
+
+The word-unit mapping and offsets were verified against the flattened reference:
+word offsets are sequential from `0`, each word's `units` slice equals the
+flattened record at that offset, and the `words - 1` separator units between words
+are the word-bar token `1`, which is not part of any word. The harness reports
+`mapping=OK` for these ayahs.
+
+### Invalid input handling
+
+`115:1`, `1:8`, `0:1` and `1:0` were each rejected without an application crash.
+`115:1` and `0:1` hit the Kotlin `surah in 1..114` guard, `1:0` hits the
+`ayah >= 1` guard, and `1:8` (Surah 1 has 7 ayahs) is rejected by the SDK's own
+bounds check as a `TajweedError`. All four surface as typed rejections in the
+harness, not as crashes.
+
+### First-download caveat
+
+A genuine first-download result was observed on an earlier M1.1b draft. The final
+APK's repeated fetch exercised the **cached** path (the pack was already on the
+device). The final APK's network-download path was therefore **not** freshly
+tested and is [Not verified] for that build. The cached path, state reporting and
+inspection results above are unaffected.
+
+### Not verified in this record
+
+- A fresh network download on the final APK (see the caveat above).
+- A real in-flight fetch racing a live microphone session. Mutual exclusion is
+  enforced in the bridge and the harness disables the controls, but the two were
+  not exercised concurrently on hardware.
+- The SDK's own recording-sharing consent flow and any contribution upload. The
+  app neither invokes nor exercises it; vendor documentation states the learner
+  decides and app code cannot switch it on or off for one app.
+- Download failure, integrity-mismatch, storage-exhaustion and interrupted-fetch
+  paths at runtime.
+- Any non-Hafs reference variant, and any ayah outside the five listed.
+- Any alignment or scoring of these reference units against captured audio.
+
+---
+
+## 22. M1.2a — Pure Kotlin CTC/Viterbi aligner and JVM tests (15 December 2026)
+
+Branch `feature/quran-audio-ai-transcription`, HEAD `0765abb`. **Implemented**,
+**Verified** by JVM tests and static checks. **Not** connected to SDK data and
+**not** Device verified.
+
+### Scope under test
+
+- `modules/tajweed-engine/android/src/main/java/com/tamilquran/tajweedengine/AyahTimingAligner.kt`
+  — standalone Kotlin object plus data types and a typed
+  `AlignmentOutcome`/`AlignmentErrorCode` result. It imports no Android
+  `Context`, React Native, Expo or SDK runtime type; it has no engine lifecycle,
+  no audio and no bridge surface.
+- `modules/tajweed-engine/android/src/test/java/com/tamilquran/tajweedengine/AyahTimingAlignerTest.kt`
+  — 15 JUnit 4 JVM tests (`testImplementation 'junit:junit:4.13.2'`).
+- **State construction.** Implements the Quran Lab Engine Step 10 graph
+  `[blank, word_0 units…, blank, word_1 units…, blank, …, word_n units…, blank]`,
+  starting at frame 0 in either the leading blank or the first acoustic unit.
+- **CTC handling.** Token `0` is the CTC blank and token `1` is the word-bar
+  separator; word-bar emissions are omitted from the state graph. Acoustic units
+  use tokens `2..37`.
+- **Dynamic programming.** Log-space `Double` scores, rolling `prev`/`curr` score
+  arrays rather than a full score matrix, and compact `ByteArray` backpointers
+  (one byte per DP cell).
+- **Determinism.** Transition priority is stay > move > jump; a jump is allowed
+  only over an intermediate blank. At the final frame the trailing blank wins a
+  tie (`lastBlank >= lastUnit`).
+- **Output.** Backtracked state path, exclusive unit frame spans
+  (`startFrame`, `endFrameExclusive`), token ids, millisecond conversion, and
+  per-word aggregation (earliest unit start to latest unit end) with durations
+  and unit counts.
+- **Validation and guards.** Empty reference/words, non-sequential word indices,
+  non-sequential or overlapping offsets, missing word-bar separators, mismatched
+  flattened/word units, invalid token ids, malformed matrix dimensions, non-finite
+  log-probs, non-positive frame count/duration/cell limit, insufficient frames
+  (`frameCount < acousticUnitCount`) and a DP memory guard (default `64,000,000`
+  cells and `Int.MAX_VALUE`) all return typed failures.
+
+### Test result
+
+| Check | Result |
+|---|---|
+| JVM tests (`./gradlew :tajweed-engine:testDebugUnitTest`) | **15 passed** |
+| Skipped | 0 |
+| Failures | 0 |
+| Errors | 0 |
+| Kotlin compilation | Passed |
+| `npm run verify` | Passed |
+| `git diff --check` | Passed |
+
+The 15 tests cover single-word alignment, multi-word alignment with inter-word
+blanks, jump-skipping, leading/trailing blank variants, stay and move
+transitions, jump legality, deterministic tie-breaking, repeated tokens inside
+and across words, insufficient frames, invalid tensor dimensions, invalid
+reference mappings, non-finite log-prob semantics, and the large-2:282 case. A
+documentation re-run on 15 December 2026 confirmed `tests="15" skipped="0"
+failures="0" errors="0"`.
+
+### Large Ayah 2:282 synthetic benchmark
+
+| Measurement | Result |
+|---|---:|
+| Words | 128 |
+| Acoustic units | 802 |
+| Flattened units | 929 |
+| States | 931 |
+| Frames | 2,000 |
+| DP cells | 1,862,000 |
+| Backpointer memory | 1,862,000 bytes |
+| JVM runtime | 66.98 ms |
+
+This is a **desktop JVM synthetic benchmark**, not an Oppo A15s benchmark. The
+input is a synthetic 2,000-frame matrix; the reference shape matches Ayah 2:282
+but the audio is not real. The implementation-time run reported `66.98 ms`; the
+documentation re-run on the same host measured `82.59 ms` (OpenJDK 17, 16 cores),
+so single-run wall clock varies and is indicative only. On-device memory,
+execution time and thermal behaviour remain unmeasured.
+
+### Boundaries
+
+- A Viterbi path score is internal diagnostic data, not Tajweed correctness.
+- Forced alignment against an expected Arabic reference does not prove a learner
+  recited the ayah correctly.
+- The aligner has not been connected to `TakeSnapshot`'s retained
+  `timing_log_probs`, and has not been validated against real recitation timing.
+  That integration is M1.2b and is not started.
+- Reading (Arabic text and Tamil translation) is unchanged; recognition
+  validation and Tajweed feedback remain later tasks.
+
+### Not verified in this record
+
+- On-device execution time, memory and stability on CPH2179.
+- Alignment against real captured `timing_log_probs` or any real recitation.
+- Accuracy of word boundaries against human-annotated timings.

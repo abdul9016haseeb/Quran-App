@@ -420,8 +420,35 @@ beyond this carve-out.
   token arrays stay in native memory; thresholds are applied natively and are
   never presented as Tajweed correctness.
 - `requirements.md` §2.3 remains the scope statement; device evidence stays in
-  `docs/development/TESTING.md` §16–§19. This ADR grants no content, audio or
+  `docs/development/TESTING.md` §16–§22. This ADR grants no content, audio or
   model licence.
+
+**Addendum (15 December 2026) — SDK 4.1.2, reference pack, offline aligner.**
+M1.1a, M1.1b and M1.2a are committed in `0765abb`. The decision above is
+preserved as recorded; this addendum records the changes it now covers.
+
+- The pinned SDK is `ai.quranlab:tajweedformer:4.1.2`. Minimum API 26, build-time
+  key handling and the `libqlcore.so` `keepDebugSymbols` requirement are
+  unchanged; the 4.1.2 runtime was device-validated on the physical Oppo A15s.
+- M1.1b allows explicit, user-triggered acquisition of the SDK's Quran reference
+  pack (`model.reference.fetch()`), cached-reference reuse and read-only ayah
+  inspection with opt-in unit ids. Fetching is never automatic, is mutually
+  exclusive with an active microphone session, transmits no learner audio, and
+  covers Arabic recitation data only.
+- M1.2a adds `AyahTimingAligner`, a pure-Kotlin CTC/Viterbi aligner with no SDK,
+  Android, Expo or React Native runtime dependency, plus 15 JVM tests. It
+  implements the Step-10 state graph for an expected Arabic reference and returns
+  unit and word frame spans. It is not connected to `TakeSnapshot` data, and its
+  path scores are diagnostics, not Tajweed correctness.
+- Privacy boundary (NFR-06): the SDK's anonymous daily telemetry is accepted and
+  cannot be disabled per app; the SDK carries a learner-consented
+  recording-sharing capability that the app neither exposes nor invokes. The
+  bridge and harness add no learner-audio upload, no cloud-based learner-audio
+  processing and no contribution UI, and the reference-pack fetch sends no
+  learner audio.
+- Still out of scope: snapshot-driven alignment integration (M1.2b), calibrated
+  decisions (M2), Tajweed scoring or feedback, any user-facing recitation screen,
+  a production SDK key, and iOS.
 
 ---
 

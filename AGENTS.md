@@ -18,7 +18,7 @@ is an emergency DB fallback only.
 | Navigation | React Navigation v7 | **Not** Expo Router; `src/app/` is root composition only |
 | Fonts / Icons | `expo-font` (Noto Sans/Serif Tamil, Amiri), Ionicons | Import package sub-paths only |
 | Offline data | `expo-sqlite ~58.0.18` + `assets/quran.db` | Settings in `user_preferences.db` |
-| Native | Local Expo module `modules/tajweed-engine/` (Kotlin + TS bridge), config plugins in `plugins/` | `ai.quranlab:tajweedformer:4.1.1`, **minSdk 26**, key from `android/local.properties` (ADR-018) |
+| Native | Local Expo module `modules/tajweed-engine/` (Kotlin + TS bridge), config plugins in `plugins/` | `ai.quranlab:tajweedformer:4.1.2`, **minSdk 26**, key from `android/local.properties` (ADR-018) |
 
 ## 2. Critical Safety Restrictions
 

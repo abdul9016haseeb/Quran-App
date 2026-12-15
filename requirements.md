@@ -88,40 +88,53 @@ verification and committed its infrastructure in `e828f79`. The carve-out is
 deliberately narrow:
 
 - **In place:** a local Expo Module (`modules/tajweed-engine/`) wrapping the
-  third-party `ai.quranlab:tajweedformer:4.1.1` Maven SDK behind a typed
+  third-party `ai.quranlab:tajweedformer:4.1.2` Maven SDK behind a typed
   TypeScript facade, an Expo config plugin (`plugins/withTajweedFormer.js`), and
   a `__DEV__`-only smoke harness that exercises both the SDK's built-in sample
   clips and live microphone listening through `model.listen()`. The committed M0
   step adds read-only reference, model and calibration diagnostics plus a
   bounded, single-slot copy of the whole-take heads retained after
-  `stopListening()` (`TakeSnapshot.kt`); nothing is aligned, scored or judged
-  from it. Nothing starts on launch; model download, microphone capture and audio
-  recording happen only after an explicit developer tap.
+  `stopListening()` (`TakeSnapshot.kt`). M1.1b adds explicit, user-triggered
+  Quran reference-pack acquisition, cached-reference reuse and per-ayah unit
+  inspection. M1.2a adds `AyahTimingAligner`, a standalone pure-Kotlin
+  CTC/Viterbi aligner with JVM tests; it is not yet wired to snapshot data, so
+  nothing captured from a learner has been aligned, scored or judged. Nothing
+  starts on launch; model download, reference-pack download, microphone capture
+  and audio recording happen only after an explicit developer tap.
 - **Not in place:** any production/user-facing recitation screen or microphone
-  capture, Quran reference alignment, a calibrated recitation-decision engine,
-  Tajweed scoring or feedback, any claim of recitation accuracy, a production SDK
-  key, Play signing-certificate registration, and iOS (the module is
-  Android-only).
+  capture, alignment of captured take snapshots against a reference, a calibrated
+  recitation-decision engine, Tajweed scoring or feedback, any claim of recitation
+  accuracy, a production SDK key, Play signing-certificate registration, and iOS
+  (the module is Android-only).
 - **Constraints:** Android 8.0 (API 26) is the minimum supported Android version
   because of the SDK. The SDK registers with its service over the network on
-  first use and downloads/caches its model on device; that cache is the only new
-  persisted storage. Its manifest contributes a `RECORD_AUDIO` permission, which
-  only the `__DEV__` harness exercises through the standard Android runtime
-  prompt — no shipping screen requests a permission or captures audio. Offline
-  reading and search must stay unaffected (NFR-05). Privacy posture, including
-  the accepted anonymous SDK telemetry and SDK-managed opt-in audio sharing, is
-  defined in NFR-06.
+  first use and downloads/caches its model on device; the reference pack is a
+  separate explicit download. Those caches are the only new persisted storage.
+  Voice analysis is limited to **Arabic Quran recitation**: there is no Tamil
+  voice recognition, Tamil speech transcription or Tamil audio alignment. The
+  SDK's manifest contributes a `RECORD_AUDIO` permission, which only the
+  `__DEV__` harness exercises through the standard Android runtime prompt — no
+  shipping screen requests a permission or captures audio. Offline reading and
+  search must stay unaffected (NFR-05). Privacy posture is defined in NFR-06:
+  the vendor's anonymous daily telemetry is accepted and cannot be switched off
+  per app, and the SDK also carries a learner-consented recording-sharing
+  capability that this app neither exposes nor invokes. The app itself performs
+  no learner-audio upload, no cloud-based learner-audio processing and has no
+  recording-contribution feature, and the reference-pack fetch transmits no
+  learner audio.
 - **Status:** not a completed requirement; acceptance criteria will be written
   when the feature is designed. Stage 1–2 are committed in `e828f79`; Stage 3 and
   its cancellation-classification fix are committed in `0551ced`/`30670ad`; M0
   (SDK 4.1.1 diagnostics and take snapshots) is committed in `86ac2a6` and
-  device-validated on a physical Oppo A15s. M1 (single-Ayah reference matcher) and
-  M2 (calibrated decision engine) are not started. Device evidence, the separate
-  Waydroid (LineageOS 20 / Android 13 / x86_64, SDK 4.1.0) regression run and the
-  M0 limitations are recorded in `docs/development/TESTING.md` §16–§19 and
-  summarised in `PROJECT_STATE.md` §3–§4. The Waydroid run is an emulated Android
-  13 runtime check and is not evidence of physical-device, ARM, thermal or
-  release-build readiness.
+  device-validated on a physical Oppo A15s. M1.1a (SDK 4.1.2), M1.1b (reference
+  fetching and inspection) and M1.2a (pure-Kotlin aligner with JVM tests) are
+  committed in `0765abb`; M1.1b is accepted for private R&D. M1.2b (snapshot
+  alignment integration) and M2 (calibrated decision engine) are not started.
+  Device evidence, the separate Waydroid (LineageOS 20 / Android 13 / x86_64, SDK
+  4.1.0) regression run and the milestone limitations are recorded in
+  `docs/development/TESTING.md` §16–§22 and summarised in `PROJECT_STATE.md`
+  §3–§4. The Waydroid run is an emulated Android 13 runtime check and is not
+  evidence of physical-device, ARM, thermal or release-build readiness.
 
 ---
 
@@ -300,20 +313,30 @@ Numbering is stable; use these IDs in tasks and reviews.
   and work without connectivity. Network access is limited to per-verse
   recitation (explicit play tap, never downloaded or cached) and, inside the
   §2.3 R&D carve-out only, first-use SDK registration plus an explicit "Prepare
-  Model" download that caches the SDK model on device. Neither happens at launch,
-  so startup and text reading stay network-independent; the recitation engine
-  cannot be set up for the first time without connectivity, but inference itself
-  runs locally on device once the model is prepared.
+  Model" download and an explicit Quran reference-pack download that cache the
+  SDK model and reference on device. None of this happens at launch, so startup
+  and text reading stay network-independent; the recitation engine cannot be set
+  up for the first time without connectivity, but inference itself runs locally
+  on device once the model is prepared.
 - **NFR-06 Privacy:** offline reading and search collect no analytics and no
   identifiers and make no network requests. The §2.3 recitation SDK adds a
-  `RECORD_AUDIO` manifest permission, a first-use network registration and an
-  on-device model cache; under the owner-selected "Quran Lab Option A", the
-  vendor's anonymous SDK telemetry is accepted. Sharing recitation audio for
-  improvement stays strictly opt-in: it is governed by the SDK's own per-learner
-  consent UI, and the app must never enable it by default, force it on, or add
-  its own audio-upload mechanism. Only the `__DEV__` harness (§2.3 / SCREEN_SPEC
-  §14) requests the `RECORD_AUDIO` runtime permission and captures audio, and
-  only after explicit taps; no production/shipping UI does either.
+  `RECORD_AUDIO` manifest permission, a first-use network registration and
+  on-device model and reference caches. Under the owner-selected "Quran Lab
+  Option A", the vendor's anonymous SDK telemetry is accepted: SDK 4.x sends
+  daily anonymous usage sums and histograms (never audio, text, names or device
+  identifiers), and vendor documentation states it is always on with no per-app
+  off switch. The SDK also carries a learner-consented recording-sharing
+  capability; per vendor documentation the learner decides, app code cannot turn
+  it on or off for one app, and developers never receive the recordings. This app
+  does not expose or invoke that capability: it ships no recording-contribution
+  screen, never calls the SDK's `sharing.ask()`, `sharing.setOn()` or
+  `sharing.feed()`, performs no learner-audio upload of its own, sends no learner
+  audio with the reference-pack fetch, and does no cloud-based learner-audio
+  processing. App
+  code must never force sharing on, pre-select a consent answer, or add its own
+  audio-upload mechanism. Only the `__DEV__` harness (§2.3 / SCREEN_SPEC §14)
+  requests the `RECORD_AUDIO` runtime permission and captures audio, and only
+  after explicit taps; no production/shipping UI does either.
 - **NFR-07 Maintainability:** feature-first structure, typed routes, tokens, no
   dead code, no `any`.
 - **NFR-08 Honesty:** every unimplemented capability is labelled in the UI, not
