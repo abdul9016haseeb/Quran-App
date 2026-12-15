@@ -96,16 +96,20 @@ deliberately narrow:
   bounded, single-slot copy of the whole-take heads retained after
   `stopListening()` (`TakeSnapshot.kt`). M1.1b adds explicit, user-triggered
   Quran reference-pack acquisition, cached-reference reuse and per-ayah unit
-  inspection. M1.2a adds `AyahTimingAligner`, a standalone pure-Kotlin
-  CTC/Viterbi aligner with JVM tests; it is not yet wired to snapshot data, so
-  nothing captured from a learner has been aligned, scored or judged. Nothing
+  inspection. M1.2a adds `AyahTimingAligner` (pure-Kotlin CTC/Viterbi
+  aligner), and M1.2b (`aa4a0a9`) connects retained `timing_log_probs`
+  snapshots from finished takes plus cached Quran reference units to the
+  aligner inside `TajweedSmokeHarness` via `TakeLifecycleCoordinator` and
+  `TakeSnapshotAligner` for explicit single-ayah diagnostic inspection. Nothing
   starts on launch; model download, reference-pack download, microphone capture
   and audio recording happen only after an explicit developer tap.
 - **Not in place:** any production/user-facing recitation screen or microphone
-  capture, alignment of captured take snapshots against a reference, a calibrated
-  recitation-decision engine, Tajweed scoring or feedback, any claim of recitation
-  accuracy, a production SDK key, Play signing-certificate registration, and iOS
-  (the module is Android-only).
+  capture, automatic Surah/Ayah detection, a calibrated recitation-decision
+  engine, Tajweed scoring or correctness feedback, any claim of recitation
+  accuracy or confirmed live-mic speech boundaries (SDK 4.1.2 does not expose
+  mic sample count and `c16_l64` `session.finish()` flushes chunk-boundary
+  padding and lookahead frames past recorded speech), a production SDK key, Play
+  signing-certificate registration, and iOS (the module is Android-only).
 - **Constraints:** Android 8.0 (API 26) is the minimum supported Android version
   because of the SDK. The SDK registers with its service over the network on
   first use and downloads/caches its model on device; the reference pack is a
@@ -127,13 +131,15 @@ deliberately narrow:
   its cancellation-classification fix are committed in `0551ced`/`30670ad`; M0
   (SDK 4.1.1 diagnostics and take snapshots) is committed in `86ac2a6` and
   device-validated on a physical Oppo A15s. M1.1a (SDK 4.1.2), M1.1b (reference
-  fetching and inspection) and M1.2a (pure-Kotlin aligner with JVM tests) are
-  committed in `0765abb`; M1.1b is accepted for private R&D. M1.2b (snapshot
-  alignment integration) and M2 (calibrated decision engine) are not started.
-  Device evidence, the separate Waydroid (LineageOS 20 / Android 13 / x86_64, SDK
-  4.1.0) regression run and the milestone limitations are recorded in
-  `docs/development/TESTING.md` §16–§22 and summarised in `PROJECT_STATE.md`
-  §3–§4. The Waydroid run is an emulated Android 13 runtime check and is not
+  fetching and inspection) and M1.2a (pure-Kotlin aligner with 15 JVM tests) are
+  committed in `0765abb`; M1.2b (snapshot alignment integration, lifecycle
+  hardening and Oppo CPH2179 Tests A–E validation) is committed in `aa4a0a9`
+  and owner accepted for private R&D. M1.3 (next planned milestone) and M2
+  (calibrated decision engine) are not started. Device evidence, the separate
+  Waydroid (LineageOS 20 / Android 13 / x86_64, SDK 4.1.0) regression run and
+  the milestone limitations are recorded in `docs/development/TESTING.md`
+  §16–§23 and summarised in `PROJECT_STATE.md` §3–§4. The Waydroid run is an
+  emulated Android 13 runtime check and is not
   evidence of physical-device, ARM, thermal or release-build readiness.
 
 ---

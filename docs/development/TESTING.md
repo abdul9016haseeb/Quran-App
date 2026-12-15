@@ -3,10 +3,12 @@
 **Last updated:** 15 December 2026
 **Applies to:** Phase 0 UI + Phase 1 offline Quran content + Android
 recitation-verification R&D (partial; M0 SDK 4.1.1 diagnostics, M1.1a SDK 4.1.2,
-M1.1b reference fetching, M1.2a offline aligner)
+M1.1b reference fetching, M1.2a offline aligner, M1.2b snapshot alignment in `aa4a0a9`)
 
-The only committed automated tests are the 15 JVM unit tests for
-`AyahTimingAligner` (M1.2a, §22); there is still no app-level test suite or CI
+The only committed automated tests are the 25 JVM unit tests in
+`modules/tajweed-engine/` (`AyahTimingAlignerTest` 15 in M1.2a §22,
+`TakeLifecycleCoordinatorTest` 4 and `TakeSnapshotAlignerTest` 6 in M1.2b §23);
+there is still no app-level test suite or CI
 (`K-08`). A 5/5 ad-hoc pure-logic check for the playback-state helpers was run
 for the reader/audio change (`7868558`) on 8 Dec 2026, but that harness is not in
 the repository. Two further ad-hoc harnesses for the settings-persistence schema
@@ -1183,3 +1185,34 @@ execution time and thermal behaviour remain unmeasured.
 - On-device execution time, memory and stability on CPH2179.
 - Alignment against real captured `timing_log_probs` or any real recitation.
 - Accuracy of word boundaries against human-annotated timings.
+
+---
+
+## 23. M1.2b — Real audio snapshot integration, lifecycle hardening and Oppo validation (15 December 2026)
+
+- **Code baseline:** `aa4a0a9` (`feat(android): complete M1.2b audio snapshot alignment`) on `feature/quran-audio-ai-transcription`.
+- **Owner status:** Owner accepted for Android-only private R&D (`workflow` §9.2); **M1.3** is next planned milestone and not started.
+
+### Automated checks run at `aa4a0a9` code state
+
+| Check | Result |
+|---|---|
+| `npm run verify && git diff --check` | Passed (exit `0`; `tsc --noEmit` + `eslint .`) |
+| `:tajweed-engine:compileDebugKotlin :tajweed-engine:testDebugUnitTest --rerun-tasks :app:assembleDebug` | Passed (`BUILD SUCCESSFUL`, `256` tasks) |
+| JVM unit suite (`modules/tajweed-engine/`) | `25/25` passed (`0` skipped/failed): `AyahTimingAlignerTest` `15/15` (`0.381s`), `TakeLifecycleCoordinatorTest` `4/4` (`0.47s`, incl. 300-iter concurrent stop/`SOURCE_END` race and store invalidation), `TakeSnapshotAlignerTest` `6/6` (`0.025s`) |
+
+### Oppo A15s (`CPH2179`, Android 10 / API 29, `arm64-v8a`) validation (Tests A–E)
+
+| Check | Result | Observed metrics / notes |
+|---|---|---|
+| **Test A** — Sample clips (`1:1`) | Pass | `Husary_001001` (`SOURCE_END`): `audio=5120ms`, `model=5760ms`, `lastTokEnd=4600ms`, `lastWordEnd=4680ms`, `inAudio=true`, word unit counts `[5,4,7,5]`, `score=-18.70`. `Saood_001001` (`SOURCE_END`): `audio=2721ms`, `model=3520ms`, `lastTokEnd=2640ms`, `lastWordEnd=2720ms`, `inAudio=true`, `[5,4,7,5]`, `score=-28.51`. |
+| **Test B** — Live mic manual `Stop` (`takeId=3`, `1:1`) | Pass | `reason=FINISHED`, `settled=21`, retained snapshot `496x38@20ms`; `AudioFlinger` recorded `9,220 ms` (`442,560 frames @ 48 kHz`), `model=9920ms`, `audio=unknown(mic)`, `w0..w3` `1700..9760 ms` (`+540 ms` past `9,220 ms` from `c16_l64` lookahead/padding flush); `AudioRecord` released (`No active record clients`). |
+| **Test C** — Invalid ayah (`1:8`) & recovery | Pass | Rejected cleanly (`invalid_argument`), `0` `onEngineError`; valid `1:1` realignment (`takeId=2`) succeeded afterward. |
+| **Test D** — Stop vs `SOURCE_END` race (`Saood_001001`) | Pass | `takeId=6` finalized once (`reason=SOURCE_END`, `Take Completed Events: 1`, `Errors: 0`); competing `stopListening()` returned `NO_ACTIVE_SESSION`; snapshot retained and aligned `1:1` (`native=0.66ms`). |
+| **Test E1 / E2** — `CANCELLED` & `BACKGROUND` (`takeId=7`, `takeId=8`) | Pass | Each emitted `1` `onTakeCompleted` and `0` `onEngineError`, discarded snapshot (`Snapshot: none`), released `AudioRecord` and did not auto-restart on foreground return. |
+
+### Timing semantics & limitations recorded at acceptance
+
+- **`audioDurationMs` vs `modelDurationMs`:** sample clips report exact `TajweedClip.durationMs` (`audioDurationMs`), whereas live-mic takes report `audioDurationMs: null` (`audio=unknown(mic)`) because SDK 4.1.2 does not publicly expose the captured sample count. `modelDurationMs` is `timing_log_probs` frame count × `20 ms`. `lastTokenMs` is a separate diagnostic metric from `durationMs`, and timestamps are never clamped.
+- **`c16_l64` lookahead flush:** `session.finish()` flushes chunk-boundary padding plus ~`640 ms` lookahead context, causing `modelDurationMs` and trailing live-mic Viterbi word bounds (e.g., `9760 ms` vs `9220 ms` `AudioFlinger` capture) to exceed actual recorded speech; diagnostic word timings must not be treated as confirmed actual speech bounds when audio duration is unknown.
+- **Scope note:** alignment scores and spans are diagnostic only — not Tajweed correctness scores, automatic Surah/Ayah detection or human-annotated timing ground truth.

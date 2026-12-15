@@ -542,8 +542,14 @@ Not a route and not part of the shipped UI.
      reference variant names); Surah/Ayah inputs with a mapping check against the
      flattened ayah record; actions Download Quran Reference Pack, Ref Info,
      Inspect Reference Ayah, and presets 1:1, 1:2, 112:1, 2:255 and 2:282.
-  7. Last-error and `diagnose()` cards when present.
-  8. Event log (30 most recent entries, also mirrored to `console.log` as
+  7. **Snapshot Ayah Alignment (M1.2b)** card — aligns retained `timing_log_probs`
+     from the latest finished `SOURCE_END`/`SILENCE`/`LIMIT`/`FINISHED` take
+     against the cached Quran reference for the entered Surah/Ayah; displays audio
+     vs model duration (`audioDurationMs` / `modelDurationMs`), word spans, path
+     score and `inAudio` check (explicitly `n/a` for live microphone takes where
+     SDK 4.1.2 does not expose exact capture sample count).
+  8. Last-error and `diagnose()` cards when present.
+  9. Event log (30 most recent entries, also mirrored to `console.log` as
      `[TajweedSmoke] ...`).
 
 ### Behaviour and constraints
@@ -566,18 +572,21 @@ Not a route and not part of the shipped UI.
   availability (it never downloads a pack; downloading belongs to the Reference
   Pack card), one ayah's reference-record counts, and the last finished take's
   retained-head shapes and byte sizes; its Ref Info, Ref 1:1 / 112:1, Snapshot and
-  Release Snapshot actions run only on developer taps. Cancel, background or
-  self-ended takes produce no snapshot. These are diagnostics: nothing is aligned,
-  scored or judged.
+  Release Snapshot actions run only on developer taps. Cancel or background
+  interruptions produce no snapshot; valid completions (`FINISHED`, `SOURCE_END`,
+  `SILENCE`, `LIMIT`) retain the take snapshot for M1.2b alignment diagnostics,
+  still without Tajweed correctness scoring.
 - Reference fetching and listening are mutually exclusive: a fetch is refused
   while a take is active, and Start Mic, Mic (2s Silence), Run Sample Clip and the
   download action are disabled while a fetch runs. Invalid surah/ayah input is
   rejected with a typed error and no crash.
-- This is developer tooling, not a feature: no user-facing recitation, snapshot
-  alignment or Tajweed feedback exists yet. The M1.2a aligner is an offline
-  library function with no harness control.
-- **[NOT IMPLEMENTED]** Production microphone capture, snapshot/reference
-  alignment integration, a calibrated recitation-decision engine, calibrated
-  feedback and any production recitation-verification screen. Stage-3
-  live-microphone results are recorded in `TESTING.md` §17 (Stage 2 sample-clip
-  results in §16), not here.
+- This is developer tooling, not a feature: no user-facing recitation,
+  automated Surah/Ayah identification or Tajweed scoring exists yet. M1.2b
+  (`aa4a0a9`) wires diagnostic snapshot-to-ayah Viterbi alignment in the harness
+  for explicitly selected ayahs only.
+- **[NOT IMPLEMENTED]** Production microphone capture, a calibrated
+  recitation-decision engine, calibrated Tajweed feedback, automatic verse
+  detection and any production recitation-verification screen. Live-microphone
+  M0 results are recorded in `TESTING.md` §17, M1.2b snapshot alignment results
+  (including the `c16_l64` lookahead-tail and `audio=unknown(mic)` timing
+  caveats) in `TESTING.md` §23, and Stage 2 sample-clip results in §16.
