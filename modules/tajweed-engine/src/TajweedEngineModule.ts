@@ -7,6 +7,7 @@ import type {
   TajweedEngineModuleEvents,
   TajweedEngineStatus,
   TajweedReferenceAyahInfo,
+  TajweedReferenceFetchResult,
   TajweedReferenceInfo,
   TajweedStopListeningResult,
   TajweedTakeSnapshotInfo,
@@ -17,9 +18,11 @@ export declare class NativeTajweedEngineModule extends NativeModule<TajweedEngin
   getStatusAsync(): Promise<TajweedEngineStatus>;
   diagnoseAsync(): Promise<Record<string, unknown>>;
   getReferenceInfoAsync(): Promise<TajweedReferenceInfo>;
+  fetchReferencePackAsync(): Promise<TajweedReferenceFetchResult>;
   inspectReferenceAyahAsync(options: {
     surah: number;
     ayah: number;
+    includeUnits?: boolean;
   }): Promise<TajweedReferenceAyahInfo>;
   getTakeSnapshotInfoAsync(): Promise<TajweedTakeSnapshotInfo | null>;
   releaseTakeSnapshotAsync(options?: {

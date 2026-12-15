@@ -51,6 +51,7 @@ export interface TajweedEngineStatus {
   tokens?: TajweedTokensInfo | null;
   calibration?: TajweedCalibrationInfo | null;
   referenceDownloaded?: boolean;
+  referenceFetchInProgress?: boolean;
   snapshotRetainedBytes?: number | null;
   sampleClips: TajweedSampleClipInfo[];
   progressDoneBytes?: number | null;
@@ -104,12 +105,13 @@ export interface TajweedReferenceInfo {
   readError: string | null;
 }
 
-/** Counts of one ayah's reference record. Deliberately no unit arrays: matrices stay in native code. */
+/** Counts of one ayah's reference record. Unit arrays are only included when the caller opts in with `includeUnits`. */
 export interface TajweedReferenceAyahInfo {
   surah: number;
   ayah: number;
   unitCount: number;
   wordCount: number;
+  units?: number[];
   words: {
     index: number;
     offset: number;
@@ -118,9 +120,21 @@ export interface TajweedReferenceAyahInfo {
     flagCount: number;
     maddCount: number;
     formCount: number;
+    units?: number[];
   }[];
   crossAyahPreviousForms: number;
   crossAyahNextForms: number;
+}
+
+/** Outcome of an explicit `model.reference.fetch()`. No progress percentage exists in the SDK, so none is invented. */
+export interface TajweedReferenceFetchResult {
+  status: 'downloaded' | 'already_downloaded';
+  downloaded: boolean;
+  alreadyDownloaded: boolean;
+  message: string;
+  durationMs: number;
+  /** Reference variant names inside the pack (e.g. recitation-form annotations); not surahs. */
+  referenceNames: string[] | null;
 }
 
 /** One retained whole-take head, described by shape only. Values never cross the bridge. */

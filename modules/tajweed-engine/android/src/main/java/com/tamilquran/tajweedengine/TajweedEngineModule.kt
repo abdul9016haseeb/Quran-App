@@ -7,6 +7,7 @@ import ai.quranlab.tajweedformer.TajweedError
 import ai.quranlab.tajweedformer.TajweedEvent
 import ai.quranlab.tajweedformer.TajweedHeads
 import ai.quranlab.tajweedformer.TajweedModel
+import ai.quranlab.tajweedformer.TajweedReference
 import ai.quranlab.tajweedformer.TajweedSession
 import ai.quranlab.tajweedformer.TajweedSessionOptions
 import ai.quranlab.tajweedformer.TajweedToken
@@ -55,6 +56,7 @@ private object TajweedProcessRuntime {
   @Volatile var activeSessionToken: Long = 0L
   @Volatile var activeSessionContext: String? = null
   @Volatile var activeSampleAudio: Boolean = false
+  @Volatile var referenceFetchInProgress: Boolean = false
   @Volatile var activeCompletionSent: AtomicBoolean = AtomicBoolean(false)
   @Volatile var activeLatestText: String = ""
   @Volatile var activeLatestSettled: Int = 0
@@ -208,8 +210,35 @@ class TajweedEngineModule : Module() {
     }
 
     /**
-     * M0 diagnostics: the shape of one ayah's reference record (counts only, no unit arrays over the bridge). It reads
-     * a pack that is already stored and never fetches one.
+     * M1.1b: explicit, user-triggered reference-pack acquisition. Never called automatically by prepare, startup or
+     * harness mounting. The SDK verifies the pack's SHA-256 against its signed configuration and caches it on-device;
+     * only one fetch runs at a time and no fetch is allowed while a microphone session is active.
+     */
+    AsyncFunction("fetchReferencePackAsync") { promise: Promise ->
+      moduleScope.launch {
+        try {
+          val result = fetchReferencePackInternal()
+          emitEngineState()
+          promise.resolve(result)
+        } catch (err: CancellationException) {
+          TajweedProcessRuntime.referenceFetchInProgress = false
+          promise.reject("reference_fetch_cancelled", "Reference pack fetch cancelled.", err)
+        } catch (err: Throwable) {
+          handleOperationFailure(
+            promise = promise,
+            err = err,
+            fallbackCode = "reference_fetch_failed",
+            updateEngineStateToError = false,
+          )
+          emitEngineState()
+        }
+      }
+    }
+
+    /**
+     * M0 diagnostics: the shape of one ayah's reference record. Counts by default; `includeUnits` adds the expected
+     * unit ids and each word's units for development verification. It reads a pack that is already stored and never
+     * fetches one.
      */
     AsyncFunction("inspectReferenceAyahAsync") { options: Map<String, Any?>?, promise: Promise ->
       moduleScope.launch {
@@ -219,6 +248,15 @@ class TajweedEngineModule : Module() {
           promise.reject("invalid_arguments", "surah and ayah are required", null)
           return@launch
         }
+        if (surah !in 1..114) {
+          promise.reject("invalid_arguments", "surah must be between 1 and 114 (got $surah)", null)
+          return@launch
+        }
+        if (ayah < 1) {
+          promise.reject("invalid_arguments", "ayah must be at least 1 (got $ayah)", null)
+          return@launch
+        }
+        val includeUnits = options?.get("includeUnits") == true
         val model = TajweedProcessRuntime.model
         if (model == null) {
           promise.reject("model_not_ready", "Prepare the model first.", null)
@@ -234,29 +272,42 @@ class TajweedEngineModule : Module() {
           return@launch
         }
         try {
+          // The SDK validates surah/ayah bounds (`Quran.check`) before reading, so an out-of-range ayah is a
+          // TajweedError with the SDK's own ayah table, not a guessed count.
           val units = reference.units(surah, ayah)
           val words = reference.words(surah, ayah)
           val crossAyah = reference.crossAyah(surah, ayah)
-          promise.resolve(
-            mapOf(
-              "surah" to surah,
-              "ayah" to ayah,
-              "unitCount" to units.size,
-              "wordCount" to words.size,
-              "words" to words.map { word ->
-                mapOf(
-                  "index" to word.index,
-                  "offset" to word.offset,
-                  "unitCount" to word.units.size,
-                  "stoppableAfter" to word.stoppableAfter,
-                  "flagCount" to word.flags.size,
-                  "maddCount" to word.madd.size,
-                  "formCount" to word.forms.size,
-                )
-              },
-              "crossAyahPreviousForms" to crossAyah.previous.size,
-              "crossAyahNextForms" to crossAyah.next.size,
-            ),
+          val result = HashMap<String, Any?>()
+          result["surah"] = surah
+          result["ayah"] = ayah
+          result["unitCount"] = units.size
+          result["wordCount"] = words.size
+          if (includeUnits) {
+            result["units"] = units.toList()
+          }
+          result["words"] = words.map { word ->
+            val wordMap = HashMap<String, Any?>()
+            wordMap["index"] = word.index
+            wordMap["offset"] = word.offset
+            wordMap["unitCount"] = word.units.size
+            wordMap["stoppableAfter"] = word.stoppableAfter
+            wordMap["flagCount"] = word.flags.size
+            wordMap["maddCount"] = word.madd.size
+            wordMap["formCount"] = word.forms.size
+            if (includeUnits) {
+              wordMap["units"] = word.units.toList()
+            }
+            wordMap
+          }
+          result["crossAyahPreviousForms"] = crossAyah.previous.size
+          result["crossAyahNextForms"] = crossAyah.next.size
+          promise.resolve(result)
+        } catch (err: TajweedError) {
+          val mapped = mapTajweedError(err)
+          promise.reject(
+            (mapped["code"] as? String) ?: "reference_read_failed",
+            (mapped["message"] as? String) ?: "Reference read failed",
+            err,
           )
         } catch (err: Throwable) {
           promise.reject("reference_read_failed", err.message ?: "Reference read failed", err)
@@ -486,6 +537,132 @@ class TajweedEngineModule : Module() {
     }
   }
 
+  private suspend fun fetchReferencePackInternal(): Map<String, Any?> {
+    // Serialize the active-session check and the in-progress flag with session start/stop, so a fetch can never
+    // overlap a microphone session (and a listen can never start while the pack is downloading).
+    TajweedProcessRuntime.sessionMutex.withLock {
+      if (TajweedProcessRuntime.referenceFetchInProgress) {
+        throw EngineOperationException(
+          mapOf(
+            "code" to "reference_fetch_in_progress",
+            "message" to "A Quran reference pack download is already running.",
+            "fix" to "Wait for the current download to finish.",
+            "docs" to "https://sdk.quranlab.ai/docs/engine",
+            "cause" to null,
+          ),
+        )
+      }
+      if (TajweedProcessRuntime.activeSession != null) {
+        throw EngineOperationException(
+          mapOf(
+            "code" to "session_open",
+            "message" to "A recognition session is active. Downloading the reference pack would interrupt it.",
+            "fix" to "Stop or cancel the active session, then press Download Quran Reference Pack.",
+            "docs" to "https://sdk.quranlab.ai/docs/engine",
+            "cause" to null,
+          ),
+        )
+      }
+      TajweedProcessRuntime.referenceFetchInProgress = true
+    }
+
+    try {
+      emitEngineState()
+      // Prepare and removeModels also hold engineMutex, so the model cannot be closed or replaced mid-fetch.
+      return TajweedProcessRuntime.engineMutex.withLock {
+        val model = TajweedProcessRuntime.model
+          ?: throw EngineOperationException(
+            mapOf(
+              "code" to "model_not_ready",
+              "message" to "TajweedFormer model is not ready. Call prepareModel() first.",
+              "fix" to "Prepare the model, then press Download Quran Reference Pack.",
+              "docs" to "https://sdk.quranlab.ai/docs/quickstart/android",
+              "cause" to null,
+            ),
+          )
+        val reference = model.reference
+          ?: throw EngineOperationException(
+            mapOf(
+              "code" to "reference_unavailable",
+              "message" to "This model build carries no reference data.",
+              "fix" to "Use a model build that includes Quran reference data.",
+              "docs" to "https://sdk.quranlab.ai/docs/engine",
+              "cause" to null,
+            ),
+          )
+
+        val alreadyDownloaded = try {
+          reference.isDownloaded
+        } catch (err: Throwable) {
+          throw EngineOperationException(
+            mapOf(
+              "code" to "reference_state_failed",
+              "message" to "Could not read the reference pack state: ${err.message ?: err.javaClass.simpleName}",
+              "fix" to "Retry, or re-prepare the model if the problem persists.",
+              "docs" to "https://sdk.quranlab.ai/docs/engine",
+              "cause" to null,
+            ),
+            err,
+          )
+        }
+
+        if (alreadyDownloaded) {
+          TajweedProcessRuntime.lastError = null
+          return@withLock mapOf(
+            "status" to "already_downloaded",
+            "downloaded" to true,
+            "alreadyDownloaded" to true,
+            "message" to "The Quran reference pack is already cached on this device.",
+            "durationMs" to 0L,
+            "referenceNames" to referenceNames(reference),
+          )
+        }
+
+        val startedAt = SystemClock.elapsedRealtime()
+        // The SDK verifies the pack's SHA-256 against its signed configuration before caching it. No learner audio
+        // is used or transmitted by this call.
+        reference.fetch()
+        val durationMs = SystemClock.elapsedRealtime() - startedAt
+
+        val downloaded = try {
+          reference.isDownloaded
+        } catch (_: Throwable) {
+          false
+        }
+        if (!downloaded) {
+          throw EngineOperationException(
+            mapOf(
+              "code" to "reference_fetch_incomplete",
+              "message" to "The reference download finished but no readable pack is cached on this device.",
+              "fix" to "Check free storage and network access, then press Download Quran Reference Pack again.",
+              "docs" to "https://sdk.quranlab.ai/docs/engine",
+              "cause" to null,
+            ),
+          )
+        }
+
+        TajweedProcessRuntime.lastError = null
+        mapOf(
+          "status" to "downloaded",
+          "downloaded" to true,
+          "alreadyDownloaded" to false,
+          "message" to "Quran reference pack downloaded and verified.",
+          "durationMs" to durationMs,
+          "referenceNames" to referenceNames(reference),
+        )
+      }
+    } finally {
+      TajweedProcessRuntime.referenceFetchInProgress = false
+    }
+  }
+
+  /** Names of the reference variants inside the pack (e.g. recitation-form annotations), not surahs. */
+  private fun referenceNames(reference: TajweedReference): List<String>? = try {
+    reference.names()
+  } catch (_: Throwable) {
+    null
+  }
+
   private suspend fun startListeningInternal(options: Map<String, Any?>?): Map<String, Any?> {
     val model = TajweedProcessRuntime.model
       ?: throw EngineOperationException(
@@ -499,6 +676,18 @@ class TajweedEngineModule : Module() {
       )
 
     return TajweedProcessRuntime.sessionMutex.withLock {
+      if (TajweedProcessRuntime.referenceFetchInProgress) {
+        throw EngineOperationException(
+          mapOf(
+            "code" to "reference_fetch_in_progress",
+            "message" to "A Quran reference pack download is in progress.",
+            "fix" to "Wait for the reference download to finish, then start recognition.",
+            "docs" to "https://sdk.quranlab.ai/docs/engine",
+            "cause" to null,
+          ),
+        )
+      }
+
       if (TajweedProcessRuntime.activeSession != null) {
         throw EngineOperationException(
           mapOf(
@@ -1047,6 +1236,7 @@ class TajweedEngineModule : Module() {
       "tokens" to tokensMap(model),
       "calibration" to calibrationMap(model),
       "referenceDownloaded" to referenceDownloaded(model),
+      "referenceFetchInProgress" to TajweedProcessRuntime.referenceFetchInProgress,
       "snapshotRetainedBytes" to TakeSnapshotStore.peek()?.byteCount,
       "sampleClips" to sampleClips,
       "progressDoneBytes" to progressDoneBytes,

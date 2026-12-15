@@ -10,6 +10,7 @@ import type {
   TajweedEngineStatus,
   TajweedRecognitionChunkEvent,
   TajweedReferenceAyahInfo,
+  TajweedReferenceFetchResult,
   TajweedReferenceInfo,
   TajweedStopListeningResult,
   TajweedTakeCompletedEvent,
@@ -45,11 +46,21 @@ export async function getReferenceInfo(): Promise<TajweedReferenceInfo> {
 }
 
 /**
- * Counts of one ayah's reference record. Native-only data is not bridged: no unit arrays, no thresholds are applied.
+ * Explicitly downloads the Quran reference pack (`model.reference.fetch()`). Never called automatically; the caller
+ * must be a user action. If the pack is already cached, the SDK state is reported without a second download.
+ */
+export async function fetchReferencePack(): Promise<TajweedReferenceFetchResult> {
+  return assertAndroidModule().fetchReferencePackAsync();
+}
+
+/**
+ * Counts of one ayah's reference record. `includeUnits` adds the expected unit ids and per-word units; otherwise the
+ * payload stays counts-only.
  */
 export async function inspectReferenceAyah(options: {
   surah: number;
   ayah: number;
+  includeUnits?: boolean;
 }): Promise<TajweedReferenceAyahInfo> {
   return assertAndroidModule().inspectReferenceAyahAsync(options);
 }

@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 
@@ -15,6 +17,7 @@ import {
   addTakeCompletedListener,
   cancelListening,
   diagnose,
+  fetchReferencePack,
   getReferenceInfo,
   getStatus,
   getTakeSnapshotInfo,
@@ -28,6 +31,7 @@ import {
   type TajweedEngineStatus,
   type TajweedRecognitionChunkEvent,
   type TajweedReferenceAyahInfo,
+  type TajweedReferenceFetchResult,
   type TajweedReferenceInfo,
   type TajweedTakeCompletedEvent,
   type TajweedTakeSnapshotInfo,
@@ -93,11 +97,24 @@ function TajweedSmokeHarnessInner() {
   );
   const [referenceAyahInfo, setReferenceAyahInfo] =
     useState<TajweedReferenceAyahInfo | null>(null);
+  const [referenceFetchBusy, setReferenceFetchBusy] = useState(false);
+  const [referenceFetchResult, setReferenceFetchResult] =
+    useState<TajweedReferenceFetchResult | null>(null);
+  const [referenceFetchError, setReferenceFetchError] = useState<string | null>(
+    null,
+  );
+  const [referenceSurahInput, setReferenceSurahInput] = useState('1');
+  const [referenceAyahInput, setReferenceAyahInput] = useState('1');
+  const [referenceInspectBusy, setReferenceInspectBusy] = useState(false);
+  const [referenceInspectError, setReferenceInspectError] = useState<
+    string | null
+  >(null);
   const [snapshotInfo, setSnapshotInfo] =
     useState<TajweedTakeSnapshotInfo | null>(null);
   const mountedRef = useRef(true);
   const sessionStartMsRef = useRef<number | null>(null);
   const lastChunkArrivalMsRef = useRef<number | null>(null);
+  const referenceFetchInFlightRef = useRef(false);
 
   const pushLog = (line: string) => {
     console.log(`[TajweedSmoke] ${line}`);
@@ -298,25 +315,186 @@ function TajweedSmokeHarnessInner() {
     }
   };
 
-  const handleInspectReferenceAyah = async () => {
-    for (const [surah, ayah] of [
-      [1, 1],
-      [112, 1],
-    ] as const) {
+  const formatReferenceAyahSummary = (
+    info: TajweedReferenceAyahInfo,
+  ): string => {
+    const unitsPreview = info.units
+      ? `${info.units.slice(0, 24).join(',')}${info.units.length > 24 ? ',…' : ''}`
+      : '-';
+    const wordPreview =
+      info.words
+        .slice(0, 8)
+        .map(
+          (w) =>
+            `#${w.index}@${w.offset}+${w.unitCount}${
+              w.units ? `[${w.units.join(',')}]` : ''
+            }`,
+        )
+        .join(' ') +
+      (info.words.length > 8 ? ` …+${info.words.length - 8}` : '');
+
+    let mapping = 'not checked (units not included)';
+    if (info.units) {
+      const problems: string[] = [];
+      let previousEnd = 0;
+      if (info.words.length > 0 && info.words[0]!.offset !== 0) {
+        problems.push('first offset != 0');
+      }
+      for (const word of info.words) {
+        const slice = info.units.slice(word.offset, word.offset + word.unitCount);
+        const wordUnits = word.units ?? [];
+        if (
+          word.offset < 0 ||
+          word.offset + word.unitCount > info.units.length
+        ) {
+          problems.push(`#${word.index}:range`);
+          continue;
+        }
+        if (word.offset < previousEnd) {
+          problems.push(`#${word.index}:overlap`);
+        }
+        previousEnd = word.offset + word.unitCount;
+        if (
+          slice.length !== wordUnits.length ||
+          slice.some((unit, i) => unit !== wordUnits[i])
+        ) {
+          problems.push(`#${word.index}:units`);
+        }
+      }
+      const totalWordUnits = info.words.reduce((sum, w) => sum + w.unitCount, 0);
+      // The flattened ayah record carries one separator unit between words; those units are not part of any word.
+      const separatorUnits = info.unitCount - totalWordUnits;
+      const covered = new Array<boolean>(info.units.length).fill(false);
+      for (const word of info.words) {
+        for (let i = word.offset; i < word.offset + word.unitCount; i += 1) {
+          covered[i] = true;
+        }
+      }
+      const separatorValues = info.units.filter((_, index) => !covered[index]);
+      const separatorSummary =
+        separatorValues.length > 0 &&
+        separatorValues.every((unit) => unit === 1)
+          ? `${separatorUnits} separator units (all wordBar=1)`
+          : `${separatorUnits} separator units${
+              separatorValues.length > 0
+                ? ` [${separatorValues.slice(0, 8).join(',')}${
+                    separatorValues.length > 8 ? ',…' : ''
+                  }]`
+                : ''
+            }`;
+      if (separatorUnits < 0) {
+        problems.push('word units exceed ayah units');
+      }
+      if (info.words.length > 0 && previousEnd !== info.unitCount) {
+        problems.push(`last end ${previousEnd}!=${info.unitCount}`);
+      }
+      mapping =
+        problems.length === 0
+          ? `OK (${info.wordCount} words, ${separatorSummary})`
+          : `MISMATCH [${problems.slice(0, 6).join(', ')}${
+              problems.length > 6 ? ',…' : ''
+            }]`;
+    }
+
+    return `units=${info.unitCount} words=${info.wordCount} unitIds=[${unitsPreview}] words=${wordPreview || '-'} mapping=${mapping} crossAyah=${info.crossAyahPreviousForms}/${info.crossAyahNextForms}`;
+  };
+
+  const handleFetchReferencePack = async () => {
+    if (referenceFetchInFlightRef.current) {
+      pushLog('fetchReferencePack() ignored: a fetch is already running.');
+      return;
+    }
+    referenceFetchInFlightRef.current = true;
+    setReferenceFetchBusy(true);
+    setReferenceFetchError(null);
+    setLastError(null);
+    const t0 = Date.now();
+    pushLog('fetchReferencePack() requested by explicit user action...');
+    try {
+      const result = await fetchReferencePack();
+      const elapsed = Date.now() - t0;
+      if (!mountedRef.current) return;
+      setReferenceFetchResult(result);
+      pushLog(
+        `fetchReferencePack() resolved in ${elapsed}ms: status=${result.status} downloaded=${String(result.downloaded)} already=${String(result.alreadyDownloaded)} sdk=${result.durationMs}ms refs=[${result.referenceNames?.join(', ') ?? '-'}] msg="${result.message}"`,
+      );
+    } catch (err: unknown) {
+      const elapsed = Date.now() - t0;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (mountedRef.current) {
+        setReferenceFetchError(msg);
+      }
+      pushLog(`fetchReferencePack() rejected after ${elapsed}ms: ${msg}`);
+    } finally {
+      referenceFetchInFlightRef.current = false;
+      if (mountedRef.current) setReferenceFetchBusy(false);
+      // Re-read the SDK's actual state, whether the fetch succeeded or failed.
       try {
-        const info = await inspectReferenceAyah({ surah, ayah });
-        if (mountedRef.current) setReferenceAyahInfo(info);
-        pushLog(
-          `reference ${surah}:${ayah}: units=${info.unitCount} words=${info.wordCount} wordUnits=[${info.words
-            .map((w) => w.unitCount)
-            .join(',')}] stoppable=[${info.words
-            .map((w) => (w.stoppableAfter ? '1' : '0'))
-            .join('')}] crossAyah(prev/next)=${info.crossAyahPreviousForms}/${info.crossAyahNextForms}`,
-        );
+        const info = await getReferenceInfo();
+        if (mountedRef.current) setReferenceInfo(info);
       } catch (err: unknown) {
-        pushLog(`inspectReferenceAyah ${surah}:${ayah} failed: ${String(err)}`);
+        pushLog(`getReferenceInfo() after fetch failed: ${String(err)}`);
+      }
+      try {
+        const next = await getStatus();
+        if (mountedRef.current) setStatus(next);
+      } catch (err: unknown) {
+        pushLog(`getStatus() after fetch failed: ${String(err)}`);
       }
     }
+  };
+
+  const inspectAyah = async (surah: number, ayah: number, source: string) => {
+    setReferenceInspectBusy(true);
+    setReferenceInspectError(null);
+    pushLog(`inspectReferenceAyah ${surah}:${ayah} requested (${source})`);
+    const t0 = Date.now();
+    try {
+      const info = await inspectReferenceAyah({
+        surah,
+        ayah,
+        includeUnits: true,
+      });
+      if (!mountedRef.current) return;
+      setReferenceAyahInfo(info);
+      pushLog(
+        `inspectReferenceAyah ${surah}:${ayah} resolved in ${Date.now() - t0}ms: ${formatReferenceAyahSummary(info)}`,
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (mountedRef.current) {
+        setReferenceInspectError(`${surah}:${ayah} -> ${msg}`);
+      }
+      pushLog(
+        `inspectReferenceAyah ${surah}:${ayah} rejected after ${Date.now() - t0}ms: ${msg}`,
+      );
+    } finally {
+      if (mountedRef.current) setReferenceInspectBusy(false);
+    }
+  };
+
+  const handleInspectReferenceAyah = async () => {
+    await inspectAyah(1, 1, 'quick 1:1');
+    await inspectAyah(112, 1, 'quick 112:1');
+  };
+
+  const handleInspectFromInputs = async () => {
+    const surahText = referenceSurahInput.trim();
+    const ayahText = referenceAyahInput.trim();
+    const surah = Number(surahText);
+    const ayah = Number(ayahText);
+    if (
+      surahText === '' ||
+      ayahText === '' ||
+      !Number.isInteger(surah) ||
+      !Number.isInteger(ayah)
+    ) {
+      const msg = `inspect inputs invalid: surah="${referenceSurahInput}" ayah="${referenceAyahInput}"`;
+      setReferenceInspectError(msg);
+      pushLog(msg);
+      return;
+    }
+    await inspectAyah(surah, ayah, 'inputs');
   };
 
   const handleReleaseSnapshot = async () => {
@@ -421,6 +599,9 @@ function TajweedSmokeHarnessInner() {
       pushLog(`cancelListening() failed: ${String(err)}`);
     }
   };
+
+  const isReferenceFetching =
+    referenceFetchBusy || Boolean(status?.referenceFetchInProgress);
 
   return (
     <>
@@ -581,6 +762,166 @@ function TajweedSmokeHarnessInner() {
               ]}
             >
               <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                Quran Reference Pack (explicit download)
+              </Text>
+              <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
+                Available: {String(referenceInfo?.available ?? false)} ·
+                Downloaded:{' '}
+                {String(
+                  referenceInfo?.isDownloaded ??
+                    status?.referenceDownloaded ??
+                    false,
+                )}{' '}
+                · Cached:{' '}
+                {String(
+                  Boolean(
+                    referenceFetchResult?.alreadyDownloaded ??
+                      referenceInfo?.isDownloaded ??
+                      status?.referenceDownloaded,
+                  ),
+                )}{' '}
+                · Fetching: {String(isReferenceFetching)}
+                {'\n'}Last fetch:{' '}
+                {referenceFetchResult
+                  ? `${referenceFetchResult.status} · sdk=${referenceFetchResult.durationMs}ms · refs=[${referenceFetchResult.referenceNames?.join(', ') ?? '-'}] · ${referenceFetchResult.message}`
+                  : 'none this session'}
+                {referenceFetchError
+                  ? `\nFetch error: ${referenceFetchError}`
+                  : ''}
+                {'\n'}Ayah:{' '}
+                {referenceAyahInfo
+                  ? `${referenceAyahInfo.surah}:${referenceAyahInfo.ayah} · ${formatReferenceAyahSummary(referenceAyahInfo)}`
+                  : '-'}
+                {referenceInspectError
+                  ? `\nInspect error: ${referenceInspectError}`
+                  : ''}
+              </Text>
+              {isReferenceFetching ? (
+                <View style={styles.inputRow}>
+                  <ActivityIndicator size="small" color={theme.colors.primary} />
+                  <Text
+                    style={[styles.mono, { color: theme.colors.textSecondary }]}
+                  >
+                    Downloading & verifying Quran reference pack (no audio
+                    sent)...
+                  </Text>
+                </View>
+              ) : null}
+              <View style={styles.btnRow}>
+                <ActionButton
+                  disabled={
+                    isReferenceFetching ||
+                    busy ||
+                    !status?.modelReady ||
+                    Boolean(status?.isListening)
+                  }
+                  label="Download Quran Reference Pack"
+                  onPress={handleFetchReferencePack}
+                  primary
+                />
+                <ActionButton
+                  disabled={referenceFetchBusy || busy}
+                  label="Ref Info"
+                  onPress={handleReferenceInfo}
+                />
+              </View>
+              <View style={styles.inputRow}>
+                <Text style={[styles.inputLabel, { color: theme.colors.text }]}>
+                  Surah
+                </Text>
+                <TextInput
+                  accessibilityLabel="Reference surah number"
+                  keyboardType="number-pad"
+                  value={referenceSurahInput}
+                  onChangeText={setReferenceSurahInput}
+                  style={[
+                    styles.input,
+                    {
+                      color: theme.colors.text,
+                      borderColor: theme.colors.border,
+                      backgroundColor: theme.colors.surfaceMuted,
+                    },
+                  ]}
+                />
+                <Text style={[styles.inputLabel, { color: theme.colors.text }]}>
+                  Ayah
+                </Text>
+                <TextInput
+                  accessibilityLabel="Reference ayah number"
+                  keyboardType="number-pad"
+                  value={referenceAyahInput}
+                  onChangeText={setReferenceAyahInput}
+                  style={[
+                    styles.input,
+                    {
+                      color: theme.colors.text,
+                      borderColor: theme.colors.border,
+                      backgroundColor: theme.colors.surfaceMuted,
+                    },
+                  ]}
+                />
+              </View>
+              <View style={styles.btnRow}>
+                <ActionButton
+                  disabled={
+                    referenceInspectBusy ||
+                    busy ||
+                    !status?.modelReady ||
+                    !(
+                      referenceInfo?.isDownloaded ??
+                      status?.referenceDownloaded ??
+                      false
+                    )
+                  }
+                  label="Inspect Reference Ayah"
+                  onPress={handleInspectFromInputs}
+                  primary
+                />
+              </View>
+              <View style={styles.btnRow}>
+                {(
+                  [
+                    [1, 1],
+                    [1, 2],
+                    [112, 1],
+                    [2, 255],
+                    [2, 282],
+                  ] as const
+                ).map(([surah, ayah]) => (
+                  <Pressable
+                    key={`${surah}:${ayah}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Inspect reference ${surah}:${ayah}`}
+                    disabled={referenceInspectBusy || busy}
+                    onPress={() => inspectAyah(surah, ayah, 'preset')}
+                    style={[
+                      styles.clipPill,
+                      {
+                        backgroundColor: theme.colors.surfaceMuted,
+                        borderColor: theme.colors.border,
+                        borderRadius: theme.radii.sm,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: theme.colors.text, fontSize: 12 }}>
+                      {surah}:{ayah}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  borderRadius: theme.radii.md,
+                },
+              ]}
+            >
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
                 M0 Metadata & Take Snapshot (diagnostics only)
               </Text>
               <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
@@ -650,7 +991,10 @@ function TajweedSmokeHarnessInner() {
               <View style={styles.btnRow}>
                 <ActionButton
                   disabled={
-                    busy || !status?.modelReady || Boolean(status?.isListening)
+                    busy ||
+                    !status?.modelReady ||
+                    Boolean(status?.isListening) ||
+                    isReferenceFetching
                   }
                   label="Start Mic"
                   onPress={() => handleStartMic()}
@@ -658,7 +1002,10 @@ function TajweedSmokeHarnessInner() {
                 />
                 <ActionButton
                   disabled={
-                    busy || !status?.modelReady || Boolean(status?.isListening)
+                    busy ||
+                    !status?.modelReady ||
+                    Boolean(status?.isListening) ||
+                    isReferenceFetching
                   }
                   label="Mic (2s Silence)"
                   onPress={() => handleStartMic(2000)}
@@ -732,7 +1079,12 @@ function TajweedSmokeHarnessInner() {
 
               <View style={styles.btnRow}>
                 <ActionButton
-                  disabled={busy || !status?.modelReady || !selectedClip}
+                  disabled={
+                    busy ||
+                    !status?.modelReady ||
+                    !selectedClip ||
+                    isReferenceFetching
+                  }
                   label="Run Sample Clip"
                   onPress={handleRunSampleClip}
                   primary
@@ -974,5 +1326,24 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 10,
     paddingVertical: 8,
+  },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  inputLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  input: {
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    minWidth: 56,
+    minHeight: 36,
+    fontSize: 12,
   },
 });
