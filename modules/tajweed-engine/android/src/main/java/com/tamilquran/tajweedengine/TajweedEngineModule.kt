@@ -19,14 +19,12 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 private enum class EngineLifecycleState(val wireName: String) {
@@ -42,59 +40,42 @@ private class EngineOperationException(
   cause: Throwable? = null,
 ) : Exception(errorMap["message"] as? String ?: "engine_error", cause)
 
+private fun isTajweedCancellationError(err: Throwable): Boolean =
+  err is CancellationException || (err is TajweedError && err.code == "cancelled")
+
+private fun buildNotFinishedSnapshotReport(reason: String): Map<String, Any?> = mapOf(
+  "retained" to false,
+  "reason" to reason,
+  "bytes" to 0L,
+  "copyDurationMs" to 0L,
+  "frameCount" to 0,
+  "heads" to emptyList<Map<String, Any?>>(),
+  "missingHeads" to emptyList<String>(),
+)
+
 private object TajweedProcessRuntime {
   val engineMutex = Mutex()
-  val sessionMutex = Mutex()
   val sessionCounter = AtomicLong(0L)
+  val coordinator = TakeLifecycleCoordinator<TajweedSession, TajweedHeads, TajweedBackend>(
+    sessionMutex = Mutex(),
+    notFinishedSnapshotReport = ::buildNotFinishedSnapshotReport,
+    isCancellationError = ::isTajweedCancellationError,
+  )
+
+  val sessionMutex: Mutex
+    get() = coordinator.sessionMutex
 
   @Volatile var client: TajweedClient? = null
   @Volatile var model: TajweedModel? = null
   @Volatile var state: EngineLifecycleState = EngineLifecycleState.NOT_INITIALIZED
   @Volatile var lastError: Map<String, Any?>? = null
-
-  @Volatile var activeSession: TajweedSession? = null
-  @Volatile var activeSessionToken: Long = 0L
-  @Volatile var activeSessionContext: String? = null
-  @Volatile var activeSampleAudio: Boolean = false
   @Volatile var referenceFetchInProgress: Boolean = false
-  @Volatile var activeCompletionSent: AtomicBoolean = AtomicBoolean(false)
-  @Volatile var activeLatestText: String = ""
-  @Volatile var activeLatestSettled: Int = 0
-  @Volatile var activeLatestEndMs: Long = 0L
-  val activeJobs = mutableListOf<Job>()
-
-  private const val MAX_EXPECTED_CANCELLATIONS = 8
-  private val expectedCancellations = LinkedHashMap<Long, ExpectedCancellation>()
-
-  fun markExpectedCancellation(
-    token: Long,
-    reason: String,
-    finalText: String,
-    settledCount: Int,
-    durationMs: Long,
-    backend: TajweedBackend?,
-  ): ExpectedCancellation {
-    val entry = ExpectedCancellation(reason, finalText, settledCount, durationMs, backend)
-    synchronized(expectedCancellations) {
-      expectedCancellations[token] = entry
-      while (expectedCancellations.size > MAX_EXPECTED_CANCELLATIONS) {
-        val oldestKey = expectedCancellations.keys.firstOrNull() ?: break
-        expectedCancellations.remove(oldestKey)
-      }
-    }
-    return entry
-  }
-
-  fun getExpectedCancellation(token: Long): ExpectedCancellation? =
-    synchronized(expectedCancellations) { expectedCancellations[token] }
 }
 
-private data class ExpectedCancellation(
-  val reason: String,
-  val finalText: String,
-  val settledCount: Int,
-  val durationMs: Long,
-  val backend: TajweedBackend?,
+private val NATURAL_CAPTURE_REASONS = setOf(
+  TajweedEvent.Ended.Reason.SOURCE_END,
+  TajweedEvent.Ended.Reason.SILENCE,
+  TajweedEvent.Ended.Reason.LIMIT,
 )
 
 class TajweedEngineModule : Module() {
@@ -326,6 +307,30 @@ class TajweedEngineModule : Module() {
       promise.resolve(mapOf("released" to TakeSnapshotStore.release(takeId)))
     }
 
+    /**
+     * M1.2b: Runs pure-Kotlin CTC/Viterbi alignment of the retained `timing_log_probs` snapshot against
+     * the cached reference for `(surah, ayah)`. Never emits `onEngineError` for validation or impossible paths.
+     */
+    AsyncFunction("alignTakeSnapshotAsync") { options: Map<String, Any?>?, promise: Promise ->
+      moduleScope.launch {
+        try {
+          val result = alignTakeSnapshotInternal(options)
+          promise.resolve(result)
+        } catch (err: EngineOperationException) {
+          val code = (err.errorMap["code"] as? String) ?: "alignment_failed"
+          val message = (err.errorMap["message"] as? String) ?: code
+          promise.reject(code, message, err)
+        } catch (err: TajweedError) {
+          val mapped = mapTajweedError(err)
+          val code = (mapped["code"] as? String) ?: "alignment_failed"
+          val message = (mapped["message"] as? String) ?: "Reference alignment failed"
+          promise.reject(code, message, err)
+        } catch (err: Throwable) {
+          promise.reject("alignment_failed", err.message ?: "Take alignment failed", err)
+        }
+      }
+    }
+
     AsyncFunction("startListeningAsync") { options: Map<String, Any?>?, promise: Promise ->
       moduleScope.launch {
         try {
@@ -372,11 +377,21 @@ class TajweedEngineModule : Module() {
     AsyncFunction("removeModelsAsync") { promise: Promise ->
       moduleScope.launch {
         try {
-          TajweedProcessRuntime.sessionMutex.withLock {
-            cancelActiveSessionLocked(reason = "CANCELLED")
-          }
+          TajweedProcessRuntime.coordinator.cancelActiveTake(
+            reason = "CANCELLED",
+            resolveBackend = { session ->
+              try {
+                session.backend
+              } catch (_: Throwable) {
+                null
+              }
+            },
+            cancelSession = { session -> session.cancel() },
+            emitCompleted = ::emitTakeCompletedPayload,
+          )
           TakeSnapshotStore.clear()
           TajweedProcessRuntime.engineMutex.withLock {
+            TakeSnapshotStore.clear()
             TajweedProcessRuntime.model?.close()
             TajweedProcessRuntime.model = null
             val client = TajweedProcessRuntime.client ?: TajweedClient.current
@@ -393,20 +408,22 @@ class TajweedEngineModule : Module() {
     }
 
     OnActivityEntersBackground {
-      val sessionSnapshot = TajweedProcessRuntime.activeSession
-      val tokenSnapshot = TajweedProcessRuntime.activeSessionToken
-      if (sessionSnapshot != null && !TajweedProcessRuntime.activeSampleAudio && tokenSnapshot != 0L) {
+      val handleSnapshot = TajweedProcessRuntime.coordinator.activeTake
+      if (handleSnapshot != null && !handleSnapshot.isSampleAudio && handleSnapshot.token != 0L) {
         val backend = try {
-          sessionSnapshot.backend
+          handleSnapshot.session.backend
         } catch (_: Throwable) {
           null
         }
-        TajweedProcessRuntime.markExpectedCancellation(
-          token = tokenSnapshot,
+        TajweedProcessRuntime.coordinator.recordExpectedCancellation(
+          token = handleSnapshot.token,
           reason = "BACKGROUND",
-          finalText = TajweedProcessRuntime.activeLatestText,
-          settledCount = TajweedProcessRuntime.activeLatestSettled,
-          durationMs = TajweedProcessRuntime.activeLatestEndMs,
+          finalText = handleSnapshot.latestText,
+          settledCount = handleSnapshot.latestSettled,
+          durationMs = handleSnapshot.latestEndMs,
+          audioDurationMs = handleSnapshot.sampleAudioDurationMs,
+          modelDurationMs = handleSnapshot.latestEndMs,
+          lastTokenMs = handleSnapshot.latestTokenEndMs,
           backend = backend,
         )
       }
@@ -414,11 +431,23 @@ class TajweedEngineModule : Module() {
       client?.background()
       // SDK stops an active microphone listen() session on background; ensure cleanup and
       // never auto-restart when returning to foreground.
-      if (sessionSnapshot != null && !TajweedProcessRuntime.activeSampleAudio) {
+      if (handleSnapshot != null && !handleSnapshot.isSampleAudio) {
         moduleScope.launch {
           TajweedProcessRuntime.sessionMutex.withLock {
-            if (TajweedProcessRuntime.activeSession != null && !TajweedProcessRuntime.activeSampleAudio) {
-              cancelActiveSessionLocked(reason = "BACKGROUND")
+            val current = TajweedProcessRuntime.coordinator.activeTake
+            if (current != null && !current.isSampleAudio) {
+              TajweedProcessRuntime.coordinator.cancelActiveTakeLocked(
+                reason = "BACKGROUND",
+                resolveBackend = { session ->
+                  try {
+                    session.backend
+                  } catch (_: Throwable) {
+                    null
+                  }
+                },
+                cancelSession = { session -> session.cancel() },
+                emitCompleted = ::emitTakeCompletedPayload,
+              )
             }
           }
         }
@@ -431,25 +460,14 @@ class TajweedEngineModule : Module() {
     }
 
     OnDestroy {
-      val session = TajweedProcessRuntime.activeSession
-      val token = TajweedProcessRuntime.activeSessionToken
-      if (session != null) {
-        if (token != 0L) {
-          TajweedProcessRuntime.markExpectedCancellation(
-            token = token,
-            reason = "CANCELLED",
-            finalText = TajweedProcessRuntime.activeLatestText,
-            settledCount = TajweedProcessRuntime.activeLatestSettled,
-            durationMs = TajweedProcessRuntime.activeLatestEndMs,
-            backend = null,
-          )
-        }
+      val handle = TajweedProcessRuntime.coordinator.activeTake
+      if (handle != null) {
+        TajweedProcessRuntime.coordinator.handleForceDestroy()
         try {
-          session.cancel()
+          handle.session.cancel()
         } catch (_: Throwable) {
         }
       }
-      clearActiveSessionLocked()
       TakeSnapshotStore.clear()
       moduleScope.cancel()
     }
@@ -527,6 +545,11 @@ class TajweedEngineModule : Module() {
 
       val requestedVersion = (options?.get("modelVersion") as? String)?.trim()?.takeIf { it.isNotEmpty() }
       val openedModel = client.model(requestedVersion)
+      TakeSnapshotStore.clearIfIncompatible(
+        modelId = openedModel.id,
+        modelBuild = openedModel.build,
+        calibrationSha256 = openedModel.calibration?.sha256,
+      )
       TajweedProcessRuntime.model = openedModel
       TajweedProcessRuntime.state = EngineLifecycleState.READY
       TajweedProcessRuntime.lastError = null
@@ -552,7 +575,7 @@ class TajweedEngineModule : Module() {
           ),
         )
       }
-      if (TajweedProcessRuntime.activeSession != null) {
+      if (TajweedProcessRuntime.coordinator.activeTake != null) {
         throw EngineOperationException(
           mapOf(
             "code" to "session_open",
@@ -688,7 +711,7 @@ class TajweedEngineModule : Module() {
         )
       }
 
-      if (TajweedProcessRuntime.activeSession != null) {
+      if (TajweedProcessRuntime.coordinator.activeTake != null) {
         throw EngineOperationException(
           mapOf(
             "code" to "session_open",
@@ -737,33 +760,33 @@ class TajweedEngineModule : Module() {
       }
 
       val token = TajweedProcessRuntime.sessionCounter.incrementAndGet()
-      val completionSent = AtomicBoolean(false)
-      TajweedProcessRuntime.activeSession = session
-      TajweedProcessRuntime.activeSessionToken = token
-      TajweedProcessRuntime.activeSessionContext = contextName
-      TajweedProcessRuntime.activeSampleAudio = sampleClip != null
-      TajweedProcessRuntime.activeCompletionSent = completionSent
-      TajweedProcessRuntime.activeLatestText = ""
-      TajweedProcessRuntime.activeLatestSettled = 0
-      TajweedProcessRuntime.activeLatestEndMs = 0L
-
+      val handle = ActiveTakeHandle<TajweedSession, TajweedBackend>(
+        token = token,
+        session = session,
+        isSampleAudio = sampleClip != null,
+        sampleAudioDurationMs = sampleClip?.durationMs,
+        sessionContext = contextName,
+      )
+      // Safe inside already-held sessionMutex: install the active handle before launching collectors.
+      TajweedProcessRuntime.coordinator.setActiveTakeLocked(handle)
       val chunksJob = moduleScope.launch {
         var lastSettledCount = 0
         var lastTailSignature = ""
         var lastSpeech = false
 
         session.chunks
-          .catch { err -> handleSessionFlowFailure(token, completionSent, err) }
+          .catch { err -> handleSessionFlowFailure(handle, err) }
           .collect { chunk ->
-            if (TajweedProcessRuntime.activeSessionToken != token) return@collect
+            if (TajweedProcessRuntime.coordinator.activeTake?.token != token) return@collect
 
             val decoded = chunk.decoded
             val tokens = decoded.tokens
             val settledCount = decoded.settled.coerceIn(0, tokens.size)
 
-            TajweedProcessRuntime.activeLatestText = decoded.text
-            TajweedProcessRuntime.activeLatestSettled = settledCount
-            TajweedProcessRuntime.activeLatestEndMs = chunk.endMs
+            handle.latestText = decoded.text
+            handle.latestSettled = settledCount
+            handle.latestEndMs = chunk.endMs
+            handle.latestTokenEndMs = tokens.lastOrNull()?.let { it.lastMs + 40L }
 
             val tailTokens = if (settledCount < tokens.size) {
               tokens.subList(settledCount, tokens.size)
@@ -805,58 +828,102 @@ class TajweedEngineModule : Module() {
 
       val eventsJob = moduleScope.launch {
         session.events
-          .catch { err -> handleSessionFlowFailure(token, completionSent, err) }
+          .catch { err -> handleSessionFlowFailure(handle, err) }
           .collect { event ->
             if (event !is TajweedEvent.Ended) return@collect
 
-            TajweedProcessRuntime.sessionMutex.withLock {
-              if (TajweedProcessRuntime.activeSessionToken != token) {
-                return@withLock
+            val shouldFinalizeNatural = TajweedProcessRuntime.sessionMutex.withLock {
+              if (TajweedProcessRuntime.coordinator.activeTake?.token != token) {
+                return@withLock false
               }
-              val expected = TajweedProcessRuntime.getExpectedCancellation(token)
+              val expected = TajweedProcessRuntime.coordinator.getExpectedCancellation(token)
               val eventError = event.error
               if (
                 expected != null &&
                   event.reason == TajweedEvent.Ended.Reason.ERROR &&
-                  (eventError == null || isCancellationError(eventError))
+                  (eventError == null || isTajweedCancellationError(eventError))
               ) {
-                emitTakeCompletedOnce(
+                val outcome = TakeFinishOutcome(
                   takeId = token,
-                  completionSent = completionSent,
                   reason = expected.reason,
                   finalText = expected.finalText,
                   settledCount = expected.settledCount,
                   durationMs = expected.durationMs,
+                  audioDurationMs = expected.audioDurationMs,
+                  modelDurationMs = expected.modelDurationMs,
+                  lastTokenMs = expected.lastTokenMs,
                   backend = expected.backend ?: session.backend,
+                  snapshotReport = buildNotFinishedSnapshotReport("take_not_finished"),
                 )
-                clearActiveSessionIfMatchingLocked(token)
-                return@withLock
+                handle.finishDeferred.complete(outcome)
+                TajweedProcessRuntime.coordinator.clearActiveTakeLocked(token)
+                if (handle.completionSent.compareAndSet(false, true)) {
+                  emitTakeCompletedPayload(outcome)
+                }
+                return@withLock false
               }
 
-              if (event.reason == TajweedEvent.Ended.Reason.ERROR && eventError != null) {
-                val mapped = mapTajweedError(eventError)
-                TajweedProcessRuntime.lastError = mapped
-                emitEngineError(mapped)
+              if (expected != null || event.reason !in NATURAL_CAPTURE_REASONS) {
+                val reasonName = expected?.reason ?: event.reason.name
+                val resolvedBackend = expected?.backend ?: try {
+                  session.backend
+                } catch (_: Throwable) {
+                  null
+                }
+                if (expected == null && event.reason != TajweedEvent.Ended.Reason.ERROR) {
+                  TajweedProcessRuntime.coordinator.recordExpectedCancellation(
+                    token = token,
+                    reason = reasonName,
+                    finalText = handle.latestText,
+                    settledCount = handle.latestSettled,
+                    durationMs = handle.latestEndMs,
+                    audioDurationMs = handle.sampleAudioDurationMs,
+                    modelDurationMs = handle.latestEndMs,
+                    lastTokenMs = handle.latestTokenEndMs,
+                    backend = resolvedBackend,
+                  )
+                }
+                if (expected == null && event.reason == TajweedEvent.Ended.Reason.ERROR && eventError != null) {
+                  val mapped = mapTajweedError(eventError)
+                  TajweedProcessRuntime.lastError = mapped
+                  emitEngineError(mapped)
+                }
+                val streamDur = expected?.durationMs ?: handle.latestEndMs
+                val outcome = TakeFinishOutcome(
+                  takeId = token,
+                  reason = reasonName,
+                  finalText = expected?.finalText ?: handle.latestText,
+                  settledCount = expected?.settledCount ?: handle.latestSettled,
+                  durationMs = streamDur,
+                  audioDurationMs = expected?.audioDurationMs ?: handle.sampleAudioDurationMs,
+                  modelDurationMs = expected?.modelDurationMs ?: streamDur,
+                  lastTokenMs = expected?.lastTokenMs ?: handle.latestTokenEndMs,
+                  backend = resolvedBackend,
+                  snapshotReport = buildNotFinishedSnapshotReport("take_not_finished"),
+                )
+                handle.finishDeferred.complete(outcome)
+                TajweedProcessRuntime.coordinator.clearActiveTakeLocked(token)
+                if (handle.completionSent.compareAndSet(false, true)) {
+                  emitTakeCompletedPayload(outcome)
+                }
+                return@withLock false
               }
-              emitTakeCompletedOnce(
-                takeId = token,
-                completionSent = completionSent,
-                reason = event.reason.name,
-                finalText = TajweedProcessRuntime.activeLatestText,
-                settledCount = TajweedProcessRuntime.activeLatestSettled,
-                durationMs = TajweedProcessRuntime.activeLatestEndMs,
-                backend = session.backend,
+
+              true
+            }
+
+            if (shouldFinalizeNatural) {
+              finalizeTakeWithCoordinator(
+                handle = handle,
+                requestedReason = event.reason.name,
+                rethrowFinishError = false,
               )
-              clearActiveSessionIfMatchingLocked(token)
             }
           }
       }
 
-      synchronized(TajweedProcessRuntime.activeJobs) {
-        TajweedProcessRuntime.activeJobs.clear()
-        TajweedProcessRuntime.activeJobs.add(chunksJob)
-        TajweedProcessRuntime.activeJobs.add(eventsJob)
-      }
+      // Install active handle while holding sessionMutex cleanly.
+      installActiveHandleLocked(handle, chunksJob, eventsJob)
 
       mapOf(
         "started" to true,
@@ -868,179 +935,172 @@ class TajweedEngineModule : Module() {
     }
   }
 
+  private fun installActiveHandleLocked(
+    handle: ActiveTakeHandle<TajweedSession, TajweedBackend>,
+    chunksJob: kotlinx.coroutines.Job,
+    eventsJob: kotlinx.coroutines.Job,
+  ) {
+    // sessionMutex is already held by startListeningInternal; set activeTake via coordinator field helper.
+    TajweedProcessRuntime.coordinator.setActiveTakeLocked(handle, chunksJob, eventsJob)
+  }
+
   private suspend fun stopListeningInternal(): Map<String, Any?> {
-    val (session, token, completionSent) = TajweedProcessRuntime.sessionMutex.withLock {
-      Triple(
-        TajweedProcessRuntime.activeSession,
-        TajweedProcessRuntime.activeSessionToken,
-        TajweedProcessRuntime.activeCompletionSent,
-      )
+    val activeHandle = TajweedProcessRuntime.sessionMutex.withLock {
+      TajweedProcessRuntime.coordinator.activeTake
     }
-    if (session == null) {
+    if (activeHandle == null) {
       return mapOf(
         "takeId" to 0L,
         "reason" to "NO_ACTIVE_SESSION",
         "finalText" to "",
         "settledCount" to 0,
         "durationMs" to 0L,
+        "audioDurationMs" to null,
+        "modelDurationMs" to 0L,
+        "lastTokenMs" to null,
         "backend" to null,
-        "snapshot" to mapOf(
-          "retained" to false,
-          "reason" to "no_active_session",
-          "bytes" to 0L,
-          "copyDurationMs" to 0L,
-          "frameCount" to 0,
-          "heads" to emptyList<Map<String, Any?>>(),
-          "missingHeads" to emptyList<String>(),
-        ),
+        "snapshot" to buildNotFinishedSnapshotReport("no_active_session"),
       )
     }
 
-    return try {
-      val heads = session.finish()
-      val decoded = heads.decoded()
-      val finalText = decoded.text
-      val settledCount = decoded.settled
-      val durationMs = decoded.tokens.lastOrNull()?.lastMs ?: TajweedProcessRuntime.activeLatestEndMs
-      val backend = session.backend
-      // M0: keep a bounded copy of the whole-take heads. Descriptive only: nothing is aligned or judged here.
-      val snapshot = captureTakeSnapshot(heads = heads, takeId = token)
+    val outcome = finalizeTakeWithCoordinator(
+      handle = activeHandle,
+      requestedReason = "FINISHED",
+      rethrowFinishError = true,
+    )
+    return mapOf(
+      "takeId" to outcome.takeId,
+      "reason" to outcome.reason,
+      "finalText" to outcome.finalText,
+      "settledCount" to outcome.settledCount,
+      "durationMs" to outcome.durationMs,
+      "audioDurationMs" to outcome.audioDurationMs,
+      "modelDurationMs" to outcome.modelDurationMs,
+      "lastTokenMs" to outcome.lastTokenMs,
+      "backend" to outcome.backend?.let(::mapBackend),
+      "snapshot" to outcome.snapshotReport,
+    )
+  }
 
-      TajweedProcessRuntime.sessionMutex.withLock {
-        val payload = mapOf(
-          "takeId" to token,
-          "reason" to "FINISHED",
-          "finalText" to finalText,
-          "settledCount" to settledCount,
-          "durationMs" to durationMs,
-          "backend" to mapBackend(backend),
-          "snapshot" to snapshot,
+  private suspend fun finalizeTakeWithCoordinator(
+    handle: ActiveTakeHandle<TajweedSession, TajweedBackend>,
+    requestedReason: String,
+    rethrowFinishError: Boolean,
+  ): TakeFinishOutcome<TajweedBackend> {
+    return TajweedProcessRuntime.coordinator.finalizeTakeOnce(
+      handle = handle,
+      requestedReason = requestedReason,
+      rethrowFinishError = rethrowFinishError,
+      runSessionFinish = { session ->
+        val heads = session.finish()
+        val decoded = heads.decoded()
+        val lastTokenEndMs = decoded.tokens.lastOrNull()?.let { it.lastMs + 40L }
+        val timingHead = heads[TakeSnapshotAligner.TIMING_HEAD_NAME]
+        val ctcHead = heads["log_probs"]
+        val modelDurationMs = timingHead?.let { it.frames.toLong() * it.frameMs.toLong() }
+          ?: ctcHead?.let { it.frames.toLong() * it.frameMs.toLong() }
+          ?: handle.latestEndMs
+        SessionFinishOutput(
+          heads = heads,
+          finalText = decoded.text,
+          settledCount = decoded.settled,
+          lastTokenEndMs = lastTokenEndMs,
+          modelDurationMs = modelDurationMs,
+          backend = session.backend,
         )
-        if (TajweedProcessRuntime.activeSessionToken == token) {
-          clearActiveSessionLocked()
-        }
-        emitTakeCompletedOnce(
-          takeId = token,
-          completionSent = completionSent,
-          reason = "FINISHED",
-          finalText = finalText,
-          settledCount = settledCount,
-          durationMs = durationMs,
-          backend = backend,
+      },
+      captureSnapshot = { heads, h, audioDurationMs, modelDurationMs ->
+        captureTakeSnapshot(
+          heads = heads,
+          takeId = h.token,
+          sessionContext = h.sessionContext,
+          audioDurationMs = audioDurationMs,
+          modelDurationMs = modelDurationMs,
         )
-        payload
-      }
-    } catch (err: Throwable) {
-      val expected = TajweedProcessRuntime.getExpectedCancellation(token)
-      if (isCancellationError(err) && expected != null) {
-        return TajweedProcessRuntime.sessionMutex.withLock {
-          val latestExpected = TajweedProcessRuntime.getExpectedCancellation(token) ?: expected
-          if (TajweedProcessRuntime.activeSessionToken == token) {
-            clearActiveSessionLocked()
-          }
-          emitTakeCompletedOnce(
-            takeId = token,
-            completionSent = completionSent,
-            reason = latestExpected.reason,
-            finalText = latestExpected.finalText,
-            settledCount = latestExpected.settledCount,
-            durationMs = latestExpected.durationMs,
-            backend = latestExpected.backend,
-          )
-          mapOf(
-            "takeId" to token,
-            "reason" to latestExpected.reason,
-            "finalText" to latestExpected.finalText,
-            "settledCount" to latestExpected.settledCount,
-            "durationMs" to latestExpected.durationMs,
-            "backend" to latestExpected.backend?.let(::mapBackend),
-            "snapshot" to mapOf(
-              "retained" to false,
-              "reason" to "take_not_finished",
-              "bytes" to 0L,
-              "copyDurationMs" to 0L,
-              "frameCount" to 0,
-              "heads" to emptyList<Map<String, Any?>>(),
-              "missingHeads" to emptyList<String>(),
-            ),
-          )
+      },
+      resolveFallbackBackend = { session ->
+        try {
+          session.backend
+        } catch (_: Throwable) {
+          null
         }
-      }
-      TajweedProcessRuntime.sessionMutex.withLock {
-        if (TajweedProcessRuntime.activeSessionToken == token) {
-          clearActiveSessionLocked()
+      },
+      onFinishFailure = { err ->
+        val mapped = when (err) {
+          is TajweedError -> mapTajweedError(err)
+          else -> mapUnexpectedError("finish_failed", err)
         }
-      }
-      throw err
-    }
+        TajweedProcessRuntime.lastError = mapped
+        emitEngineError(mapped)
+      },
+      emitCompleted = ::emitTakeCompletedPayload,
+    )
   }
 
   private suspend fun cancelListeningInternal(reason: String) {
-    TajweedProcessRuntime.sessionMutex.withLock {
-      cancelActiveSessionLocked(reason = reason)
-    }
-  }
-
-  private fun cancelActiveSessionLocked(reason: String) {
-    val session = TajweedProcessRuntime.activeSession ?: return
-    val token = TajweedProcessRuntime.activeSessionToken
-    val completionSent = TajweedProcessRuntime.activeCompletionSent
-    val finalText = TajweedProcessRuntime.activeLatestText
-    val settledCount = TajweedProcessRuntime.activeLatestSettled
-    val durationMs = TajweedProcessRuntime.activeLatestEndMs
-    val backend = try {
-      session.backend
-    } catch (_: Throwable) {
-      null
-    }
-    if (token != 0L) {
-      TajweedProcessRuntime.markExpectedCancellation(
-        token = token,
-        reason = reason,
-        finalText = finalText,
-        settledCount = settledCount,
-        durationMs = durationMs,
-        backend = backend,
-      )
-    }
-    try {
-      session.cancel()
-    } catch (_: Throwable) {
-    }
-    clearActiveSessionLocked()
-    emitTakeCompletedOnce(
-      takeId = token,
-      completionSent = completionSent,
+    TajweedProcessRuntime.coordinator.cancelActiveTake(
       reason = reason,
-      finalText = finalText,
-      settledCount = settledCount,
-      durationMs = durationMs,
-      backend = backend,
+      resolveBackend = { session ->
+        try {
+          session.backend
+        } catch (_: Throwable) {
+          null
+        }
+      },
+      cancelSession = { session -> session.cancel() },
+      emitCompleted = ::emitTakeCompletedPayload,
     )
   }
 
   private suspend fun handleSessionFlowFailure(
-    token: Long,
-    completionSent: AtomicBoolean,
+    handle: ActiveTakeHandle<TajweedSession, TajweedBackend>,
     err: Throwable,
   ) {
     if (err is CancellationException) return
-    val expected = TajweedProcessRuntime.getExpectedCancellation(token)
-    if (isCancellationError(err) && expected != null) {
+    val token = handle.token
+    val expected = TajweedProcessRuntime.coordinator.getExpectedCancellation(token)
+    if (isTajweedCancellationError(err) && expected != null) {
       TajweedProcessRuntime.sessionMutex.withLock {
-        val latestExpected = TajweedProcessRuntime.getExpectedCancellation(token) ?: expected
-        emitTakeCompletedOnce(
+        val latestExpected = TajweedProcessRuntime.coordinator.getExpectedCancellation(token) ?: expected
+        val outcome = TakeFinishOutcome(
           takeId = token,
-          completionSent = completionSent,
           reason = latestExpected.reason,
           finalText = latestExpected.finalText,
           settledCount = latestExpected.settledCount,
           durationMs = latestExpected.durationMs,
+          audioDurationMs = latestExpected.audioDurationMs,
+          modelDurationMs = latestExpected.modelDurationMs,
+          lastTokenMs = latestExpected.lastTokenMs,
           backend = latestExpected.backend,
+          snapshotReport = buildNotFinishedSnapshotReport("take_not_finished"),
         )
-        clearActiveSessionIfMatchingLocked(token)
+        handle.finishDeferred.complete(outcome)
+        TajweedProcessRuntime.coordinator.clearActiveTakeLocked(token)
+        if (handle.completionSent.compareAndSet(false, true)) {
+          emitTakeCompletedPayload(outcome)
+        }
       }
       return
+    }
+    TajweedProcessRuntime.sessionMutex.withLock {
+      val streamDur = handle.latestEndMs
+      val failureOutcome = TakeFinishOutcome<TajweedBackend>(
+        takeId = token,
+        reason = "ERROR",
+        finalText = handle.latestText,
+        settledCount = handle.latestSettled,
+        durationMs = streamDur,
+        audioDurationMs = handle.sampleAudioDurationMs,
+        modelDurationMs = streamDur,
+        lastTokenMs = handle.latestTokenEndMs,
+        backend = null,
+        snapshotReport = buildNotFinishedSnapshotReport("take_error"),
+      )
+      handle.finishDeferred.complete(failureOutcome)
+      TajweedProcessRuntime.coordinator.clearActiveTakeLocked(token)
+      if (handle.completionSent.compareAndSet(false, true)) {
+        emitTakeCompletedPayload(failureOutcome)
+      }
     }
     if (err is TajweedError) {
       val mapped = mapTajweedError(err)
@@ -1049,50 +1109,21 @@ class TajweedEngineModule : Module() {
     }
   }
 
-  private fun isCancellationError(err: Throwable): Boolean =
-    err is CancellationException || (err is TajweedError && err.code == "cancelled")
-
-  private fun clearActiveSessionIfMatchingLocked(token: Long) {
-    if (TajweedProcessRuntime.activeSessionToken == token) {
-      clearActiveSessionLocked()
+  private fun emitTakeCompletedPayload(outcome: TakeFinishOutcome<TajweedBackend>) {
+    val payload = HashMap<String, Any?>()
+    payload["takeId"] = outcome.takeId
+    payload["reason"] = outcome.reason
+    payload["finalText"] = outcome.finalText
+    payload["settledCount"] = outcome.settledCount
+    payload["durationMs"] = outcome.durationMs
+    payload["audioDurationMs"] = outcome.audioDurationMs
+    payload["modelDurationMs"] = outcome.modelDurationMs
+    payload["lastTokenMs"] = outcome.lastTokenMs
+    payload["backend"] = outcome.backend?.let(::mapBackend)
+    if (outcome.snapshotReport["retained"] == true || outcome.reason == "FINISHED" || outcome.reason in NATURAL_CAPTURE_REASONS.map { it.name }) {
+      payload["snapshot"] = outcome.snapshotReport
     }
-  }
-
-  private fun clearActiveSessionLocked() {
-    TajweedProcessRuntime.activeSession = null
-    TajweedProcessRuntime.activeSampleAudio = false
-    TajweedProcessRuntime.activeSessionContext = null
-    TajweedProcessRuntime.activeLatestText = ""
-    TajweedProcessRuntime.activeLatestSettled = 0
-    TajweedProcessRuntime.activeLatestEndMs = 0L
-    synchronized(TajweedProcessRuntime.activeJobs) {
-      TajweedProcessRuntime.activeJobs.forEach { it.cancel() }
-      TajweedProcessRuntime.activeJobs.clear()
-    }
-  }
-
-  private fun emitTakeCompletedOnce(
-    takeId: Long,
-    completionSent: AtomicBoolean,
-    reason: String,
-    finalText: String,
-    settledCount: Int,
-    durationMs: Long,
-    backend: TajweedBackend?,
-  ) {
-    if (completionSent.compareAndSet(false, true)) {
-      sendEvent(
-        "onTakeCompleted",
-        mapOf(
-          "takeId" to takeId,
-          "reason" to reason,
-          "finalText" to finalText,
-          "settledCount" to settledCount,
-          "durationMs" to durationMs,
-          "backend" to backend?.let(::mapBackend),
-        ),
-      )
-    }
+    sendEvent("onTakeCompleted", payload)
   }
 
   /**
@@ -1102,6 +1133,9 @@ class TajweedEngineModule : Module() {
   private fun captureTakeSnapshot(
     heads: TajweedHeads,
     takeId: Long,
+    sessionContext: String?,
+    audioDurationMs: Long?,
+    modelDurationMs: Long,
   ): Map<String, Any?> {
     val model = TajweedProcessRuntime.model
     val capture = try {
@@ -1111,8 +1145,10 @@ class TajweedEngineModule : Module() {
         modelId = model?.id,
         modelBuild = model?.build,
         calibrationSha256 = model?.calibration?.sha256,
-        requestedContext = TajweedProcessRuntime.activeSessionContext,
+        requestedContext = sessionContext,
         modelDefaultContext = model?.defaultContext,
+        audioDurationMs = audioDurationMs,
+        modelDurationMs = modelDurationMs,
       )
     } catch (err: Throwable) {
       return mapOf(
@@ -1130,6 +1166,7 @@ class TajweedEngineModule : Module() {
 
     val snapshot = capture.snapshot
     if (snapshot == null) {
+      TakeSnapshotStore.clear()
       return mapOf(
         "takeId" to takeId,
         "retained" to false,
@@ -1144,6 +1181,154 @@ class TajweedEngineModule : Module() {
 
     TakeSnapshotStore.put(snapshot)
     return snapshot.toWireMap()
+  }
+
+  private suspend fun alignTakeSnapshotInternal(options: Map<String, Any?>?): Map<String, Any?> {
+    val surah = (options?.get("surah") as? Number)?.toInt()
+    val ayah = (options?.get("ayah") as? Number)?.toInt()
+    val expectedTakeId = (options?.get("takeId") as? Number)?.toLong()
+    val includeUnits = options?.get("includeUnits") == true
+    if (surah == null || ayah == null) {
+      throw EngineOperationException(
+        mapOf("code" to "invalid_arguments", "message" to "surah and ayah are required."),
+      )
+    }
+    if (surah !in 1..114) {
+      throw EngineOperationException(
+        mapOf("code" to "invalid_arguments", "message" to "surah must be between 1 and 114 (got $surah)."),
+      )
+    }
+    if (ayah < 1) {
+      throw EngineOperationException(
+        mapOf("code" to "invalid_arguments", "message" to "ayah must be at least 1 (got $ayah)."),
+      )
+    }
+
+    if (TajweedProcessRuntime.referenceFetchInProgress) {
+      throw EngineOperationException(
+        mapOf("code" to "reference_fetch_in_progress", "message" to "A Quran reference pack download is in progress."),
+      )
+    }
+
+    val snapshot = TakeSnapshotStore.peek()
+      ?: throw EngineOperationException(
+        mapOf("code" to "snapshot_missing", "message" to "No retained take snapshot is available. Complete a take first."),
+      )
+
+    val timingHeadCopy = snapshot.head(TakeSnapshotAligner.TIMING_HEAD_NAME)
+    val timingHeadData = timingHeadCopy?.let {
+      SnapshotTimingHeadData(
+        frameMs = it.frameMs,
+        frames = it.frames,
+        classes = it.classes,
+        values = it.values,
+      )
+    }
+
+    val (activeIdentity, referenceUnits, referenceWords) = TajweedProcessRuntime.engineMutex.withLock {
+      val model = TajweedProcessRuntime.model
+        ?: throw EngineOperationException(
+          mapOf("code" to "model_not_ready", "message" to "TajweedFormer model is not ready. Call prepareModel() first."),
+        )
+      val reference = model.reference
+        ?: throw EngineOperationException(
+          mapOf("code" to "reference_unavailable", "message" to "This model build carries no reference data."),
+        )
+      if (!reference.isDownloaded) {
+        throw EngineOperationException(
+          mapOf("code" to "reference_missing", "message" to "The Quran reference pack is not on this device."),
+        )
+      }
+      val activeId = SnapshotModelIdentity(
+        modelId = model.id,
+        modelBuild = model.build,
+        calibrationSha256 = model.calibration?.sha256,
+      )
+      val units = reference.units(surah, ayah)
+      val words = reference.words(surah, ayah).map { word ->
+        SnapshotReferenceWordData(
+          index = word.index,
+          offset = word.offset,
+          units = word.units,
+        )
+      }
+      Triple(activeId, units, words)
+    }
+
+    val outcome = TakeSnapshotAligner.align(
+      takeId = snapshot.takeId,
+      expectedTakeId = expectedTakeId,
+      snapshotIdentity = SnapshotModelIdentity(
+        modelId = snapshot.modelId,
+        modelBuild = snapshot.modelBuild,
+        calibrationSha256 = snapshot.calibrationSha256,
+      ),
+      activeIdentity = activeIdentity,
+      timingHead = timingHeadData,
+      missingHeads = snapshot.missingHeads,
+      surah = surah,
+      ayah = ayah,
+      referenceUnits = referenceUnits,
+      referenceWords = referenceWords,
+    )
+
+    return when (outcome) {
+      is SnapshotAlignmentOutcome.Failure -> throw EngineOperationException(
+        mapOf("code" to outcome.code, "message" to outcome.message),
+      )
+      is SnapshotAlignmentOutcome.Success -> {
+        val aligned = outcome.result
+        val alignment = aligned.alignment
+        val modelDurationMs = alignment.frameCount.toLong() * alignment.frameMs.toLong()
+        val audioDurationMs = snapshot.audioDurationMs
+        val lastAlignedWordEndMs = alignment.wordTimings.lastOrNull()?.endMs ?: 0
+        val withinAudioDuration = audioDurationMs?.let { lastAlignedWordEndMs.toLong() <= it }
+        val map = HashMap<String, Any?>()
+        map["takeId"] = aligned.takeId
+        map["surah"] = aligned.surah
+        map["ayah"] = aligned.ayah
+        map["frameCount"] = alignment.frameCount
+        map["frameMs"] = alignment.frameMs
+        map["durationMs"] = modelDurationMs
+        map["modelDurationMs"] = modelDurationMs
+        map["audioDurationMs"] = audioDurationMs
+        map["lastAlignedWordEndMs"] = lastAlignedWordEndMs
+        map["withinAudioDuration"] = withinAudioDuration
+        map["timingClasses"] = aligned.timingClasses
+        map["totalScore"] = alignment.totalScore
+        map["averageFrameScore"] = alignment.averageFrameScore
+        map["alignDurationMs"] = aligned.alignDurationMs
+        map["acousticUnitCount"] = alignment.diagnostics.acousticUnitCount
+        map["stateCount"] = alignment.diagnostics.stateCount
+        map["dpCellCount"] = alignment.diagnostics.dpCellCount
+        map["backpointerBytes"] = alignment.diagnostics.backpointerBytes
+        map["wordTimings"] = alignment.wordTimings.map { wt ->
+          mapOf(
+            "wordIndex" to wt.wordIndex,
+            "startFrame" to wt.startFrame,
+            "endFrameExclusive" to wt.endFrameExclusive,
+            "startMs" to wt.startMs,
+            "endMs" to wt.endMs,
+            "durationMs" to wt.durationMs,
+            "unitCount" to wt.unitCount,
+          )
+        }
+        if (includeUnits) {
+          map["unitTimings"] = alignment.unitTimings.map { ut ->
+            mapOf(
+              "wordIndex" to ut.wordIndex,
+              "unitIndex" to ut.unitIndex,
+              "tokenId" to ut.tokenId,
+              "startFrame" to ut.startFrame,
+              "endFrameExclusive" to ut.endFrameExclusive,
+              "startMs" to ut.startMs,
+              "endMs" to ut.endMs,
+            )
+          }
+        }
+        map
+      }
+    }
   }
 
   private fun referenceInfoNotReady(reason: String, tokensSha256: String?): Map<String, Any?> = mapOf(
@@ -1229,10 +1414,8 @@ class TajweedEngineModule : Module() {
       "contexts" to (model?.contexts ?: emptyList<String>()),
       "chunkMs" to model?.chunkMs(),
       "backend" to model?.backend?.let(::mapBackend),
-      "isListening" to (TajweedProcessRuntime.activeSession != null),
-      "activeTakeId" to TajweedProcessRuntime.activeSessionToken.takeIf {
-        TajweedProcessRuntime.activeSession != null
-      },
+      "isListening" to (TajweedProcessRuntime.coordinator.activeTake != null),
+      "activeTakeId" to TajweedProcessRuntime.coordinator.activeTake?.token,
       "tokens" to tokensMap(model),
       "calibration" to calibrationMap(model),
       "referenceDownloaded" to referenceDownloaded(model),

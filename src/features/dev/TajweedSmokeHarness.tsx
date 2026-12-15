@@ -15,6 +15,7 @@ import {
   addEngineStateListener,
   addRecognitionChunkListener,
   addTakeCompletedListener,
+  alignTakeSnapshot,
   cancelListening,
   diagnose,
   fetchReferencePack,
@@ -23,16 +24,19 @@ import {
   getTakeSnapshotInfo,
   inspectReferenceAyah,
   isTajweedEngineAvailable,
+  parseTajweedAlignmentError,
   prepareModel,
   releaseTakeSnapshot,
   startListening,
   stopListening,
+  type TajweedAlignmentError,
   type TajweedEngineErrorEvent,
   type TajweedEngineStatus,
   type TajweedRecognitionChunkEvent,
   type TajweedReferenceAyahInfo,
   type TajweedReferenceFetchResult,
   type TajweedReferenceInfo,
+  type TajweedTakeAlignmentResult,
   type TajweedTakeCompletedEvent,
   type TajweedTakeSnapshotInfo,
   type TajweedTokenInfo,
@@ -111,6 +115,11 @@ function TajweedSmokeHarnessInner() {
   >(null);
   const [snapshotInfo, setSnapshotInfo] =
     useState<TajweedTakeSnapshotInfo | null>(null);
+  const [alignBusy, setAlignBusy] = useState(false);
+  const [alignmentResult, setAlignmentResult] =
+    useState<TajweedTakeAlignmentResult | null>(null);
+  const [alignmentError, setAlignmentError] =
+    useState<TajweedAlignmentError | null>(null);
   const mountedRef = useRef(true);
   const sessionStartMsRef = useRef<number | null>(null);
   const lastChunkArrivalMsRef = useRef<number | null>(null);
@@ -210,8 +219,14 @@ function TajweedSmokeHarnessInner() {
       setCompletedCount((c) => c + 1);
       setCompletedEvent(ev);
       setListenMode('idle');
+      const audioNote =
+        ev.audioDurationMs != null ? ` audio=${ev.audioDurationMs}ms` : '';
+      const modelNote =
+        ev.modelDurationMs != null ? ` model=${ev.modelDurationMs}ms` : '';
+      const tokNote =
+        ev.lastTokenMs != null ? ` lastTokEnd=${ev.lastTokenMs}ms` : '';
       pushLog(
-        `onTakeCompleted: takeId=${ev.takeId} reason=${ev.reason} settled=${ev.settledCount} durationMs=${ev.durationMs} text="${ev.finalText}"`,
+        `onTakeCompleted: takeId=${ev.takeId} reason=${ev.reason} settled=${ev.settledCount} durationMs=${ev.durationMs}${audioNote}${modelNote}${tokNote} text="${ev.finalText}"`,
       );
       // The snapshot is native state, so refresh it from the event rather than from a render dependency.
       getTakeSnapshotInfo()
@@ -501,10 +516,83 @@ function TajweedSmokeHarnessInner() {
     try {
       const res = await releaseTakeSnapshot(snapshotInfo?.takeId ?? undefined);
       pushLog(`releaseTakeSnapshot(): released=${String(res.released)}`);
-      if (mountedRef.current) setSnapshotInfo(null);
+      if (mountedRef.current) {
+        setSnapshotInfo(null);
+        setAlignmentResult(null);
+      }
     } catch (err: unknown) {
       pushLog(`releaseTakeSnapshot failed: ${String(err)}`);
     }
+  };
+
+  const alignSnapshotFor = async (
+    surah: number,
+    ayah: number,
+    source: string,
+  ) => {
+    setAlignBusy(true);
+    setAlignmentError(null);
+    pushLog(
+      `alignTakeSnapshot ${surah}:${ayah} (takeId=${snapshotInfo?.takeId ?? 'none'}, ${source}) requested...`,
+    );
+    const t0 = Date.now();
+    try {
+      const result = await alignTakeSnapshot({
+        surah,
+        ayah,
+        takeId: snapshotInfo?.takeId ?? undefined,
+      });
+      if (!mountedRef.current) return;
+      setAlignmentResult(result);
+      const unitCounts = result.wordTimings.map((w) => w.unitCount);
+      const audioNote =
+        result.audioDurationMs != null
+          ? ` audio=${result.audioDurationMs}ms`
+          : '';
+      const endNote =
+        result.lastAlignedWordEndMs != null
+          ? ` lastWordEnd=${result.lastAlignedWordEndMs}ms`
+          : '';
+      const inAudioNote =
+        result.withinAudioDuration != null
+          ? ` inAudio=${String(result.withinAudioDuration)}`
+          : '';
+      pushLog(
+        `alignTakeSnapshot ${surah}:${ayah} resolved in ${Date.now() - t0}ms (native=${result.alignDurationMs.toFixed(2)}ms): takeId=${result.takeId} frames=${result.frameCount}x${result.timingClasses}@${result.frameMs}ms model=${result.modelDurationMs ?? result.durationMs}ms${audioNote}${endNote}${inAudioNote} units=${result.acousticUnitCount} words=${result.wordTimings.length} unitCounts=[${unitCounts.slice(0, 16).join(',')}${unitCounts.length > 16 ? ',…' : ''}]`,
+      );
+    } catch (err: unknown) {
+      const typed = parseTajweedAlignmentError(err);
+      if (!mountedRef.current) return;
+      setAlignmentError(typed);
+      setAlignmentResult(null);
+      pushLog(
+        `alignTakeSnapshot ${surah}:${ayah} rejected [${typed.code}] after ${Date.now() - t0}ms: ${typed.message}`,
+      );
+    } finally {
+      if (mountedRef.current) setAlignBusy(false);
+    }
+  };
+
+  const handleAlignFromInputs = async () => {
+    const surahText = referenceSurahInput.trim();
+    const ayahText = referenceAyahInput.trim();
+    const surah = Number(surahText);
+    const ayah = Number(ayahText);
+    if (
+      surahText === '' ||
+      ayahText === '' ||
+      !Number.isInteger(surah) ||
+      !Number.isInteger(ayah)
+    ) {
+      const err: TajweedAlignmentError = {
+        code: 'invalid_arguments',
+        message: `align inputs invalid: surah="${referenceSurahInput}" ayah="${referenceAyahInput}"`,
+      };
+      setAlignmentError(err);
+      pushLog(`alignTakeSnapshot rejected [${err.code}]: ${err.message}`);
+      return;
+    }
+    await alignSnapshotFor(surah, ayah, 'inputs');
   };
 
   const resetSessionCounters = () => {
@@ -516,6 +604,8 @@ function TajweedSmokeHarnessInner() {
     setChunkPayloadKeys([]);
     setCompletedEvent(null);
     setLastError(null);
+    setAlignmentResult(null);
+    setAlignmentError(null);
     setFirstChunkLatencyMs(null);
     setLastChunkGapMs(null);
     sessionStartMsRef.current = Date.now();
@@ -966,6 +1056,86 @@ function TajweedSmokeHarnessInner() {
                   disabled={busy || !snapshotInfo}
                   label="Release Snapshot"
                   onPress={handleReleaseSnapshot}
+                />
+              </View>
+            </View>
+
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  borderRadius: theme.radii.md,
+                },
+              ]}
+            >
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                M1.2b Snapshot Ayah Alignment (__DEV__)
+              </Text>
+              <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
+                Diagnostic forced alignment only (not a Tajweed score or
+                recitation verdict).
+                {'\n'}Snapshot timing:{' '}
+                {(() => {
+                  const th = snapshotInfo?.heads.find(
+                    (h) => h.name === 'timing_log_probs',
+                  );
+                  return th
+                    ? `takeId=${snapshotInfo?.takeId} · ${th.frames}x${th.classes}@${th.frameMs}ms (${th.bytes} B) · model=${snapshotInfo?.modelDurationMs ?? th.frames * th.frameMs}ms · audio=${snapshotInfo?.audioDurationMs != null ? `${snapshotInfo.audioDurationMs}ms` : 'unknown(mic)'}`
+                    : 'none retained';
+                })()}
+                {'\n'}Aligned:{' '}
+                {alignmentResult
+                  ? `${alignmentResult.surah}:${alignmentResult.ayah} · takeId=${alignmentResult.takeId} · ${alignmentResult.frameCount}x${alignmentResult.timingClasses}@${alignmentResult.frameMs}ms (model=${alignmentResult.modelDurationMs ?? alignmentResult.durationMs}ms, audio=${alignmentResult.audioDurationMs != null ? `${alignmentResult.audioDurationMs}ms` : 'unknown'}, lastWordEnd=${alignmentResult.lastAlignedWordEndMs ?? alignmentResult.wordTimings[alignmentResult.wordTimings.length - 1]?.endMs ?? 0}ms, inAudio=${alignmentResult.withinAudioDuration != null ? String(alignmentResult.withinAudioDuration) : 'n/a'}) · native=${alignmentResult.alignDurationMs.toFixed(2)}ms · words=${alignmentResult.wordTimings.length} · units=${alignmentResult.acousticUnitCount}`
+                  : '-'}
+                {alignmentResult
+                  ? `\nUnitCounts: [${alignmentResult.wordTimings
+                      .slice(0, 16)
+                      .map((w) => w.unitCount)
+                      .join(
+                        ',',
+                      )}${alignmentResult.wordTimings.length > 16 ? ',…' : ''}]`
+                  : ''}
+                {alignmentResult
+                  ? `\nDP: states=${alignmentResult.stateCount} cells=${alignmentResult.dpCellCount} bp=${alignmentResult.backpointerBytes} B · score=${alignmentResult.totalScore.toFixed(2)}`
+                  : ''}
+                {alignmentResult
+                  ? `\nWords: ${alignmentResult.wordTimings
+                      .slice(0, 12)
+                      .map(
+                        (w) =>
+                          `w${w.wordIndex}:${w.startMs}..${w.endMs}ms(${w.unitCount}u)`,
+                      )
+                      .join(
+                        ' ',
+                      )}${alignmentResult.wordTimings.length > 12 ? ` …+${alignmentResult.wordTimings.length - 12}` : ''}`
+                  : ''}
+                {alignmentError
+                  ? `\nAlign error: [${alignmentError.code}] ${alignmentError.message}`
+                  : ''}
+              </Text>
+              <View style={styles.btnRow}>
+                <ActionButton
+                  disabled={
+                    alignBusy ||
+                    busy ||
+                    !status?.modelReady ||
+                    isReferenceFetching
+                  }
+                  label="Align 1:1"
+                  onPress={() => alignSnapshotFor(1, 1, 'preset 1:1')}
+                  primary
+                />
+                <ActionButton
+                  disabled={
+                    alignBusy ||
+                    busy ||
+                    !status?.modelReady ||
+                    isReferenceFetching
+                  }
+                  label="Align Inputs"
+                  onPress={handleAlignFromInputs}
                 />
               </View>
             </View>

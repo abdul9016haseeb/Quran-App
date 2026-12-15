@@ -3,9 +3,11 @@ import { Platform } from 'react-native';
 
 import TajweedEngineNativeModule from './TajweedEngineModule';
 import type {
+  AlignTakeSnapshotOptions,
   PrepareModelOptions,
   StartListeningOptions,
   StartListeningResult,
+  TajweedAlignmentError,
   TajweedEngineErrorEvent,
   TajweedEngineStatus,
   TajweedRecognitionChunkEvent,
@@ -13,6 +15,7 @@ import type {
   TajweedReferenceFetchResult,
   TajweedReferenceInfo,
   TajweedStopListeningResult,
+  TajweedTakeAlignmentResult,
   TajweedTakeCompletedEvent,
   TajweedTakeSnapshotInfo,
 } from './TajweedEngine.types';
@@ -77,6 +80,34 @@ export async function releaseTakeSnapshot(
   return assertAndroidModule().releaseTakeSnapshotAsync(
     takeId == null ? null : { takeId },
   );
+}
+
+/**
+ * M1.2b diagnostic: aligns the retained `timing_log_probs` snapshot against the cached Quran reference
+ * for one ayah. Never emits `onEngineError` and does not represent a Tajweed score or recitation verdict.
+ */
+export async function alignTakeSnapshot(
+  options: AlignTakeSnapshotOptions,
+): Promise<TajweedTakeAlignmentResult> {
+  return assertAndroidModule().alignTakeSnapshotAsync(options);
+}
+
+/** Extracts a typed `{ code, message }` error object from native alignment rejections. */
+export function parseTajweedAlignmentError(err: unknown): TajweedAlignmentError {
+  if (err && typeof err === 'object') {
+    const record = err as { code?: unknown; message?: unknown };
+    const code = typeof record.code === 'string' && record.code.length > 0
+      ? record.code
+      : 'alignment_failed';
+    const message = typeof record.message === 'string' && record.message.length > 0
+      ? record.message
+      : String(err);
+    return { code, message };
+  }
+  return {
+    code: 'alignment_failed',
+    message: err instanceof Error ? err.message : String(err),
+  };
 }
 
 export async function getStatus(): Promise<TajweedEngineStatus> {

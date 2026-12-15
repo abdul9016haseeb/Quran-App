@@ -157,6 +157,8 @@ export interface TajweedTakeSnapshotInfo {
   calibrationSha256: string | null;
   requestedContext: string | null;
   modelDefaultContext: string | null;
+  audioDurationMs?: number | null;
+  modelDurationMs?: number;
   bytes: number;
   copyDurationMs: number;
   frameCount: number;
@@ -197,8 +199,95 @@ export interface TajweedTakeCompletedEvent {
   finalText: string;
   settledCount: number;
   durationMs: number;
+  audioDurationMs?: number | null;
+  modelDurationMs?: number;
+  lastTokenMs?: number | null;
   backend: TajweedBackendInfo | null;
   snapshot?: TajweedTakeSnapshotReport;
+}
+
+/** Diagnostic unit timing from pure-Kotlin CTC/Viterbi forced alignment (`timing_log_probs`, 20 ms frames). */
+export interface TajweedUnitTiming {
+  wordIndex: number;
+  unitIndex: number;
+  tokenId: number;
+  startFrame: number;
+  endFrameExclusive: number;
+  startMs: number;
+  endMs: number;
+}
+
+/** Diagnostic word timing derived from unit timings. Not a Tajweed score or recitation proof. */
+export interface TajweedWordTiming {
+  wordIndex: number;
+  startFrame: number;
+  endFrameExclusive: number;
+  startMs: number;
+  endMs: number;
+  durationMs: number;
+  unitCount: number;
+}
+
+export type TajweedAlignmentErrorCode =
+  | 'invalid_arguments'
+  | 'reference_fetch_in_progress'
+  | 'snapshot_missing'
+  | 'snapshot_take_mismatch'
+  | 'snapshot_model_mismatch'
+  | 'timing_head_missing'
+  | 'invalid_timing_head'
+  | 'model_not_ready'
+  | 'reference_unavailable'
+  | 'reference_missing'
+  | 'empty_reference'
+  | 'empty_words'
+  | 'invalid_reference_mapping'
+  | 'invalid_token_id'
+  | 'word_bar_in_word_units'
+  | 'empty_timing_matrix'
+  | 'invalid_frame_count'
+  | 'invalid_class_count'
+  | 'invalid_matrix_size'
+  | 'invalid_frame_duration'
+  | 'non_finite_log_prob'
+  | 'insufficient_frames'
+  | 'allocation_limit_exceeded'
+  | 'no_valid_path'
+  | 'alignment_failed';
+
+export interface TajweedAlignmentError {
+  code: TajweedAlignmentErrorCode | string;
+  message: string;
+}
+
+export interface AlignTakeSnapshotOptions {
+  surah: number;
+  ayah: number;
+  takeId?: number;
+  includeUnits?: boolean;
+}
+
+export interface TajweedTakeAlignmentResult {
+  takeId: number;
+  surah: number;
+  ayah: number;
+  frameCount: number;
+  frameMs: number;
+  durationMs: number;
+  modelDurationMs?: number;
+  audioDurationMs?: number | null;
+  lastAlignedWordEndMs?: number;
+  withinAudioDuration?: boolean | null;
+  timingClasses: number;
+  totalScore: number;
+  averageFrameScore: number;
+  alignDurationMs: number;
+  acousticUnitCount: number;
+  stateCount: number;
+  dpCellCount: number;
+  backpointerBytes: number;
+  wordTimings: TajweedWordTiming[];
+  unitTimings?: TajweedUnitTiming[];
 }
 
 export interface PrepareModelOptions {

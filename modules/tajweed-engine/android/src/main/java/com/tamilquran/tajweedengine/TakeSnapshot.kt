@@ -29,6 +29,10 @@ internal class TakeSnapshot(
   val requestedContext: String?,
   /** The model's default context at capture time (the session's context when nothing else was chosen). */
   val modelDefaultContext: String?,
+  /** Exact consumed audio duration (ms) when known from a sample clip; null for live microphone takes. */
+  val audioDurationMs: Long?,
+  /** Model output timeline duration (ms) across all retained frames, including finish/lookahead flush. */
+  val modelDurationMs: Long,
   val heads: List<HeadCopy>,
   val copyDurationMs: Long,
   /** Heads the SDK did not return for this take (a backend that omits one). */
@@ -47,6 +51,9 @@ internal class TakeSnapshot(
 
   val byteCount: Long = heads.sumOf { it.byteCount }
 
+  /** Returns the retained head with [name], or null if missing from this snapshot. */
+  fun head(name: String): HeadCopy? = heads.firstOrNull { it.name == name }
+
   /** 40 ms frames of the take (the CTC grid); 0 when no CTC head was retained. */
   val frameCount: Int = heads.firstOrNull { it.frameMs == 40 }?.frames ?: 0
 
@@ -57,6 +64,8 @@ internal class TakeSnapshot(
     "calibrationSha256" to calibrationSha256,
     "requestedContext" to requestedContext,
     "modelDefaultContext" to modelDefaultContext,
+    "audioDurationMs" to audioDurationMs,
+    "modelDurationMs" to modelDurationMs,
     "bytes" to byteCount,
     "copyDurationMs" to copyDurationMs,
     "frameCount" to frameCount,
@@ -105,6 +114,8 @@ internal class TakeSnapshot(
       calibrationSha256: String?,
       requestedContext: String?,
       modelDefaultContext: String?,
+      audioDurationMs: Long? = null,
+      modelDurationMs: Long? = null,
     ): Result {
       val startedAtMs = android.os.SystemClock.elapsedRealtime()
 
@@ -145,6 +156,10 @@ internal class TakeSnapshot(
       }
 
       val elapsed = android.os.SystemClock.elapsedRealtime() - startedAtMs
+      val resolvedModelDurationMs = modelDurationMs
+        ?: copies.firstOrNull { it.name == "timing_log_probs" }?.let { it.frames.toLong() * it.frameMs.toLong() }
+        ?: copies.firstOrNull { it.frameMs == 40 }?.let { it.frames.toLong() * it.frameMs.toLong() }
+        ?: 0L
       return Result(
         snapshot = if (copies.isEmpty()) {
           null
@@ -156,6 +171,8 @@ internal class TakeSnapshot(
             calibrationSha256 = calibrationSha256,
             requestedContext = requestedContext,
             modelDefaultContext = modelDefaultContext,
+            audioDurationMs = audioDurationMs,
+            modelDurationMs = resolvedModelDurationMs,
             heads = copies,
             copyDurationMs = elapsed,
             missingHeads = missing,
@@ -200,6 +217,24 @@ internal object TakeSnapshotStore {
     if (takeId != null && takeId != held.takeId) return false
     current = null
     true
+  }
+
+  fun clearIfIncompatible(
+    modelId: String?,
+    modelBuild: String?,
+    calibrationSha256: String?,
+  ): Boolean = synchronized(lock) {
+    val held = current ?: return false
+    val mismatch =
+      held.modelId != modelId ||
+        held.modelBuild != modelBuild ||
+        (held.calibrationSha256 != null && calibrationSha256 != null && held.calibrationSha256 != calibrationSha256)
+    if (mismatch) {
+      current = null
+      true
+    } else {
+      false
+    }
   }
 
   fun clear() {

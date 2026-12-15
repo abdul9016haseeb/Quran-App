@@ -1,6 +1,7 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo-modules-core';
 
 import type {
+  AlignTakeSnapshotOptions,
   PrepareModelOptions,
   StartListeningOptions,
   StartListeningResult,
@@ -10,6 +11,7 @@ import type {
   TajweedReferenceFetchResult,
   TajweedReferenceInfo,
   TajweedStopListeningResult,
+  TajweedTakeAlignmentResult,
   TajweedTakeSnapshotInfo,
 } from './TajweedEngine.types';
 
@@ -28,6 +30,9 @@ export declare class NativeTajweedEngineModule extends NativeModule<TajweedEngin
   releaseTakeSnapshotAsync(options?: {
     takeId?: number;
   } | null): Promise<{ released: boolean }>;
+  alignTakeSnapshotAsync(
+    options: AlignTakeSnapshotOptions,
+  ): Promise<TajweedTakeAlignmentResult>;
   startListeningAsync(
     options?: StartListeningOptions | null,
   ): Promise<StartListeningResult>;
