@@ -134,8 +134,13 @@ deliberately narrow:
   fetching and inspection) and M1.2a (pure-Kotlin aligner with 15 JVM tests) are
   committed in `0765abb`; M1.2b (snapshot alignment integration, lifecycle
   hardening and Oppo CPH2179 Tests A–E validation) is committed in `aa4a0a9`
-  and owner accepted for private R&D. M1.3 (next planned milestone) and M2
-  (calibrated decision engine) are not started. Device evidence, the separate
+  and owner accepted for private R&D. M1.3a Stage 1 (generic pure-Kotlin CTC
+  hypothesis scorer and family-threshold classifier, with no harness, SDK or
+  Quran-reference integration) is committed in `568f809` and accepted on
+  16 December 2026; it establishes no recitation detection accuracy and was not
+  device verified. The M1.3a detection experiment and Stage 2 harness
+  integration, and M2 (calibrated decision engine), are not started. Device
+  evidence, the separate
   Waydroid (LineageOS 20 / Android 13 / x86_64, SDK 4.1.0) regression run and
   the milestone limitations are recorded in `docs/development/TESTING.md`
   §16–§23 and summarised in `PROJECT_STATE.md` §3–§4. The Waydroid run is an
