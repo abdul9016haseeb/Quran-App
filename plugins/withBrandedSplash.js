@@ -15,9 +15,11 @@ const TEMPLATE_DIR = path.join(PLUGIN_DIR, 'templates');
 const BRANDED_SPLASH_XML = `<?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
   <item android:drawable="@color/splashscreen_background"/>
-  <item>
-    <bitmap android:gravity="center" android:src="@drawable/splashscreen_logo"/>
-  </item>
+  <item
+      android:width="288dp"
+      android:height="288dp"
+      android:gravity="center"
+      android:drawable="@drawable/splashscreen_logo"/>
 </layer-list>
 `;
 
@@ -108,6 +110,27 @@ function writeBrandSplashModule(projectRoot, packageName) {
 }
 
 /**
+ * Makes assets/splash-icon.png the only `splashscreen_logo` drawable, so a
+ * placeholder or older density-specific copy cannot override it.
+ */
+function writeSplashLogo(appRoot, resDir) {
+  for (const dir of fs.readdirSync(resDir)) {
+    if (!dir.startsWith('drawable')) continue;
+    for (const file of fs.readdirSync(path.join(resDir, dir))) {
+      if (path.parse(file).name === 'splashscreen_logo') {
+        fs.rmSync(path.join(resDir, dir, file));
+      }
+    }
+  }
+  const targetDir = path.join(resDir, 'drawable-nodpi');
+  fs.mkdirSync(targetDir, { recursive: true });
+  fs.copyFileSync(
+    path.join(appRoot, 'assets', 'splash-icon.png'),
+    path.join(targetDir, 'splashscreen_logo.png'),
+  );
+}
+
+/**
  * Configures the Android startup splash from tracked sources of truth:
  * - theme/drawable colours (API < 31 window background, API 31+ icon)
  * - MainActivity overlay (logo + spinner, dismissed from JS)
@@ -183,6 +206,10 @@ module.exports = function withBrandedSplash(config) {
         BRANDED_SPLASH_XML,
         'utf8',
       );
+      writeSplashLogo(
+        modConfig.modRequest.projectRoot,
+        path.join(projectRoot, 'app/src/main/res'),
+      );
 
       const v31Dir = path.join(projectRoot, 'app/src/main/res/values-v31');
       fs.mkdirSync(v31Dir, { recursive: true });
@@ -203,3 +230,4 @@ module.exports.resolvePackageName = resolvePackageName;
 module.exports.stripAppThemeSetter = stripAppThemeSetter;
 module.exports.ensureBrandSplashPackage = ensureBrandSplashPackage;
 module.exports.writeBrandSplashModule = writeBrandSplashModule;
+module.exports.writeSplashLogo = writeSplashLogo;
