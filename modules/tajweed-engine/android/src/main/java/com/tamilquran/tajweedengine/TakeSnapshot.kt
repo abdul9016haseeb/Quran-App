@@ -20,8 +20,17 @@ import ai.quranlab.tajweedformer.TajweedHeads
  * The copied heads are the ones the default session already computes and the SDK's `finish()` already returns, so no
  * session option changes and no extra engine work is introduced.
  */
+internal data class SnapshotDecodedToken(
+  val id: Int,
+  val firstMs: Long,
+  val peakMs: Long,
+  val lastMs: Long,
+  val confidence: Float,
+)
+
 internal class TakeSnapshot(
   val takeId: Long,
+  val sessionId: String? = null,
   val modelId: String?,
   val modelBuild: String?,
   val calibrationSha256: String?,
@@ -37,7 +46,10 @@ internal class TakeSnapshot(
   val copyDurationMs: Long,
   /** Heads the SDK did not return for this take (a backend that omits one). */
   val missingHeads: List<String>,
+  /** Compact decoded token list already produced by `session.finish().decoded()`; never holds matrices. */
+  val decodedTokens: List<SnapshotDecodedToken> = emptyList(),
 ) {
+  val takeKey: String = if (sessionId != null) "$sessionId:$takeId" else "legacy:$takeId"
   /** One retained head: `frames * classes` values, row major, the same layout the SDK uses. */
   class HeadCopy(
     val name: String,
@@ -59,6 +71,8 @@ internal class TakeSnapshot(
 
   fun toWireMap(): Map<String, Any?> = mapOf(
     "takeId" to takeId,
+    "sessionId" to sessionId,
+    "takeKey" to takeKey,
     "modelId" to modelId,
     "modelBuild" to modelBuild,
     "calibrationSha256" to calibrationSha256,
@@ -109,6 +123,7 @@ internal class TakeSnapshot(
     fun capture(
       heads: TajweedHeads,
       takeId: Long,
+      sessionId: String? = null,
       modelId: String?,
       modelBuild: String?,
       calibrationSha256: String?,
@@ -116,6 +131,7 @@ internal class TakeSnapshot(
       modelDefaultContext: String?,
       audioDurationMs: Long? = null,
       modelDurationMs: Long? = null,
+      decodedTokens: List<SnapshotDecodedToken> = emptyList(),
     ): Result {
       val startedAtMs = android.os.SystemClock.elapsedRealtime()
 
@@ -166,6 +182,7 @@ internal class TakeSnapshot(
         } else {
           TakeSnapshot(
             takeId = takeId,
+            sessionId = sessionId,
             modelId = modelId,
             modelBuild = modelBuild,
             calibrationSha256 = calibrationSha256,
@@ -176,6 +193,7 @@ internal class TakeSnapshot(
             heads = copies,
             copyDurationMs = elapsed,
             missingHeads = missing,
+            decodedTokens = decodedTokens,
           )
         },
         copyDurationMs = elapsed,

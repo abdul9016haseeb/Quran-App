@@ -152,6 +152,8 @@ export interface TajweedSnapshotHeadInfo {
  */
 export interface TajweedTakeSnapshotInfo {
   takeId: number;
+  sessionId?: string | null;
+  takeKey?: string;
   modelId: string | null;
   modelBuild: string | null;
   calibrationSha256: string | null;
@@ -288,6 +290,191 @@ export interface TajweedTakeAlignmentResult {
   backpointerBytes: number;
   wordTimings: TajweedWordTiming[];
   unitTimings?: TajweedUnitTiming[];
+}
+
+export type WholeTakeCandidateFamily =
+  | 'REFERENCE'
+  | 'OMISSION'
+  | 'REPETITION'
+  | 'SUBSTITUTION'
+  | 'WRONG_AYAH';
+
+export interface WholeTakeSubstitutionSpec {
+  wordIndex: number;
+  replacementId?: string;
+  replacementUnits: number[];
+  sourceSurah?: number;
+  sourceAyah?: number;
+  sourceWordIndex?: number;
+  isOracleAlternative?: boolean;
+}
+
+export interface WholeTakeWrongAyahSpec {
+  candidateId?: string;
+  surah: number;
+  ayah: number;
+  isOracleAlternative?: boolean;
+}
+
+export interface AnalyzeWholeTakeOptions {
+  surah: number;
+  ayah: number;
+  takeId?: number;
+  bankId?: string;
+  experimentConfigId?: string;
+  saveToLog?: boolean;
+  /**
+   * Include deterministic same-surah neighbor structural controls from the SDK's authoritative Quran
+   * reference pack as bank-search substitution/wrong-ayah candidates. Defaults to true; oracle
+   * alternatives remain explicit via `substitutions` / `wrongAyahs`.
+   */
+  autoGenerateCandidates?: boolean;
+  substitutions?: WholeTakeSubstitutionSpec[];
+  wrongAyahs?: WholeTakeWrongAyahSpec[];
+}
+
+export interface WholeTakeNormalizationSummary {
+  normalized: boolean;
+  maxAbsRowSumError: number;
+  tolerance: number;
+  scoreScaleLabel: 'log_probabilities' | 'unnormalized_log_potentials' | string;
+}
+
+export interface WholeTakeReferenceResult {
+  validPath: boolean;
+  failureCode: string | null;
+  failureMessage: string | null;
+  tokenCount: number;
+  forwardLogScore: number | null;
+  viterbiLogScore: number | null;
+}
+
+export interface WholeTakeFamilyResult {
+  family: WholeTakeCandidateFamily;
+  bankSearchScore: number | null;
+  bestCandidateId: string | null;
+  bestSdkWordIndex: number | null;
+  validCandidates: number;
+  invalidCandidates: number;
+  totalCandidates: number;
+}
+
+export interface WholeTakeCandidateResult {
+  candidateId: string;
+  family: WholeTakeCandidateFamily;
+  isOracleAlternative: boolean;
+  sdkWordIndex: number | null;
+  sourceSurah: number | null;
+  sourceAyah: number | null;
+  sourceWordIndex: number | null;
+  tokenCount: number;
+  validPath: boolean;
+  failureCode: string | null;
+  failureMessage: string | null;
+  forwardLogScore: number | null;
+  viterbiLogScore: number | null;
+  deltaForwardVsReference: number | null;
+}
+
+export interface WholeTakeLogSummary {
+  path: string;
+  lineCount: number;
+  bytes: number;
+}
+
+export interface WholeTakeDecoderWordDiff {
+  sdkWordIndex: number;
+  referenceUnits: number[];
+  decodedUnits: number[];
+  substitutions: number;
+  omissions: number;
+  insertions: number;
+  firstMs: number | null;
+  lastMs: number | null;
+  minConfidence: number | null;
+}
+
+export interface WholeTakeDecoderEditStep {
+  op: 'SUBSTITUTE' | 'OMIT' | 'INSERT';
+  sdkWordIndex: number | null;
+  referenceTokenId: number | null;
+  decodedTokenId: number | null;
+  decodedFirstMs: number | null;
+  decodedLastMs: number | null;
+  decodedConfidence: number | null;
+}
+
+export interface WholeTakeDecoderHypothesis {
+  version: string;
+  recordId: string;
+  surah: number;
+  ayah: number;
+  exactMatch: boolean;
+  ambiguousAlignment: boolean;
+  tiedStepCount: number;
+  editDistance: number;
+  referenceUnitCount: number;
+  decodedUnitCount: number;
+  substitutions: number;
+  omissions: number;
+  insertions: number;
+  filteredNonAcousticCount: number;
+  leadingInsertions: number;
+  changedWords: WholeTakeDecoderWordDiff[];
+  edits: WholeTakeDecoderEditStep[];
+}
+
+export interface WholeTakeAnalysisResult {
+  scoringVersion: string;
+  experimentConfigId: string;
+  recordId: string;
+  sessionId: string | null;
+  takeKey: string;
+  takeId: number;
+  surah: number;
+  ayah: number;
+  sdkWordCount: number;
+  bankId: string;
+  frameCount: number;
+  classCount: number;
+  frameMs: number;
+  blankToken: number;
+  wordBarToken: number;
+  deduplicatedCount: number;
+  normalization: WholeTakeNormalizationSummary;
+  reference: WholeTakeReferenceResult;
+  familyResults: WholeTakeFamilyResult[];
+  oracleResults: WholeTakeCandidateResult[];
+  candidates: WholeTakeCandidateResult[];
+  decoderHypothesis?: WholeTakeDecoderHypothesis | null;
+  logSummary: WholeTakeLogSummary;
+}
+
+export interface WholeTakeExportResult extends WholeTakeLogSummary {
+  sha256?: string;
+  content: string;
+}
+
+export interface WholeTakeShareResult extends WholeTakeLogSummary {
+  shared: boolean;
+  fileName: string;
+  uri: string;
+  sha256: string;
+}
+
+export interface WholeTakeSaveResult {
+  saved: boolean;
+  fileName: string;
+  relativePath: string;
+  uri: string;
+  lineCount: number;
+  bytes: number;
+  sha256: string;
+  sourcePath: string;
+}
+
+export interface WholeTakeClearResult extends WholeTakeLogSummary {
+  cleared: boolean;
 }
 
 export interface PrepareModelOptions {

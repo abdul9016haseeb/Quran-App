@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+  <!-- Strictly scopes temporary share URIs to Stage 2 experiment JSONL files only. -->
+  <files-path name="tajweed_experiments" path="tajweed_experiments/" />
+</paths>

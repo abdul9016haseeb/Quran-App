@@ -16,8 +16,11 @@ import {
   addRecognitionChunkListener,
   addTakeCompletedListener,
   alignTakeSnapshot,
+  analyzeWholeTake,
   cancelListening,
+  clearWholeTakeResults,
   diagnose,
+  exportWholeTakeResults,
   fetchReferencePack,
   getReferenceInfo,
   getStatus,
@@ -27,6 +30,8 @@ import {
   parseTajweedAlignmentError,
   prepareModel,
   releaseTakeSnapshot,
+  saveWholeTakeResultsToDownloads,
+  shareWholeTakeResults,
   startListening,
   stopListening,
   type TajweedAlignmentError,
@@ -40,6 +45,10 @@ import {
   type TajweedTakeCompletedEvent,
   type TajweedTakeSnapshotInfo,
   type TajweedTokenInfo,
+  type WholeTakeAnalysisResult,
+  type WholeTakeExportResult,
+  type WholeTakeSaveResult,
+  type WholeTakeShareResult,
 } from '../../../modules/tajweed-engine/src';
 import { useAppTheme } from '../../app/providers/PreferencesProvider';
 
@@ -120,6 +129,17 @@ function TajweedSmokeHarnessInner() {
     useState<TajweedTakeAlignmentResult | null>(null);
   const [alignmentError, setAlignmentError] =
     useState<TajweedAlignmentError | null>(null);
+  const [wholeTakeBusy, setWholeTakeBusy] = useState(false);
+  const [wholeTakeResult, setWholeTakeResult] =
+    useState<WholeTakeAnalysisResult | null>(null);
+  const [wholeTakeError, setWholeTakeError] =
+    useState<TajweedAlignmentError | null>(null);
+  const [wholeTakeExport, setWholeTakeExport] =
+    useState<WholeTakeExportResult | null>(null);
+  const [wholeTakeShare, setWholeTakeShare] =
+    useState<WholeTakeShareResult | null>(null);
+  const [wholeTakeSave, setWholeTakeSave] =
+    useState<WholeTakeSaveResult | null>(null);
   const mountedRef = useRef(true);
   const sessionStartMsRef = useRef<number | null>(null);
   const lastChunkArrivalMsRef = useRef<number | null>(null);
@@ -519,6 +539,7 @@ function TajweedSmokeHarnessInner() {
       if (mountedRef.current) {
         setSnapshotInfo(null);
         setAlignmentResult(null);
+        setWholeTakeResult(null);
       }
     } catch (err: unknown) {
       pushLog(`releaseTakeSnapshot failed: ${String(err)}`);
@@ -593,6 +614,118 @@ function TajweedSmokeHarnessInner() {
       return;
     }
     await alignSnapshotFor(surah, ayah, 'inputs');
+  };
+
+  const handleAnalyzeWholeTake = async () => {
+    const surah = Number(referenceSurahInput.trim());
+    const ayah = Number(referenceAyahInput.trim());
+    if (!Number.isInteger(surah) || !Number.isInteger(ayah)) {
+      const msg = `analyze inputs invalid: surah="${referenceSurahInput}" ayah="${referenceAyahInput}"`;
+      setWholeTakeError({ code: 'invalid_arguments', message: msg });
+      pushLog(msg);
+      return;
+    }
+    setWholeTakeBusy(true);
+    setWholeTakeError(null);
+    const t0 = Date.now();
+    pushLog(
+      `analyzeWholeTake ${surah}:${ayah} (takeId=${snapshotInfo?.takeId ?? 'none'}) requested...`,
+    );
+    try {
+      const result = await analyzeWholeTake({
+        surah,
+        ayah,
+        takeId: snapshotInfo?.takeId ?? undefined,
+        saveToLog: true,
+      });
+      const elapsedMs = Date.now() - t0;
+      if (!mountedRef.current) return;
+      setWholeTakeResult(result);
+      pushLog(
+        `analyzeWholeTake ${surah}:${ayah} done in ${elapsedMs}ms: norm=${String(result.normalization.normalized)} (${result.normalization.scoreScaleLabel}) refValid=${String(result.reference.validPath)} refFwd=${result.reference.forwardLogScore?.toFixed(2) ?? 'n/a'} logLines=${result.logSummary.lineCount}`,
+      );
+    } catch (err: unknown) {
+      const elapsedMs = Date.now() - t0;
+      const typed = parseTajweedAlignmentError(err);
+      if (!mountedRef.current) return;
+      setWholeTakeError(typed);
+      setWholeTakeResult(null);
+      pushLog(
+        `analyzeWholeTake rejected [${typed.code}] after ${elapsedMs}ms: ${typed.message}`,
+      );
+    } finally {
+      if (mountedRef.current) setWholeTakeBusy(false);
+    }
+  };
+
+  const handleExportWholeTake = async () => {
+    try {
+      const exported = await exportWholeTakeResults();
+      if (!mountedRef.current) return;
+      setWholeTakeExport(exported);
+      pushLog(
+        `exportWholeTakeResults: lines=${exported.lineCount} bytes=${exported.bytes} sha256=${exported.sha256 ?? 'n/a'} path=${exported.path}`,
+      );
+    } catch (err: unknown) {
+      pushLog(`exportWholeTakeResults failed: ${String(err)}`);
+    }
+  };
+
+  const handleShareWholeTake = async () => {
+    setWholeTakeBusy(true);
+    setWholeTakeError(null);
+    try {
+      const shared = await shareWholeTakeResults();
+      if (!mountedRef.current) return;
+      setWholeTakeShare(shared);
+      pushLog(
+        `shareWholeTakeResults: lines=${shared.lineCount} bytes=${shared.bytes} sha256=${shared.sha256} file=${shared.fileName}`,
+      );
+    } catch (err: unknown) {
+      const typed = parseTajweedAlignmentError(err);
+      if (!mountedRef.current) return;
+      setWholeTakeError(typed);
+      pushLog(`shareWholeTakeResults failed [${typed.code}]: ${typed.message}`);
+    } finally {
+      if (mountedRef.current) setWholeTakeBusy(false);
+    }
+  };
+
+  const handleSaveWholeTakeToDownloads = async () => {
+    setWholeTakeBusy(true);
+    setWholeTakeError(null);
+    try {
+      const saved = await saveWholeTakeResultsToDownloads();
+      if (!mountedRef.current) return;
+      setWholeTakeSave(saved);
+      pushLog(
+        `saveWholeTakeResultsToDownloads: lines=${saved.lineCount} bytes=${saved.bytes} sha256=${saved.sha256} path=${saved.relativePath}`,
+      );
+    } catch (err: unknown) {
+      const typed = parseTajweedAlignmentError(err);
+      if (!mountedRef.current) return;
+      setWholeTakeError(typed);
+      pushLog(
+        `saveWholeTakeResultsToDownloads failed [${typed.code}]: ${typed.message}`,
+      );
+    } finally {
+      if (mountedRef.current) setWholeTakeBusy(false);
+    }
+  };
+
+  const handleClearWholeTake = async () => {
+    try {
+      const cleared = await clearWholeTakeResults();
+      if (!mountedRef.current) return;
+      setWholeTakeExport(null);
+      setWholeTakeShare(null);
+      setWholeTakeSave(null);
+      pushLog(
+        `clearWholeTakeResults: cleared=${String(cleared.cleared)} lines=${cleared.lineCount}`,
+      );
+    } catch (err: unknown) {
+      pushLog(`clearWholeTakeResults failed: ${String(err)}`);
+    }
   };
 
   const resetSessionCounters = () => {
@@ -983,7 +1116,11 @@ function TajweedSmokeHarnessInner() {
                     accessibilityRole="button"
                     accessibilityLabel={`Inspect reference ${surah}:${ayah}`}
                     disabled={referenceInspectBusy || busy}
-                    onPress={() => inspectAyah(surah, ayah, 'preset')}
+                    onPress={() => {
+                      setReferenceSurahInput(String(surah));
+                      setReferenceAyahInput(String(ayah));
+                      inspectAyah(surah, ayah, 'preset');
+                    }}
                     style={[
                       styles.clipPill,
                       {
@@ -1136,6 +1273,109 @@ function TajweedSmokeHarnessInner() {
                   }
                   label="Align Inputs"
                   onPress={handleAlignFromInputs}
+                />
+              </View>
+            </View>
+
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  borderRadius: theme.radii.md,
+                },
+              ]}
+            >
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                M1.3a Stage 2 — Whole-Take Detection (__DEV__)
+              </Text>
+              <Text style={[styles.mono, { color: theme.colors.textSecondary }]}>
+                Experimental uncalibrated CTC candidate scoring (not a Tajweed grade or Quran verdict).
+                {'\n'}Target input: {referenceSurahInput.trim() || '?'}:{referenceAyahInput.trim() || '?'}
+                {'\n'}Analysis:{' '}
+                {wholeTakeResult
+                  ? `${wholeTakeResult.surah}:${wholeTakeResult.ayah} · takeId=${wholeTakeResult.takeId} · bank=${wholeTakeResult.bankId} · sdkWords=${wholeTakeResult.sdkWordCount} · ${wholeTakeResult.frameCount}x${wholeTakeResult.classCount}@${wholeTakeResult.frameMs}ms`
+                  : '-'}
+                {wholeTakeResult
+                  ? `\nNormalization: normalized=${String(wholeTakeResult.normalization.normalized)} · maxErr=${wholeTakeResult.normalization.maxAbsRowSumError.toExponential(2)} · scale=${wholeTakeResult.normalization.scoreScaleLabel}`
+                  : ''}
+                {wholeTakeResult
+                  ? `\nReference: valid=${String(wholeTakeResult.reference.validPath)} · fwd=${wholeTakeResult.reference.forwardLogScore?.toFixed(2) ?? 'n/a'} · vit=${wholeTakeResult.reference.viterbiLogScore?.toFixed(2) ?? 'n/a'}${wholeTakeResult.reference.failureCode ? ` · err=${wholeTakeResult.reference.failureCode}` : ''}`
+                  : ''}
+                {wholeTakeResult
+                  ? `\nFamilies (D_c): ${wholeTakeResult.familyResults
+                      .map(
+                        (f) =>
+                          `${f.family}: D_c=${f.bankSearchScore != null ? f.bankSearchScore.toFixed(2) : 'n/a'} (${f.validCandidates}/${f.totalCandidates} valid${f.invalidCandidates > 0 ? `, ${f.invalidCandidates} invalid` : ''}${f.bestCandidateId ? `, best=${f.bestCandidateId}` : ''})`,
+                      )
+                      .join(' | ')}`
+                  : ''}
+                {wholeTakeResult
+                  ? (() => {
+                      const invalids = wholeTakeResult.candidates.filter((c) => !c.validPath);
+                      return invalids.length > 0
+                        ? `\nInvalid paths (${invalids.length}): ${invalids
+                            .slice(0, 8)
+                            .map((c) => `${c.candidateId}[${c.failureCode ?? 'INVALID'}]`)
+                            .join(', ')}${invalids.length > 8 ? ' …' : ''}`
+                        : '\nInvalid paths: 0';
+                    })()
+                  : ''}
+                {wholeTakeResult
+                  ? `\nOracle alternatives: ${wholeTakeResult.oracleResults.length} (separate from bank search)`
+                  : ''}
+                {wholeTakeResult?.decoderHypothesis
+                  ? `\nDecoder (${wholeTakeResult.decoderHypothesis.version}): exact=${String(wholeTakeResult.decoderHypothesis.exactMatch)} dist=${wholeTakeResult.decoderHypothesis.editDistance} (S=${wholeTakeResult.decoderHypothesis.substitutions}/O=${wholeTakeResult.decoderHypothesis.omissions}/I=${wholeTakeResult.decoderHypothesis.insertions}) ambig=${String(wholeTakeResult.decoderHypothesis.ambiguousAlignment)} words=[${wholeTakeResult.decoderHypothesis.changedWords.map((w) => `w${w.sdkWordIndex}`).join(',') || 'none'}]`
+                  : ''}
+                {wholeTakeResult
+                  ? `\nJSONL store: ${wholeTakeResult.logSummary.lineCount} lines (${wholeTakeResult.logSummary.bytes} B)`
+                  : ''}
+                {wholeTakeExport
+                  ? `\nExported: ${wholeTakeExport.lineCount} lines (${wholeTakeExport.bytes} B)${wholeTakeExport.sha256 ? ` · sha256=${wholeTakeExport.sha256.slice(0, 12)}` : ''} @ ${wholeTakeExport.path}`
+                  : ''}
+                {wholeTakeShare
+                  ? `\nShared: ${wholeTakeShare.lineCount} lines (${wholeTakeShare.bytes} B) · sha256=${wholeTakeShare.sha256.slice(0, 12)} · ${wholeTakeShare.fileName}`
+                  : ''}
+                {wholeTakeSave
+                  ? `\nSaved copy: ${wholeTakeSave.lineCount} lines (${wholeTakeSave.bytes} B) · sha256=${wholeTakeSave.sha256.slice(0, 12)} @ ${wholeTakeSave.relativePath}`
+                  : ''}
+                {'\n'}Next captures: set Surah/Ayah inputs (e.g. 1:2 clean, human-labelled substitution & wrong-ayah takes); keep labels external.
+                {wholeTakeError
+                  ? `\nAnalysis error: [${wholeTakeError.code}] ${wholeTakeError.message}`
+                  : ''}
+              </Text>
+              <View style={styles.btnRow}>
+                <ActionButton
+                  disabled={
+                    wholeTakeBusy ||
+                    busy ||
+                    !status?.modelReady ||
+                    isReferenceFetching
+                  }
+                  label="Analyze Take"
+                  onPress={handleAnalyzeWholeTake}
+                  primary
+                />
+                <ActionButton
+                  disabled={wholeTakeBusy}
+                  label="Export JSONL"
+                  onPress={handleExportWholeTake}
+                />
+                <ActionButton
+                  disabled={wholeTakeBusy}
+                  label="Share JSONL"
+                  onPress={handleShareWholeTake}
+                />
+                <ActionButton
+                  disabled={wholeTakeBusy}
+                  label="Save Copy"
+                  onPress={handleSaveWholeTakeToDownloads}
+                />
+                <ActionButton
+                  disabled={wholeTakeBusy}
+                  label="Clear Results"
+                  onPress={handleClearWholeTake}
                 />
               </View>
             </View>

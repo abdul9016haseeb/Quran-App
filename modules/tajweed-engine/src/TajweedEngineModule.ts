@@ -2,6 +2,7 @@ import { NativeModule, requireOptionalNativeModule } from 'expo-modules-core';
 
 import type {
   AlignTakeSnapshotOptions,
+  AnalyzeWholeTakeOptions,
   PrepareModelOptions,
   StartListeningOptions,
   StartListeningResult,
@@ -13,6 +14,11 @@ import type {
   TajweedStopListeningResult,
   TajweedTakeAlignmentResult,
   TajweedTakeSnapshotInfo,
+  WholeTakeAnalysisResult,
+  WholeTakeClearResult,
+  WholeTakeExportResult,
+  WholeTakeSaveResult,
+  WholeTakeShareResult,
 } from './TajweedEngine.types';
 
 export declare class NativeTajweedEngineModule extends NativeModule<TajweedEngineModuleEvents> {
@@ -33,6 +39,13 @@ export declare class NativeTajweedEngineModule extends NativeModule<TajweedEngin
   alignTakeSnapshotAsync(
     options: AlignTakeSnapshotOptions,
   ): Promise<TajweedTakeAlignmentResult>;
+  analyzeWholeTakeAsync(
+    options: AnalyzeWholeTakeOptions,
+  ): Promise<WholeTakeAnalysisResult>;
+  exportWholeTakeResultsAsync(): Promise<WholeTakeExportResult>;
+  shareWholeTakeResultsAsync(): Promise<WholeTakeShareResult>;
+  saveWholeTakeResultsToDownloadsAsync(): Promise<WholeTakeSaveResult>;
+  clearWholeTakeResultsAsync(): Promise<WholeTakeClearResult>;
   startListeningAsync(
     options?: StartListeningOptions | null,
   ): Promise<StartListeningResult>;

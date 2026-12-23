@@ -47,6 +47,7 @@ internal class ActiveTakeHandle<SessionT, BackendT>(
   val sampleAudioDurationMs: Long?,
   val sessionContext: String?,
   val completionSent: AtomicBoolean = AtomicBoolean(false),
+  val errorEmitted: AtomicBoolean = AtomicBoolean(false),
   val snapshotClaimed: AtomicBoolean = AtomicBoolean(false),
   val finishDeferred: CompletableDeferred<TakeFinishOutcome<BackendT>> = CompletableDeferred(),
   @Volatile var latestText: String = "",
@@ -249,14 +250,15 @@ internal class TakeLifecycleCoordinator<SessionT, HeadsT, BackendT>(
     val finishOutput = try {
       runSessionFinish(handle.session)
     } catch (err: Throwable) {
+      if (err is CancellationException) {
+        throw err
+      }
       val handledOutcome = sessionMutex.withLock {
         val expected = getExpectedCancellation(handle.token)
-        if (isCancellationError(err) && expected != null) {
+        if (isCancellationError(err)) {
           val outcome = buildCancelledOrInactiveOutcome(handle, expected)
           completeAndEmitLocked(handle, outcome, emitCompleted)
           outcome
-        } else if (err is CancellationException && handle.finishDeferred.isCompleted) {
-          handle.finishDeferred.getCompleted()
         } else {
           val streamDurationMs = handle.latestEndMs
           val failureOutcome = TakeFinishOutcome(

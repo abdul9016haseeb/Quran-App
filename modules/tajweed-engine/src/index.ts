@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import TajweedEngineNativeModule from './TajweedEngineModule';
 import type {
   AlignTakeSnapshotOptions,
+  AnalyzeWholeTakeOptions,
   PrepareModelOptions,
   StartListeningOptions,
   StartListeningResult,
@@ -18,6 +19,11 @@ import type {
   TajweedTakeAlignmentResult,
   TajweedTakeCompletedEvent,
   TajweedTakeSnapshotInfo,
+  WholeTakeAnalysisResult,
+  WholeTakeClearResult,
+  WholeTakeExportResult,
+  WholeTakeSaveResult,
+  WholeTakeShareResult,
 } from './TajweedEngine.types';
 
 export type * from './TajweedEngine.types';
@@ -90,6 +96,34 @@ export async function alignTakeSnapshot(
   options: AlignTakeSnapshotOptions,
 ): Promise<TajweedTakeAlignmentResult> {
   return assertAndroidModule().alignTakeSnapshotAsync(options);
+}
+
+/**
+ * M1.3a Stage 2 (__DEV__): Scores whole-take candidate banks against retained `timing_log_probs`.
+ * By default the bank adds deterministic same-surah neighbor structural controls from the cached SDK
+ * reference pack; explicit substitutions/wrongAyahs can add caller-selected or oracle alternatives.
+ * Uncalibrated experimental scores only — never a Tajweed grade or Quran correctness verdict.
+ */
+export async function analyzeWholeTake(
+  options: AnalyzeWholeTakeOptions,
+): Promise<WholeTakeAnalysisResult> {
+  return assertAndroidModule().analyzeWholeTakeAsync(options);
+}
+
+export async function exportWholeTakeResults(): Promise<WholeTakeExportResult> {
+  return assertAndroidModule().exportWholeTakeResultsAsync();
+}
+
+export async function shareWholeTakeResults(): Promise<WholeTakeShareResult> {
+  return assertAndroidModule().shareWholeTakeResultsAsync();
+}
+
+export async function saveWholeTakeResultsToDownloads(): Promise<WholeTakeSaveResult> {
+  return assertAndroidModule().saveWholeTakeResultsToDownloadsAsync();
+}
+
+export async function clearWholeTakeResults(): Promise<WholeTakeClearResult> {
+  return assertAndroidModule().clearWholeTakeResultsAsync();
 }
 
 /** Extracts a typed `{ code, message }` error object from native alignment rejections. */

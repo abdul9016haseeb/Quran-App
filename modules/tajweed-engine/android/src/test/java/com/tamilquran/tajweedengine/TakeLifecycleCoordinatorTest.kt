@@ -1,5 +1,6 @@
 package com.tamilquran.tajweedengine
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -306,5 +307,185 @@ class TakeLifecycleCoordinatorTest {
     )
     TakeSnapshotStore.clear()
     assertNull(TakeSnapshotStore.peek())
+  }
+
+  @Test
+  fun sdkCancellationWithoutExpectedRecordResolvesCancelledWithoutError() = runBlocking {
+    for (rethrow in listOf(true, false)) {
+      val coordinator = newCoordinator()
+      val errorCount = AtomicInteger(0)
+      val emitted = mutableListOf<TakeFinishOutcome<String>>()
+
+      val handle = ActiveTakeHandle<Long, String>(
+        token = 201L,
+        session = 201L,
+        isSampleAudio = false,
+        sampleAudioDurationMs = null,
+        sessionContext = "c16_l64",
+      )
+      handle.latestText = "ب"
+      handle.latestSettled = 1
+      handle.latestEndMs = 640L
+
+      coordinator.sessionMutex.lock()
+      coordinator.setActiveTakeLocked(handle)
+      coordinator.sessionMutex.unlock()
+
+      val outcome = coordinator.finalizeTakeOnce(
+        handle = handle,
+        requestedReason = if (rethrow) "FINISHED" else "SOURCE_END",
+        rethrowFinishError = rethrow,
+        runSessionFinish = { _ -> throw IllegalStateException("cancelled") },
+        captureSnapshot = { _, _, _, _ -> mapOf("retained" to true) },
+        resolveFallbackBackend = { "CPU" },
+        onFinishFailure = { errorCount.incrementAndGet() },
+        emitCompleted = { emitted.add(it) },
+      )
+
+      assertEquals("CANCELLED", outcome.reason)
+      assertEquals(false, outcome.snapshotReport["retained"])
+      assertEquals(0, errorCount.get())
+      assertEquals(1, emitted.size)
+      assertEquals("CANCELLED", emitted[0].reason)
+      assertNull(coordinator.activeTake)
+    }
+  }
+
+  @Test
+  fun sdkCancellationPreservesBackgroundExpectedReason() = runBlocking {
+    val coordinator = newCoordinator()
+    val errorCount = AtomicInteger(0)
+    val emitted = mutableListOf<TakeFinishOutcome<String>>()
+
+    val handle = ActiveTakeHandle<Long, String>(
+      token = 202L,
+      session = 202L,
+      isSampleAudio = false,
+      sampleAudioDurationMs = null,
+      sessionContext = "c16_l64",
+    )
+    handle.latestEndMs = 960L
+
+    coordinator.sessionMutex.lock()
+    coordinator.setActiveTakeLocked(handle)
+    coordinator.recordExpectedCancellation(
+      token = handle.token,
+      reason = "BACKGROUND",
+      finalText = "ب",
+      settledCount = 1,
+      durationMs = 960L,
+      audioDurationMs = null,
+      modelDurationMs = 960L,
+      lastTokenMs = 400L,
+      backend = "CPU",
+    )
+    coordinator.sessionMutex.unlock()
+
+    val outcome = coordinator.finalizeTakeOnce(
+      handle = handle,
+      requestedReason = "FINISHED",
+      rethrowFinishError = true,
+      runSessionFinish = { _ -> throw IllegalStateException("cancelled") },
+      captureSnapshot = { _, _, _, _ -> mapOf("retained" to true) },
+      resolveFallbackBackend = { "CPU" },
+      onFinishFailure = { errorCount.incrementAndGet() },
+      emitCompleted = { emitted.add(it) },
+    )
+
+    assertEquals("BACKGROUND", outcome.reason)
+    assertEquals(0, errorCount.get())
+    assertEquals(1, emitted.size)
+    assertEquals("BACKGROUND", emitted[0].reason)
+    assertNull(coordinator.activeTake)
+  }
+
+  @Test
+  fun coroutineCancellationExceptionPropagatesWithoutErrorOrCompletion() = runBlocking {
+    val coordinator = newCoordinator()
+    val errorCount = AtomicInteger(0)
+    val completionCount = AtomicInteger(0)
+
+    val handle = ActiveTakeHandle<Long, String>(
+      token = 203L,
+      session = 203L,
+      isSampleAudio = false,
+      sampleAudioDurationMs = null,
+      sessionContext = "c16_l64",
+    )
+
+    coordinator.sessionMutex.lock()
+    coordinator.setActiveTakeLocked(handle)
+    coordinator.sessionMutex.unlock()
+
+    var caught: CancellationException? = null
+    try {
+      coordinator.finalizeTakeOnce(
+        handle = handle,
+        requestedReason = "FINISHED",
+        rethrowFinishError = false,
+        runSessionFinish = { _ -> throw CancellationException("scope_cancelled") },
+        captureSnapshot = { _, _, _, _ -> mapOf("retained" to true) },
+        resolveFallbackBackend = { "CPU" },
+        onFinishFailure = { errorCount.incrementAndGet() },
+        emitCompleted = { completionCount.incrementAndGet() },
+      )
+    } catch (err: CancellationException) {
+      caught = err
+    }
+
+    assertNotNull(caught)
+    assertEquals(0, errorCount.get())
+    assertEquals(0, completionCount.get())
+    assertFalse(handle.finishDeferred.isCompleted)
+  }
+
+  @Test
+  fun duplicateTakeScopedErrorAttemptsEmitOnlyOnce() = runBlocking {
+    val coordinator = newCoordinator()
+    val errorCount = AtomicInteger(0)
+    var lastError: String? = null
+
+    val handle = ActiveTakeHandle<Long, String>(
+      token = 204L,
+      session = 204L,
+      isSampleAudio = false,
+      sampleAudioDurationMs = null,
+      sessionContext = "c16_l64",
+    )
+
+    coordinator.sessionMutex.lock()
+    coordinator.setActiveTakeLocked(handle)
+    coordinator.sessionMutex.unlock()
+
+    var rethrown: Throwable? = null
+    try {
+      coordinator.finalizeTakeOnce(
+        handle = handle,
+        requestedReason = "FINISHED",
+        rethrowFinishError = true,
+        runSessionFinish = { _ -> throw IllegalStateException("native_failure") },
+        captureSnapshot = { _, _, _, _ -> mapOf("retained" to true) },
+        resolveFallbackBackend = { "CPU" },
+        onFinishFailure = {},
+        emitCompleted = {},
+      )
+    } catch (err: Throwable) {
+      rethrown = err
+      if (handle.errorEmitted.compareAndSet(false, true)) {
+        lastError = err.message
+        errorCount.incrementAndGet()
+      }
+    }
+
+    // Second concurrent/subsequent error path for the exact same handle must be a no-op.
+    if (handle.errorEmitted.compareAndSet(false, true)) {
+      lastError = "duplicate_error"
+      errorCount.incrementAndGet()
+    }
+
+    assertNotNull(rethrown)
+    assertEquals(1, errorCount.get())
+    assertEquals("native_failure", lastError)
+    assertNull(coordinator.activeTake)
   }
 }

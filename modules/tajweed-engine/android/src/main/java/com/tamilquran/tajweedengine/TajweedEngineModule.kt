@@ -11,8 +11,15 @@ import ai.quranlab.tajweedformer.TajweedReference
 import ai.quranlab.tajweedformer.TajweedSession
 import ai.quranlab.tajweedformer.TajweedSessionOptions
 import ai.quranlab.tajweedformer.TajweedToken
+import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Environment
 import android.os.SystemClock
+import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -25,6 +32,12 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
 private enum class EngineLifecycleState(val wireName: String) {
@@ -38,10 +51,11 @@ private enum class EngineLifecycleState(val wireName: String) {
 private class EngineOperationException(
   val errorMap: Map<String, Any?>,
   cause: Throwable? = null,
+  val emitError: Boolean = true,
 ) : Exception(errorMap["message"] as? String ?: "engine_error", cause)
 
-private fun isTajweedCancellationError(err: Throwable): Boolean =
-  err is CancellationException || (err is TajweedError && err.code == "cancelled")
+private fun isSdkCancellationError(err: Throwable): Boolean =
+  err is TajweedError && err.code == "cancelled"
 
 private fun buildNotFinishedSnapshotReport(reason: String): Map<String, Any?> = mapOf(
   "retained" to false,
@@ -54,12 +68,13 @@ private fun buildNotFinishedSnapshotReport(reason: String): Map<String, Any?> = 
 )
 
 private object TajweedProcessRuntime {
+  val processSessionId: String = UUID.randomUUID().toString()
   val engineMutex = Mutex()
   val sessionCounter = AtomicLong(0L)
   val coordinator = TakeLifecycleCoordinator<TajweedSession, TajweedHeads, TajweedBackend>(
     sessionMutex = Mutex(),
     notFinishedSnapshotReport = ::buildNotFinishedSnapshotReport,
-    isCancellationError = ::isTajweedCancellationError,
+    isCancellationError = ::isSdkCancellationError,
   )
 
   val sessionMutex: Mutex
@@ -331,6 +346,214 @@ class TajweedEngineModule : Module() {
       }
     }
 
+    /**
+     * M1.3a Stage 2: Evaluates fixed candidate banks against retained `timing_log_probs` via
+     * [WholeTakeDetectionAnalyzer] and optionally appends compact JSONL to app-private storage.
+     * Bank-search substitution and wrong-ayah candidates are derived from authoritative SDK
+     * reference neighbors by default; explicit options remain available for selected/oracle controls.
+     */
+    AsyncFunction("analyzeWholeTakeAsync") { options: Map<String, Any?>?, promise: Promise ->
+      moduleScope.launch {
+        try {
+          val result = analyzeWholeTakeInternal(options)
+          promise.resolve(result)
+        } catch (err: CancellationException) {
+          throw err
+        } catch (err: EngineOperationException) {
+          val code = (err.errorMap["code"] as? String) ?: "analysis_failed"
+          val message = (err.errorMap["message"] as? String) ?: code
+          promise.reject(code, message, err)
+        } catch (err: TajweedError) {
+          val mapped = mapTajweedError(err)
+          val code = (mapped["code"] as? String) ?: "analysis_failed"
+          val message = (mapped["message"] as? String) ?: "Whole-take analysis failed"
+          promise.reject(code, message, err)
+        } catch (err: Throwable) {
+          promise.reject("analysis_failed", err.message ?: "Whole-take analysis failed", err)
+        }
+      }
+    }
+
+    AsyncFunction("exportWholeTakeResultsAsync") { promise: Promise ->
+      moduleScope.launch {
+        try {
+          val exported = experimentStore().exportAll()
+          promise.resolve(
+            mapOf(
+              "path" to exported.path,
+              "lineCount" to exported.lineCount,
+              "bytes" to exported.bytes,
+              "sha256" to exported.sha256,
+              "content" to exported.content,
+            ),
+          )
+        } catch (err: CancellationException) {
+          throw err
+        } catch (err: Throwable) {
+          promise.reject("export_failed", err.message ?: "Failed to export experiment results", err)
+        }
+      }
+    }
+
+    AsyncFunction("shareWholeTakeResultsAsync") { promise: Promise ->
+      moduleScope.launch {
+        try {
+          val snapshot = experimentStore().inspectFile()
+          if (!snapshot.exists || snapshot.bytes <= 0L) {
+            promise.reject(
+              "export_empty",
+              "No experiment JSONL records exist to share yet.",
+              null,
+            )
+            return@launch
+          }
+          val context = appContextSafe
+          val authority = "${context.packageName}.tajweed_experiments.fileprovider"
+          val uri = FileProvider.getUriForFile(context, authority, snapshot.file)
+          val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, snapshot.file.name)
+            clipData = ClipData.newUri(context.contentResolver, snapshot.file.name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          val chooser = Intent.createChooser(sendIntent, "Share experiment JSONL").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          val activity = appContext.currentActivity
+          if (activity != null) {
+            activity.runOnUiThread {
+              try {
+                activity.startActivity(Intent.createChooser(sendIntent, "Share experiment JSONL"))
+                promise.resolve(
+                  mapOf(
+                    "shared" to true,
+                    "fileName" to snapshot.file.name,
+                    "uri" to uri.toString(),
+                    "lineCount" to snapshot.lineCount,
+                    "bytes" to snapshot.bytes,
+                    "sha256" to snapshot.sha256,
+                    "path" to snapshot.path,
+                  ),
+                )
+              } catch (err: Throwable) {
+                promise.reject("share_failed", err.message ?: "Failed to open share sheet", err)
+              }
+            }
+          } else {
+            context.startActivity(chooser)
+            promise.resolve(
+              mapOf(
+                "shared" to true,
+                "fileName" to snapshot.file.name,
+                "uri" to uri.toString(),
+                "lineCount" to snapshot.lineCount,
+                "bytes" to snapshot.bytes,
+                "sha256" to snapshot.sha256,
+                "path" to snapshot.path,
+              ),
+            )
+          }
+        } catch (err: CancellationException) {
+          throw err
+        } catch (err: Throwable) {
+          promise.reject("share_failed", err.message ?: "Failed to share experiment results", err)
+        }
+      }
+    }
+
+    AsyncFunction("saveWholeTakeResultsToDownloadsAsync") { promise: Promise ->
+      moduleScope.launch {
+        try {
+          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            promise.reject(
+              "save_unsupported",
+              "Saving directly to Downloads without storage permission requires Android 10 (API 29) or newer.",
+              null,
+            )
+            return@launch
+          }
+          val snapshot = experimentStore().inspectFile()
+          if (!snapshot.exists || snapshot.bytes <= 0L) {
+            promise.reject(
+              "export_empty",
+              "No experiment JSONL records exist to save yet.",
+              null,
+            )
+            return@launch
+          }
+          val rawBytes = snapshot.file.readBytes()
+          val actualSha = WholeTakeExperimentStore.sha256Hex(rawBytes)
+          val formatter = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+          }
+          val exportFileName = WholeTakeExperimentStore.buildExportFileName(
+            timestampUtc = formatter.format(Date()),
+            sha256 = actualSha,
+          )
+          val relativeDir = "${Environment.DIRECTORY_DOWNLOADS}/TamilQuranExperiments"
+          val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, exportFileName)
+            put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+            put(MediaStore.Downloads.RELATIVE_PATH, relativeDir)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+          }
+          val resolver = appContextSafe.contentResolver
+          val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+          val itemUri = resolver.insert(collection, values)
+            ?: throw IllegalStateException("MediaStore failed to allocate a Downloads entry.")
+          try {
+            resolver.openOutputStream(itemUri, "w")?.use { output ->
+              output.write(rawBytes)
+              output.flush()
+            } ?: throw IllegalStateException("MediaStore returned a null output stream.")
+            val finalized = ContentValues().apply {
+              put(MediaStore.Downloads.IS_PENDING, 0)
+            }
+            resolver.update(itemUri, finalized, null, null)
+          } catch (err: Throwable) {
+            resolver.delete(itemUri, null, null)
+            throw err
+          }
+          promise.resolve(
+            mapOf(
+              "saved" to true,
+              "fileName" to exportFileName,
+              "relativePath" to "$relativeDir/$exportFileName",
+              "uri" to itemUri.toString(),
+              "lineCount" to snapshot.lineCount,
+              "bytes" to rawBytes.size.toLong(),
+              "sha256" to actualSha,
+              "sourcePath" to snapshot.path,
+            ),
+          )
+        } catch (err: CancellationException) {
+          throw err
+        } catch (err: Throwable) {
+          promise.reject("save_failed", err.message ?: "Failed to save experiment results to Downloads", err)
+        }
+      }
+    }
+
+    AsyncFunction("clearWholeTakeResultsAsync") { promise: Promise ->
+      moduleScope.launch {
+        try {
+          val cleared = experimentStore().clear()
+          promise.resolve(
+            mapOf(
+              "cleared" to true,
+              "path" to cleared.path,
+              "lineCount" to cleared.lineCount,
+              "bytes" to cleared.bytes,
+            ),
+          )
+        } catch (err: Throwable) {
+          promise.reject("clear_failed", err.message ?: "Failed to clear experiment results", err)
+        }
+      }
+    }
+
     AsyncFunction("startListeningAsync") { options: Map<String, Any?>?, promise: Promise ->
       moduleScope.launch {
         try {
@@ -481,6 +704,10 @@ class TajweedEngineModule : Module() {
     fallbackCode: String,
     updateEngineStateToError: Boolean,
   ) {
+    if (err is CancellationException) {
+      throw err
+    }
+    val shouldEmit = err !is EngineOperationException || err.emitError
     val mapped = when (err) {
       is EngineOperationException -> err.errorMap
       is TajweedError -> mapTajweedError(err)
@@ -489,12 +716,14 @@ class TajweedEngineModule : Module() {
     val code = (mapped["code"] as? String) ?: fallbackCode
     val message = (mapped["message"] as? String) ?: code
 
-    TajweedProcessRuntime.lastError = mapped
-    if (updateEngineStateToError) {
-      TajweedProcessRuntime.state = EngineLifecycleState.ERROR
-      emitEngineState(message = message)
+    if (shouldEmit) {
+      TajweedProcessRuntime.lastError = mapped
+      if (updateEngineStateToError) {
+        TajweedProcessRuntime.state = EngineLifecycleState.ERROR
+        emitEngineState(message = message)
+      }
+      emitEngineError(mapped)
     }
-    emitEngineError(mapped)
     promise.reject(code, message, err)
   }
 
@@ -839,20 +1068,20 @@ class TajweedEngineModule : Module() {
               val expected = TajweedProcessRuntime.coordinator.getExpectedCancellation(token)
               val eventError = event.error
               if (
-                expected != null &&
-                  event.reason == TajweedEvent.Ended.Reason.ERROR &&
-                  (eventError == null || isTajweedCancellationError(eventError))
+                event.reason == TajweedEvent.Ended.Reason.ERROR &&
+                  ((expected != null && (eventError == null || isSdkCancellationError(eventError))) ||
+                    (eventError != null && isSdkCancellationError(eventError)))
               ) {
                 val outcome = TakeFinishOutcome(
                   takeId = token,
-                  reason = expected.reason,
-                  finalText = expected.finalText,
-                  settledCount = expected.settledCount,
-                  durationMs = expected.durationMs,
-                  audioDurationMs = expected.audioDurationMs,
-                  modelDurationMs = expected.modelDurationMs,
-                  lastTokenMs = expected.lastTokenMs,
-                  backend = expected.backend ?: session.backend,
+                  reason = expected?.reason ?: "CANCELLED",
+                  finalText = expected?.finalText ?: handle.latestText,
+                  settledCount = expected?.settledCount ?: handle.latestSettled,
+                  durationMs = expected?.durationMs ?: handle.latestEndMs,
+                  audioDurationMs = expected?.audioDurationMs ?: handle.sampleAudioDurationMs,
+                  modelDurationMs = expected?.modelDurationMs ?: handle.latestEndMs,
+                  lastTokenMs = expected?.lastTokenMs ?: handle.latestTokenEndMs,
+                  backend = expected?.backend ?: session.backend,
                   snapshotReport = buildNotFinishedSnapshotReport("take_not_finished"),
                 )
                 handle.finishDeferred.complete(outcome)
@@ -884,9 +1113,11 @@ class TajweedEngineModule : Module() {
                   )
                 }
                 if (expected == null && event.reason == TajweedEvent.Ended.Reason.ERROR && eventError != null) {
-                  val mapped = mapTajweedError(eventError)
-                  TajweedProcessRuntime.lastError = mapped
-                  emitEngineError(mapped)
+                  if (handle.errorEmitted.compareAndSet(false, true)) {
+                    val mapped = mapTajweedError(eventError)
+                    TajweedProcessRuntime.lastError = mapped
+                    emitEngineError(mapped)
+                  }
                 }
                 val streamDur = expected?.durationMs ?: handle.latestEndMs
                 val outcome = TakeFinishOutcome(
@@ -963,11 +1194,24 @@ class TajweedEngineModule : Module() {
       )
     }
 
-    val outcome = finalizeTakeWithCoordinator(
-      handle = activeHandle,
-      requestedReason = "FINISHED",
-      rethrowFinishError = true,
-    )
+    val outcome = try {
+      finalizeTakeWithCoordinator(
+        handle = activeHandle,
+        requestedReason = "FINISHED",
+        rethrowFinishError = true,
+      )
+    } catch (err: Throwable) {
+      if (err is CancellationException) {
+        throw err
+      }
+      val mapped = when (err) {
+        is EngineOperationException -> err.errorMap
+        is TajweedError -> mapTajweedError(err)
+        else -> mapUnexpectedError("stop_failed", err)
+      }
+      val wonError = activeHandle.errorEmitted.compareAndSet(false, true)
+      throw EngineOperationException(mapped, err, emitError = wonError)
+    }
     return mapOf(
       "takeId" to outcome.takeId,
       "reason" to outcome.reason,
@@ -1010,12 +1254,27 @@ class TajweedEngineModule : Module() {
         )
       },
       captureSnapshot = { heads, h, audioDurationMs, modelDurationMs ->
+        val decodedTokens = try {
+          heads.decoded().tokens.map { tok ->
+            SnapshotDecodedToken(
+              id = tok.id,
+              firstMs = tok.firstMs,
+              peakMs = tok.peakMs,
+              lastMs = tok.lastMs,
+              confidence = tok.confidence,
+            )
+          }
+        } catch (err: TajweedError) {
+          emptyList()
+        }
         captureTakeSnapshot(
           heads = heads,
           takeId = h.token,
+          sessionId = TajweedProcessRuntime.processSessionId,
           sessionContext = h.sessionContext,
           audioDurationMs = audioDurationMs,
           modelDurationMs = modelDurationMs,
+          decodedTokens = decodedTokens,
         )
       },
       resolveFallbackBackend = { session ->
@@ -1026,12 +1285,14 @@ class TajweedEngineModule : Module() {
         }
       },
       onFinishFailure = { err ->
-        val mapped = when (err) {
-          is TajweedError -> mapTajweedError(err)
-          else -> mapUnexpectedError("finish_failed", err)
+        if (handle.errorEmitted.compareAndSet(false, true)) {
+          val mapped = when (err) {
+            is TajweedError -> mapTajweedError(err)
+            else -> mapUnexpectedError("finish_failed", err)
+          }
+          TajweedProcessRuntime.lastError = mapped
+          emitEngineError(mapped)
         }
-        TajweedProcessRuntime.lastError = mapped
-        emitEngineError(mapped)
       },
       emitCompleted = ::emitTakeCompletedPayload,
     )
@@ -1059,19 +1320,19 @@ class TajweedEngineModule : Module() {
     if (err is CancellationException) return
     val token = handle.token
     val expected = TajweedProcessRuntime.coordinator.getExpectedCancellation(token)
-    if (isTajweedCancellationError(err) && expected != null) {
+    if (isSdkCancellationError(err)) {
       TajweedProcessRuntime.sessionMutex.withLock {
         val latestExpected = TajweedProcessRuntime.coordinator.getExpectedCancellation(token) ?: expected
         val outcome = TakeFinishOutcome(
           takeId = token,
-          reason = latestExpected.reason,
-          finalText = latestExpected.finalText,
-          settledCount = latestExpected.settledCount,
-          durationMs = latestExpected.durationMs,
-          audioDurationMs = latestExpected.audioDurationMs,
-          modelDurationMs = latestExpected.modelDurationMs,
-          lastTokenMs = latestExpected.lastTokenMs,
-          backend = latestExpected.backend,
+          reason = latestExpected?.reason ?: "CANCELLED",
+          finalText = latestExpected?.finalText ?: handle.latestText,
+          settledCount = latestExpected?.settledCount ?: handle.latestSettled,
+          durationMs = latestExpected?.durationMs ?: handle.latestEndMs,
+          audioDurationMs = latestExpected?.audioDurationMs ?: handle.sampleAudioDurationMs,
+          modelDurationMs = latestExpected?.modelDurationMs ?: handle.latestEndMs,
+          lastTokenMs = latestExpected?.lastTokenMs ?: handle.latestTokenEndMs,
+          backend = latestExpected?.backend,
           snapshotReport = buildNotFinishedSnapshotReport("take_not_finished"),
         )
         handle.finishDeferred.complete(outcome)
@@ -1102,7 +1363,7 @@ class TajweedEngineModule : Module() {
         emitTakeCompletedPayload(failureOutcome)
       }
     }
-    if (err is TajweedError) {
+    if (err is TajweedError && handle.errorEmitted.compareAndSet(false, true)) {
       val mapped = mapTajweedError(err)
       TajweedProcessRuntime.lastError = mapped
       emitEngineError(mapped)
@@ -1133,15 +1394,18 @@ class TajweedEngineModule : Module() {
   private fun captureTakeSnapshot(
     heads: TajweedHeads,
     takeId: Long,
+    sessionId: String,
     sessionContext: String?,
     audioDurationMs: Long?,
     modelDurationMs: Long,
+    decodedTokens: List<SnapshotDecodedToken> = emptyList(),
   ): Map<String, Any?> {
     val model = TajweedProcessRuntime.model
     val capture = try {
       TakeSnapshot.capture(
         heads = heads,
         takeId = takeId,
+        sessionId = sessionId,
         modelId = model?.id,
         modelBuild = model?.build,
         calibrationSha256 = model?.calibration?.sha256,
@@ -1149,6 +1413,7 @@ class TajweedEngineModule : Module() {
         modelDefaultContext = model?.defaultContext,
         audioDurationMs = audioDurationMs,
         modelDurationMs = modelDurationMs,
+        decodedTokens = decodedTokens,
       )
     } catch (err: Throwable) {
       return mapOf(
@@ -1328,6 +1593,290 @@ class TajweedEngineModule : Module() {
         }
         map
       }
+    }
+  }
+
+  private val experimentStoreLock = Any()
+  @Volatile private var cachedExperimentStore: WholeTakeExperimentStore? = null
+
+  private fun experimentStore(): WholeTakeExperimentStore {
+    cachedExperimentStore?.let { return it }
+    synchronized(experimentStoreLock) {
+      cachedExperimentStore?.let { return it }
+      val store = WholeTakeExperimentStore(File(appContextSafe.filesDir, "tajweed_experiments"))
+      cachedExperimentStore = store
+      return store
+    }
+  }
+
+  private suspend fun analyzeWholeTakeInternal(options: Map<String, Any?>?): Map<String, Any?> {
+    val surah = WholeTakeOptionsParser.toStrictInt(options?.get("surah"))
+    val ayah = WholeTakeOptionsParser.toStrictInt(options?.get("ayah"))
+    val expectedTakeId = if (options?.get("takeId") != null) {
+      WholeTakeOptionsParser.toStrictLong(options["takeId"])
+        ?: throw EngineOperationException(
+          mapOf("code" to "invalid_arguments", "message" to "takeId must be an integer when provided."),
+        )
+    } else {
+      null
+    }
+    val saveToLog = when (val rawSave = options?.get("saveToLog")) {
+      null -> true
+      is Boolean -> rawSave
+      else -> throw EngineOperationException(
+        mapOf("code" to "invalid_arguments", "message" to "saveToLog must be a boolean when provided."),
+      )
+    }
+    val bankId = when (val rawBankId = options?.get("bankId")) {
+      null -> CandidateBankConfig.DEFAULT_BANK_ID
+      is String -> rawBankId.trim().takeIf { it.isNotEmpty() } ?: CandidateBankConfig.DEFAULT_BANK_ID
+      else -> throw EngineOperationException(
+        mapOf("code" to "invalid_arguments", "message" to "bankId must be a string when provided."),
+      )
+    }
+    val experimentConfigId = when (val rawCfgId = options?.get("experimentConfigId")) {
+      null -> WholeTakeDetectionAnalyzer.DEFAULT_EXPERIMENT_CONFIG_ID
+      is String -> rawCfgId.trim().takeIf { it.isNotEmpty() } ?: WholeTakeDetectionAnalyzer.DEFAULT_EXPERIMENT_CONFIG_ID
+      else -> throw EngineOperationException(
+        mapOf("code" to "invalid_arguments", "message" to "experimentConfigId must be a string when provided."),
+      )
+    }
+    val autoGenerateCandidates = when (val rawAuto = options?.get("autoGenerateCandidates")) {
+      null -> true
+      is Boolean -> rawAuto
+      else -> throw EngineOperationException(
+        mapOf("code" to "invalid_arguments", "message" to "autoGenerateCandidates must be a boolean when provided."),
+      )
+    }
+
+    if (surah == null || ayah == null) {
+      throw EngineOperationException(
+        mapOf("code" to "invalid_arguments", "message" to "surah and ayah are required."),
+      )
+    }
+    if (surah !in 1..114 || ayah < 1) {
+      throw EngineOperationException(
+        mapOf("code" to "invalid_arguments", "message" to "surah must be 1..114 and ayah >= 1."),
+      )
+    }
+    if (TajweedProcessRuntime.referenceFetchInProgress) {
+      throw EngineOperationException(
+        mapOf("code" to "reference_fetch_in_progress", "message" to "A Quran reference pack download is in progress."),
+      )
+    }
+
+    val snapshot = TakeSnapshotStore.peek()
+      ?: throw EngineOperationException(
+        mapOf("code" to "snapshot_missing", "message" to "No retained take snapshot is available. Complete a take first."),
+      )
+    val timingHeadCopy = snapshot.head(TakeSnapshotAligner.TIMING_HEAD_NAME)
+    val timingHeadData = timingHeadCopy?.let {
+      SnapshotTimingHeadData(
+        frameMs = it.frameMs,
+        frames = it.frames,
+        classes = it.classes,
+        values = it.values,
+      )
+    }
+
+    val parsedSubstitutions = when (val parsed = WholeTakeOptionsParser.parseSubstitutions(options?.get("substitutions"))) {
+      is OptionParseResult.Success -> parsed.value
+      is OptionParseResult.Failure -> throw EngineOperationException(
+        mapOf("code" to "invalid_arguments", "message" to parsed.message),
+      )
+    }
+
+    val requestedWrongAyahRefs = when (
+      val parsed = WholeTakeOptionsParser.parseWrongAyahs(raw = options?.get("wrongAyahs"))
+    ) {
+      is OptionParseResult.Success -> parsed.value
+      is OptionParseResult.Failure -> throw EngineOperationException(
+        mapOf("code" to "invalid_arguments", "message" to parsed.message),
+      )
+    }
+
+    val (activeIdentity, tokenConventions, referenceWords, wrongAyahSpecs, structuralAyahs) = TajweedProcessRuntime.engineMutex.withLock {
+      val model = TajweedProcessRuntime.model
+        ?: throw EngineOperationException(
+          mapOf("code" to "model_not_ready", "message" to "TajweedFormer model is not ready. Call prepareModel() first."),
+        )
+      val reference = model.reference
+        ?: throw EngineOperationException(
+          mapOf("code" to "reference_unavailable", "message" to "This model build carries no reference data."),
+        )
+      if (!reference.isDownloaded) {
+        throw EngineOperationException(
+          mapOf("code" to "reference_missing", "message" to "The Quran reference pack is not on this device."),
+        )
+      }
+      val activeId = SnapshotModelIdentity(
+        modelId = model.id,
+        modelBuild = model.build,
+        calibrationSha256 = model.calibration?.sha256,
+      )
+      val tokens = model.tokens
+      fun loadWords(words: List<ai.quranlab.tajweedformer.TajweedReferenceWord>): List<SnapshotReferenceWordData> =
+        words.map { word ->
+          SnapshotReferenceWordData(index = word.index, offset = word.offset, units = word.units)
+        }
+      val refWords = loadWords(reference.words(surah, ayah))
+      val wrongSpecs = requestedWrongAyahRefs.map { req ->
+        WrongAyahSpec(
+          candidateId = req.candidateId,
+          surah = req.surah,
+          ayah = req.ayah,
+          words = loadWords(reference.words(req.surah, req.ayah)),
+          isOracleAlternative = req.isOracleAlternative,
+        )
+      }
+      // Bank-search structural controls come only from authoritative SDK reference data:
+      // same-surah neighbors (nearest first, previous before next). Only the SDK's own
+      // `invalid_argument` bounds error skips an out-of-range neighbor; cancellation,
+      // runtime failures, and other SDK errors propagate.
+      val structural = if (autoGenerateCandidates) {
+        val out = ArrayList<AuthoritativeAyahReference>()
+        for (distance in 1..AuthoritativeAyahSelector.DEFAULT_NEIGHBOR_RADIUS) {
+          val previous = ayah - distance
+          if (previous >= 1) {
+            val prevWords = readOptionalNeighborWords(reference, surah, previous)
+            if (prevWords != null) {
+              out.add(AuthoritativeAyahReference(surah = surah, ayah = previous, words = prevWords))
+            }
+          }
+          val next = ayah + distance
+          val nextWords = readOptionalNeighborWords(reference, surah, next)
+          if (nextWords != null) {
+            out.add(AuthoritativeAyahReference(surah = surah, ayah = next, words = nextWords))
+          }
+        }
+        out
+      } else {
+        emptyList()
+      }
+      Tuple5(activeId, tokens.blank to tokens.wordBar, refWords, wrongSpecs, structural)
+    }
+
+    val bank = CandidateBankConfig(
+      bankId = bankId,
+      substitutions = parsedSubstitutions,
+      wrongAyahs = wrongAyahSpecs,
+      structuralReferenceAyahs = structuralAyahs,
+    )
+
+    val outcome = WholeTakeDetectionAnalyzer.analyze(
+      takeId = snapshot.takeId,
+      expectedTakeId = expectedTakeId,
+      snapshotIdentity = SnapshotModelIdentity(
+        modelId = snapshot.modelId,
+        modelBuild = snapshot.modelBuild,
+        calibrationSha256 = snapshot.calibrationSha256,
+      ),
+      activeIdentity = activeIdentity,
+      timingHead = timingHeadData,
+      missingHeads = snapshot.missingHeads,
+      surah = surah,
+      ayah = ayah,
+      referenceWords = referenceWords,
+      blankToken = tokenConventions.first,
+      wordBarToken = tokenConventions.second,
+      bank = bank,
+      experimentConfigId = experimentConfigId,
+      sessionId = snapshot.sessionId ?: TajweedProcessRuntime.processSessionId,
+      decodedTokens = snapshot.decodedTokens.map { tok ->
+        DecodedAcousticToken(
+          id = tok.id,
+          firstMs = tok.firstMs,
+          lastMs = tok.lastMs,
+          confidence = tok.confidence,
+        )
+      },
+    )
+
+    return when (outcome) {
+      is WholeTakeAnalysisOutcome.Failure -> throw EngineOperationException(
+        mapOf("code" to outcome.code, "message" to outcome.message),
+      )
+      is WholeTakeAnalysisOutcome.Success -> {
+        val res = outcome.result
+        val storeSummary = if (saveToLog) {
+          val line = WholeTakeDetectionAnalyzer.toJsonLine(res)
+          experimentStore().append(line)
+        } else {
+          experimentStore().summary()
+        }
+        mapOf(
+          "scoringVersion" to res.scoringVersion,
+          "experimentConfigId" to res.experimentConfigId,
+          "recordId" to res.recordId,
+          "sessionId" to res.sessionId,
+          "takeKey" to res.takeKey,
+          "takeId" to res.takeId,
+          "surah" to res.surah,
+          "ayah" to res.ayah,
+          "sdkWordCount" to res.sdkWordCount,
+          "bankId" to res.bankId,
+          "frameCount" to res.frameCount,
+          "classCount" to res.classCount,
+          "frameMs" to res.frameMs,
+          "blankToken" to res.blankToken,
+          "wordBarToken" to res.wordBarToken,
+          "deduplicatedCount" to res.deduplicatedCount,
+          "normalization" to mapOf(
+            "normalized" to res.normalization.normalized,
+            "maxAbsRowSumError" to res.normalization.maxAbsRowSumError,
+            "tolerance" to res.normalization.tolerance,
+            "scoreScaleLabel" to res.normalization.scoreScaleLabel,
+          ),
+          "reference" to mapOf(
+            "validPath" to res.reference.validPath,
+            "failureCode" to res.reference.failureCode,
+            "failureMessage" to res.reference.failureMessage,
+            "tokenCount" to res.reference.tokenCount,
+            "forwardLogScore" to res.reference.forwardLogScore,
+            "viterbiLogScore" to res.reference.viterbiLogScore,
+          ),
+          "familyResults" to res.familyResults.map { fam ->
+            mapOf(
+              "family" to fam.family.name,
+              "bankSearchScore" to fam.bankSearchScore,
+              "bestCandidateId" to fam.bestCandidateId,
+              "bestSdkWordIndex" to fam.bestSdkWordIndex,
+              "validCandidates" to fam.validCandidates,
+              "invalidCandidates" to fam.invalidCandidates,
+              "totalCandidates" to fam.totalCandidates,
+            )
+          },
+          "oracleResults" to res.oracleResults.map(WholeTakeDetectionAnalyzer::candidateToWireMap),
+          "candidates" to res.candidates.map(WholeTakeDetectionAnalyzer::candidateToWireMap),
+          "decoderHypothesis" to res.decoderHypothesis?.let { dh ->
+            DecoderHypothesisAnalyzer.toWireMap(dh, res.recordId, res.surah, res.ayah)
+          },
+          "logSummary" to mapOf(
+            "path" to storeSummary.path,
+            "lineCount" to storeSummary.lineCount,
+            "bytes" to storeSummary.bytes,
+          ),
+        )
+      }
+    }
+  }
+
+  private data class Tuple4<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+  private data class Tuple5<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
+
+  private fun readOptionalNeighborWords(
+    reference: TajweedReference,
+    surah: Int,
+    ayah: Int,
+  ): List<SnapshotReferenceWordData>? = try {
+    reference.words(surah, ayah).map { word ->
+      SnapshotReferenceWordData(index = word.index, offset = word.offset, units = word.units)
+    }
+  } catch (err: TajweedError) {
+    if (err.code == "invalid_argument") {
+      null
+    } else {
+      throw err
     }
   }
 
