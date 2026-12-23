@@ -61,6 +61,13 @@ export function SurahReaderScreen() {
   } = usePreferences();
 
   const surah = findSurah(route.params.surahId) ?? MOCK_SURAHS[0]!;
+  const requestedAyah = route.params.ayahNumber;
+  const targetAyah =
+    typeof requestedAyah === 'number' &&
+    Number.isInteger(requestedAyah) &&
+    requestedAyah > 0
+      ? requestedAyah
+      : null;
   const { ayahs: dbAyahs } = useSurahAyahs(surah.id);
   const placeholderAyahs = useMemo(() => getPlaceholderAyahs(surah), [surah]);
   const ayahs = dbAyahs.length > 0 ? dbAyahs : placeholderAyahs;
@@ -96,6 +103,7 @@ export function SurahReaderScreen() {
     ayahNumbers,
     activeAyah,
     isPlaying: isAyahPlaying,
+    targetAyah,
   });
 
   const handleAudioDockToggle = useCallback(() => {
@@ -122,20 +130,21 @@ export function SurahReaderScreen() {
     [surah.id, surah.nameTamil, toggleBookmark],
   );
 
+  const focusedAyah = activeAyah ?? targetAyah;
   const activeBookmarked =
-    activeAyah != null ? isBookmarked(surah.id, activeAyah) : false;
+    focusedAyah != null ? isBookmarked(surah.id, focusedAyah) : false;
 
   const handleHeaderBookmark = useCallback(() => {
-    const targetAyah = activeAyah ?? 1;
+    const bookmarkAyah = focusedAyah ?? 1;
     toggleBookmark({
-      id: `bookmark-${surah.id}-${targetAyah}`,
+      id: `bookmark-${surah.id}-${bookmarkAyah}`,
       surahId: surah.id,
-      ayahNumber: targetAyah,
+      ayahNumber: bookmarkAyah,
       surahName: surah.nameTamil,
       note: '',
       addedLabel: 'இன்று',
     });
-  }, [surah.id, surah.nameTamil, activeAyah, toggleBookmark]);
+  }, [surah.id, surah.nameTamil, focusedAyah, toggleBookmark]);
 
   const renderHeader = useMemo(
     () => (

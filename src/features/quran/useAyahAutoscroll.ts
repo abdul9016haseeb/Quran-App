@@ -21,6 +21,7 @@ interface UseAyahAutoscrollOptions {
   ayahNumbers: readonly number[];
   activeAyah: number | null;
   isPlaying: boolean;
+  targetAyah?: number | null;
 }
 
 export interface AyahAutoscrollState {
@@ -42,12 +43,15 @@ export function useAyahAutoscroll({
   ayahNumbers,
   activeAyah,
   isPlaying,
+  targetAyah = null,
 }: UseAyahAutoscrollOptions): AyahAutoscrollState {
   const flatListRef = useRef<FlatList<Ayah> | null>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRequestIdRef = useRef(0);
   const retryTrackerRef = useRef({ requestId: -1, count: 0 });
   const lastScrolledKeyRef = useRef<string | null>(null);
+  const lastTargetKeyRef = useRef<string | null>(null);
+  const targetScrollRequestIdRef = useRef<number | null>(null);
   const previousSurahIdRef = useRef(surahId);
   const wasPlayingRef = useRef(false);
   const isPlayingRef = useRef(isPlaying);
@@ -88,14 +92,17 @@ export function useAyahAutoscroll({
   }, []);
 
   const scrollToTopOfReadingArea = useCallback(
-    (ayahNumber: number) => {
+    (ayahNumber: number, mode: 'playback' | 'target'): boolean => {
       const index = ayahIndexByNumber.get(ayahNumber);
-      if (index == null || index < 0) return;
+      if (index == null || index < 0) return false;
+
+      const list = flatListRef.current;
+      if (!list) return false;
 
       clearPendingRetry();
       const requestId = ++scrollRequestIdRef.current;
-      const list = flatListRef.current;
-      if (!list) return;
+      targetScrollRequestIdRef.current =
+        mode === 'target' ? requestId : null;
 
       list.scrollToIndex({
         index,
@@ -106,6 +113,7 @@ export function useAyahAutoscroll({
 
       // Keep retry tracker bound to this request id if FlatList needs an offscreen jump.
       retryTrackerRef.current = { requestId, count: 0 };
+      return true;
     },
     [ayahIndexByNumber, clearPendingRetry],
   );
@@ -115,7 +123,9 @@ export function useAyahAutoscroll({
     if (previousSurahIdRef.current === surahId) return;
     previousSurahIdRef.current = surahId;
     invalidatePendingScrolls();
+    targetScrollRequestIdRef.current = null;
     lastScrolledKeyRef.current = null;
+    lastTargetKeyRef.current = null;
     wasPlayingRef.current = false;
   }, [invalidatePendingScrolls, surahId]);
 
@@ -125,7 +135,11 @@ export function useAyahAutoscroll({
     wasPlayingRef.current = isPlaying;
 
     if (!isPlaying || activeAyah == null) {
-      invalidatePendingScrolls();
+      // Do not cancel an in-flight Search/Bookmark deep-link scroll when playback is idle.
+      if (targetScrollRequestIdRef.current == null || wasPlaying) {
+        invalidatePendingScrolls();
+        targetScrollRequestIdRef.current = null;
+      }
       if (activeAyah == null) {
         lastScrolledKeyRef.current = null;
       }
@@ -141,8 +155,21 @@ export function useAyahAutoscroll({
     }
 
     lastScrolledKeyRef.current = targetKey;
-    scrollToTopOfReadingArea(activeAyah);
+    scrollToTopOfReadingArea(activeAyah, 'playback');
   }, [activeAyah, invalidatePendingScrolls, isPlaying, scrollToTopOfReadingArea, surahId]);
+
+  // Deep-link into a specific ayah (from Search or Bookmarks) once.
+  useEffect(() => {
+    if (targetAyah == null) {
+      lastTargetKeyRef.current = null;
+      return;
+    }
+    const key = `${surahId}:${targetAyah}`;
+    if (lastTargetKeyRef.current === key) return;
+    if (scrollToTopOfReadingArea(targetAyah, 'target')) {
+      lastTargetKeyRef.current = key;
+    }
+  }, [scrollToTopOfReadingArea, surahId, targetAyah]);
 
   const onScrollToIndexFailed = useCallback(
     (info: {
@@ -151,9 +178,11 @@ export function useAyahAutoscroll({
       averageItemLength: number;
     }) => {
       const list = flatListRef.current;
-      if (!list || !isPlayingRef.current) return;
-
       const requestId = scrollRequestIdRef.current;
+      const isTargetScroll =
+        targetScrollRequestIdRef.current === requestId;
+      if (!list || (!isPlayingRef.current && !isTargetScroll)) return;
+
       if (retryTrackerRef.current.requestId !== requestId) {
         retryTrackerRef.current = { requestId, count: 0 };
       }
@@ -172,7 +201,10 @@ export function useAyahAutoscroll({
       clearPendingRetry();
       retryTimerRef.current = setTimeout(() => {
         retryTimerRef.current = null;
-        if (scrollRequestIdRef.current !== requestId || !isPlayingRef.current) {
+        if (scrollRequestIdRef.current !== requestId) {
+          return;
+        }
+        if (!isPlayingRef.current && targetScrollRequestIdRef.current !== requestId) {
           return;
         }
         flatListRef.current?.scrollToIndex({

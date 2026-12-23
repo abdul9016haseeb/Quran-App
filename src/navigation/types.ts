@@ -9,7 +9,7 @@ export type MainTabParamList = {
 
 export type RootStackParamList = {
   MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
-  SurahReader: { surahId: number };
+  SurahReader: { surahId: number; ayahNumber?: number };
   Qibla: undefined;
   Bookmarks: undefined;
   Search: undefined;

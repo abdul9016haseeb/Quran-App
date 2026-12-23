@@ -178,6 +178,7 @@ export function SearchScreen() {
                         onPress={() =>
                           navigation.navigate('SurahReader', {
                             surahId: ayah.surahId,
+                            ayahNumber: ayah.ayahNumber,
                           })
                         }
                         style={({ pressed }) => ({
