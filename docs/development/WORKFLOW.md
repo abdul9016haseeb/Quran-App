@@ -193,7 +193,8 @@ understand → change in scope → npm run verify → (if UI requested: run on d
 1. **Understand** the existing pattern before adding a new one. Reuse
    `components/ui` primitives and theme tokens.
 2. **Change one thing** per iteration. Keep the diff reviewable.
-3. **Fast verify:** `npm run verify` (`typecheck` + `lint` with 0 warnings). Run
+3. **Fast verify:** `npm run verify` (`typecheck` + `lint` + Jest tests, 0
+   warnings). Run
    `npm run doctor` only when dependencies or Expo config change (requires network).
 4. **Device / emulator (when requested):** for UI/navigation/native changes,
    visit touched screens in light, dark, and ~320 dp width per `mockup/README.md`.
@@ -313,7 +314,7 @@ Copy this into a review or task report:
 [ ] Light + dark verified
 [ ] 320 dp width verified
 [ ] Accessibility labels present
-[ ] npm run verify passes (typecheck + lint with 0 warnings)
+[ ] npm run verify passes (typecheck + lint + Jest tests with 0 warnings)
 [ ] npm run doctor passes (if deps/config changed)
 [ ] Documentation handoff prepared if required by AGENTS.md §6 / WORKFLOW §9
 [ ] Report distinguishes real vs mocked vs blocked

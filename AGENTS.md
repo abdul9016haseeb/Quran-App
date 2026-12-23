@@ -70,7 +70,7 @@ Run only the rung that matches the change; report which rung you reached.
 | Change | Verify |
 |---|---|
 | Docs only | `git diff --check`; no build |
-| `src/**` TS/UI | `npm run verify` (typecheck + lint); Metro reload for JS |
+| `src/**` TS/UI | `npm run verify` (typecheck + lint + Jest tests, 0 warnings); Metro reload for JS |
 | `modules/*/src/**` bridge | `npm run verify` **+** `cd android && ./gradlew :tajweed-engine:compileDebugKotlin` |
 | `modules/*/android/**` Kotlin | module compile → `cd android && ./gradlew :app:compileDebugKotlin` |
 | `plugins/**`, `app.json`, deps, manifest | compile → `cd android && ./gradlew :app:assembleDebug` |

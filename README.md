@@ -93,6 +93,8 @@ npx expo run:android
 ### Quality checks
 
 ```bash
+npm run verify       # typecheck + lint + Jest tests
+npm test             # Jest logic and component tests
 npm run typecheck      # tsc --noEmit
 npm run lint           # eslint .
 npm run doctor         # expo-doctor
