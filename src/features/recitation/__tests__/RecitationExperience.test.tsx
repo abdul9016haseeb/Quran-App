@@ -284,4 +284,26 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
     expect(screen.getByText('அத் 2 · வசனம் 255')).toBeOnTheScreen();
     expect(screen.getByText('test-2-255')).toBeOnTheScreen();
   });
+
+  test('lists all ayahs and selects any tapped ayah whether visible or hidden', async () => {
+    setMockAyahRows(
+      Array.from({ length: 10 }, (_, idx) =>
+        ayahRow(100, idx + 1, `كلمة${idx + 1}`, `test-100-${idx + 1}`),
+      ),
+    );
+
+    await renderExperience(100, 1);
+
+    // Tapping a visible later ayah (past the old 6-ayah cap) selects it immediately.
+    await fireEvent.press(screen.getByTestId('recitation-ayah-row-9'));
+    expect(screen.getByText('அத் 100 · வசனம் 9')).toBeOnTheScreen();
+    expect(screen.getByText('test-100-9')).toBeOnTheScreen();
+
+    // Enable Hifz hide mode and tap a hidden ayah row → selects that hidden verse!
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'மனப்பாடத்திற்கு வசனங்களை மறை' }),
+    );
+    await fireEvent.press(screen.getByTestId('recitation-ayah-row-4'));
+    expect(screen.getByText('அத் 100 · வசனம் 4')).toBeOnTheScreen();
+  });
 });
