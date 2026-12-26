@@ -174,6 +174,14 @@ def make_record(take_id: int = 1, *, normalized: bool = True) -> dict:
     }
 
 
+def make_modern_record(take_id: int, session_id: str, record_id: str) -> dict:
+    record = make_record(take_id)
+    record["sessionId"] = session_id
+    record["takeKey"] = f"{session_id}:{take_id}"
+    record["recordId"] = record_id
+    return record
+
+
 def invalid_reference_record(take_id: int = 9) -> dict:
     record = make_record(take_id)
     record["reference"] = {
@@ -555,6 +563,277 @@ class EvaluatorUnitTests(unittest.TestCase):
         bad_key["takeKey"] = "wrong-session:1"
         bad_errors, _ = evaluator._validate_record(bad_key)
         self.assertTrue(any("takeKey" in err for err in bad_errors))
+
+    def test_modern_record_id_label_matches_exact_record_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            labels_path = Path(tmp) / "labels.json"
+            labels_path.write_text(
+                json.dumps(
+                    [
+                        {
+                            "recordId": "rec-1",
+                            "label": "clean_112_1",
+                            "expectedFamily": "NONE",
+                            "humanConfirmed": True,
+                            "notes": "Oppo A15s",
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            confirmed, unconfirmed, label_errors = evaluator.load_labels(str(labels_path))
+            self.assertEqual(label_errors, [])
+            self.assertEqual(unconfirmed, [])
+            self.assertEqual(confirmed[("recordId", "rec-1")]["expectedFamily"], "REFERENCE")
+
+            r1 = make_modern_record(1, "sess-a", "rec-1")
+            r2 = make_modern_record(1, "sess-a", "rec-2")
+            aggregate, errors = evaluator.evaluate_records(
+                [(1, "", r1), (2, "", r2)], confirmed, unconfirmed
+            )
+            self.assertEqual(errors, [])
+            summary = aggregate["summary"]
+            self.assertEqual(summary["labeledRecords"], 1)
+            self.assertEqual(summary["unlabeledRecords"], 1)
+            self.assertEqual(summary["labelsMissingTakeIds"], [])
+            self.assertEqual(summary["labelsMissingRecordIds"], [])
+            self.assertEqual(summary["labelsMissingTakeKeys"], [])
+            rows = {row["recordId"]: row for row in aggregate["records"]}
+            self.assertEqual(rows["rec-1"]["humanLabel"], "clean_112_1")
+            self.assertIsNone(rows["rec-2"]["humanLabel"])
+            group = aggregate["groups"]["clean_112_1"]
+            self.assertEqual(group["takeCount"], 1)
+            self.assertEqual(group["takeIds"], [1])
+            self.assertEqual(group["recordIds"], ["rec-1"])
+            self.assertEqual(group["takeKeys"], ["sess-a:1"])
+            observed = {
+                row["recordId"]: row for row in aggregate["falsePositiveObservations"]
+            }
+            self.assertEqual(set(observed), {"rec-1", "rec-2"})
+            self.assertEqual(observed["rec-1"]["takeKey"], "sess-a:1")
+            self.assertEqual(observed["rec-2"]["recordId"], "rec-2")
+
+    def test_take_key_label_applies_and_record_id_overrides(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            labels_path = Path(tmp) / "labels.jsonl"
+            labels_path.write_text(
+                "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "takeKey": "sess-a:1",
+                                "label": "clean_take",
+                                "expectedFamily": "NONE",
+                                "humanConfirmed": True,
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "recordId": "rec-2",
+                                "label": "pause_take",
+                                "expectedFamily": "NONE",
+                                "humanConfirmed": True,
+                            }
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            confirmed, unconfirmed, label_errors = evaluator.load_labels(str(labels_path))
+            self.assertEqual(label_errors, [])
+            self.assertEqual(unconfirmed, [])
+
+            r1 = make_modern_record(1, "sess-a", "rec-1")
+            r2 = make_modern_record(1, "sess-a", "rec-2")
+            r3 = make_modern_record(1, "sess-b", "rec-3")
+            aggregate, errors = evaluator.evaluate_records(
+                [(1, "", r1), (2, "", r2), (3, "", r3)], confirmed, unconfirmed
+            )
+            self.assertEqual(errors, [])
+            summary = aggregate["summary"]
+            self.assertEqual(summary["labeledRecords"], 2)
+            self.assertEqual(summary["unlabeledRecords"], 1)
+            self.assertEqual(summary["labelsMissingRecordIds"], [])
+            self.assertEqual(summary["labelsMissingTakeKeys"], [])
+            rows = {row["recordId"]: row for row in aggregate["records"]}
+            self.assertEqual(rows["rec-1"]["humanLabel"], "clean_take")
+            self.assertEqual(rows["rec-2"]["humanLabel"], "pause_take")
+            self.assertIsNone(rows["rec-3"]["humanLabel"])
+            self.assertEqual(
+                set(aggregate["groups"]), {"clean_take", "pause_take"}
+            )
+            self.assertEqual(aggregate["groups"]["clean_take"]["recordIds"], ["rec-1"])
+            self.assertEqual(aggregate["groups"]["clean_take"]["takeKeys"], ["sess-a:1"])
+            self.assertEqual(aggregate["groups"]["pause_take"]["recordIds"], ["rec-2"])
+            self.assertEqual(aggregate["groups"]["pause_take"]["takeKeys"], ["sess-a:1"])
+
+    def test_bare_take_id_label_never_matches_modern_record(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            labels_path = Path(tmp) / "labels.json"
+            labels_path.write_text(
+                json.dumps(
+                    [
+                        {
+                            "takeId": 1,
+                            "label": "legacy_only",
+                            "expectedFamily": "NONE",
+                            "humanConfirmed": True,
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            confirmed, unconfirmed, label_errors = evaluator.load_labels(str(labels_path))
+            self.assertEqual(label_errors, [])
+            self.assertIn(1, confirmed)
+            aggregate, errors = evaluator.evaluate_records(
+                [(1, "", make_modern_record(1, "sess-a", "rec-1"))],
+                confirmed,
+                unconfirmed,
+            )
+            self.assertEqual(errors, [])
+            summary = aggregate["summary"]
+            self.assertEqual(summary["labeledRecords"], 0)
+            self.assertEqual(summary["unlabeledRecords"], 1)
+            self.assertEqual(summary["labelsMissingTakeIds"], [1])
+            self.assertEqual(summary["labelsMissingRecordIds"], [])
+            self.assertEqual(summary["labelsMissingTakeKeys"], [])
+            self.assertIsNone(aggregate["records"][0]["humanLabel"])
+            self.assertEqual(aggregate["groups"], {})
+
+    def test_label_validation_rejects_duplicates_and_missing_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            labels_path = Path(tmp) / "labels.json"
+            labels_path.write_text(
+                json.dumps(
+                    [
+                        {"recordId": "rec-1", "label": "first", "humanConfirmed": True},
+                        {"recordId": "rec-1", "label": "second", "humanConfirmed": True},
+                        {"takeKey": "sess-a:1", "label": "first", "humanConfirmed": True},
+                        {"takeKey": "sess-a:1", "label": "second", "humanConfirmed": True},
+                        {"takeId": 5, "label": "first", "humanConfirmed": True},
+                        {"takeId": 5, "label": "second", "humanConfirmed": True},
+                        {"label": "no_identity", "humanConfirmed": True},
+                        {"recordId": "", "label": "empty_record", "humanConfirmed": True},
+                        {"takeKey": 7, "label": "bad_take_key", "humanConfirmed": True},
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            _, _, label_errors = evaluator.load_labels(str(labels_path))
+            self.assertEqual(len(label_errors), 6)
+            joined = "\n".join(label_errors)
+            self.assertIn("duplicate label for recordId", joined)
+            self.assertIn("duplicate label for takeKey", joined)
+            self.assertIn("duplicate label for takeId", joined)
+            self.assertIn("must provide recordId, takeKey, or takeId", joined)
+            self.assertIn("recordId: must be a non-empty string", joined)
+            self.assertIn("takeKey: must be a non-empty string", joined)
+
+    def test_unconfirmed_modern_labels_warn_without_counting_as_confirmed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            labels_path = Path(tmp) / "labels.json"
+            labels_path.write_text(
+                json.dumps(
+                    [
+                        {
+                            "recordId": "rec-1",
+                            "label": "confirmed_take",
+                            "expectedFamily": "NONE",
+                            "humanConfirmed": True,
+                        },
+                        {
+                            "recordId": "rec-2",
+                            "label": "pending_record",
+                            "humanConfirmed": False,
+                        },
+                        {
+                            "takeKey": "sess-b:1",
+                            "label": "pending_take_key",
+                            "humanConfirmed": False,
+                        },
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            confirmed, unconfirmed, label_errors = evaluator.load_labels(str(labels_path))
+            self.assertEqual(label_errors, [])
+            self.assertEqual(len(unconfirmed), 2)
+            aggregate, errors = evaluator.evaluate_records(
+                [
+                    (1, "", make_modern_record(1, "sess-a", "rec-1")),
+                    (2, "", make_modern_record(2, "sess-a", "rec-2")),
+                    (3, "", make_modern_record(1, "sess-b", "rec-3")),
+                ],
+                confirmed,
+                unconfirmed,
+            )
+            self.assertEqual(errors, [])
+            summary = aggregate["summary"]
+            self.assertEqual(summary["labeledRecords"], 1)
+            self.assertEqual(summary["unlabeledRecords"], 2)
+            self.assertEqual(summary["unconfirmedLabelRecords"], 2)
+            rows = {row["recordId"]: row for row in aggregate["records"]}
+            self.assertEqual(rows["rec-1"]["humanLabel"], "confirmed_take")
+            self.assertNotIn("label_unconfirmed", rows["rec-1"]["warnings"])
+            self.assertIsNone(rows["rec-2"]["humanLabel"])
+            self.assertIn("label_unconfirmed", rows["rec-2"]["warnings"])
+            self.assertIsNone(rows["rec-3"]["humanLabel"])
+            self.assertIn("label_unconfirmed", rows["rec-3"]["warnings"])
+            self.assertEqual(set(aggregate["groups"]), {"confirmed_take"})
+
+    def test_unmatched_modern_labels_populate_missing_identity_lists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            labels_path = Path(tmp) / "labels.json"
+            labels_path.write_text(
+                json.dumps(
+                    [
+                        {
+                            "recordId": "rec-missing-b",
+                            "label": "missing_b",
+                            "humanConfirmed": True,
+                        },
+                        {
+                            "recordId": "rec-missing-a",
+                            "label": "missing_a",
+                            "humanConfirmed": True,
+                        },
+                        {
+                            "takeKey": "sess-missing:2",
+                            "label": "missing_key_b",
+                            "humanConfirmed": True,
+                        },
+                        {
+                            "takeKey": "sess-missing:1",
+                            "label": "missing_key_a",
+                            "humanConfirmed": True,
+                        },
+                        {"takeId": 999, "label": "missing_legacy", "humanConfirmed": True},
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            confirmed, unconfirmed, label_errors = evaluator.load_labels(str(labels_path))
+            self.assertEqual(label_errors, [])
+            aggregate, errors = evaluator.evaluate_records(
+                [(1, "", make_modern_record(1, "sess-a", "rec-1"))],
+                confirmed,
+                unconfirmed,
+            )
+            self.assertEqual(errors, [])
+            summary = aggregate["summary"]
+            self.assertEqual(summary["labeledRecords"], 0)
+            self.assertEqual(summary["unlabeledRecords"], 1)
+            self.assertEqual(
+                summary["labelsMissingRecordIds"], ["rec-missing-a", "rec-missing-b"]
+            )
+            self.assertEqual(
+                summary["labelsMissingTakeKeys"],
+                ["sess-missing:1", "sess-missing:2"],
+            )
+            self.assertEqual(summary["labelsMissingTakeIds"], [999])
+            self.assertEqual(aggregate["groups"], {})
 
     def test_ambiguous_legacy_duplicates_are_excluded_from_aggregates(self) -> None:
         l1 = make_record(1)

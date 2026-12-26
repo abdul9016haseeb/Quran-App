@@ -663,11 +663,56 @@ def _summarize_record(
     }
 
 
+def _split_confirmed_labels(
+    confirmed_labels: dict[Any, dict[str, Any]],
+) -> tuple[
+    dict[int, dict[str, Any]],
+    dict[str, dict[str, Any]],
+    dict[str, dict[str, Any]],
+]:
+    legacy: dict[int, dict[str, Any]] = {}
+    by_record_id: dict[str, dict[str, Any]] = {}
+    by_take_key: dict[str, dict[str, Any]] = {}
+    for key, info in confirmed_labels.items():
+        if isinstance(key, bool):
+            continue
+        if isinstance(key, int):
+            legacy[key] = info
+        elif isinstance(key, tuple) and len(key) == 2:
+            kind, value = key
+            if kind == "recordId" and _is_nonempty_str(value):
+                by_record_id[value] = info
+            elif kind == "takeKey" and _is_nonempty_str(value):
+                by_take_key[value] = info
+    return legacy, by_record_id, by_take_key
+
+
+def _label_matches_record(entry: Any, record: dict[str, Any]) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    if record.get("recordId") is None:
+        return (
+            entry.get("recordId") is None
+            and entry.get("takeKey") is None
+            and entry.get("takeId") == record.get("takeId")
+        )
+    if entry.get("recordId") is not None:
+        return entry["recordId"] == record.get("recordId")
+    if entry.get("takeKey") is not None:
+        return entry["takeKey"] == record.get("takeKey")
+    return False
+
+
 def evaluate_records(
     records_with_lines: list[tuple[int, str, Any]],
-    confirmed_labels: dict[int, dict[str, Any]],
+    confirmed_labels: dict[Any, dict[str, Any]],
     unconfirmed_labels: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    (
+        legacy_confirmed,
+        record_id_confirmed,
+        take_key_confirmed,
+    ) = _split_confirmed_labels(confirmed_labels)
     errors_out: list[dict[str, Any]] = []
     summaries: list[dict[str, Any]] = []
     warnings_by_line: dict[int, list[str]] = {}
@@ -684,12 +729,19 @@ def evaluate_records(
             continue
         warnings_by_line[line_number] = warnings
         take_id = record["takeId"]
-        is_legacy_identity = record.get("recordId") is None
-        label_info = confirmed_labels.get(take_id) if is_legacy_identity else None
-        if (
-            is_legacy_identity
-            and label_info is None
-            and any(x["takeId"] == take_id for x in unconfirmed_labels)
+        record_id = record.get("recordId")
+        if record_id is None:
+            # Bare takeId labels are only valid for legacy records without recordId.
+            label_info = legacy_confirmed.get(take_id)
+        else:
+            # Modern precedence: exact recordId > recording-level takeKey.
+            label_info = record_id_confirmed.get(record_id)
+            if label_info is None:
+                take_key = record.get("takeKey")
+                if isinstance(take_key, str):
+                    label_info = take_key_confirmed.get(take_key)
+        if label_info is None and any(
+            _label_matches_record(entry, record) for entry in unconfirmed_labels
         ):
             warnings.append("label_unconfirmed")
         if record["normalization"]["normalized"] is False:
@@ -772,6 +824,8 @@ def evaluate_records(
                 "label": label,
                 "takeCount": 0,
                 "takeIds": [],
+                "recordIds": [],
+                "takeKeys": set(),
                 "durationMs": [],
                 "normalizedCount": 0,
                 "unnormalizedCount": 0,
@@ -784,6 +838,10 @@ def evaluate_records(
         )
         group["takeCount"] += 1
         group["takeIds"].append(summary["takeId"])
+        if summary["recordId"] is not None:
+            group["recordIds"].append(summary["recordId"])
+        if summary["takeKey"] is not None:
+            group["takeKeys"].add(summary["takeKey"])
         group["durationMs"].append(summary["durationMs"])
         if summary["normalized"]:
             group["normalizedCount"] += 1
@@ -811,6 +869,8 @@ def evaluate_records(
             "label": label,
             "takeCount": group["takeCount"],
             "takeIds": sorted(group["takeIds"]),
+            "recordIds": sorted(group["recordIds"]),
+            "takeKeys": sorted(group["takeKeys"]),
             "durationMs": {
                 "min": min(durations),
                 "max": max(durations),
@@ -860,6 +920,8 @@ def evaluate_records(
         expected = summary["expectedFamily"]
         observation = {
             "takeId": summary["takeId"],
+            "recordId": summary["recordId"],
+            "takeKey": summary["takeKey"],
             "surah": summary["surah"],
             "ayah": summary["ayah"],
             "humanLabel": summary["humanLabel"],
@@ -896,16 +958,21 @@ def evaluate_records(
     bank_candidates = sum(s["bankSearch"]["candidateCount"] for s in valid_summaries)
     normalized_count = sum(1 for s in valid_summaries if s["normalized"])
     legacy_valid_summaries = [s for s in valid_summaries if s["recordId"] is None]
-    labeled_ids = set(confirmed_labels)
     legacy_valid_ids = {s["takeId"] for s in legacy_valid_summaries}
+    valid_record_ids = {
+        s["recordId"] for s in valid_summaries if s["recordId"] is not None
+    }
+    valid_take_keys = {
+        s["takeKey"] for s in valid_summaries if s["takeKey"] is not None
+    }
     labeled_record_count = sum(1 for s in valid_summaries if s["humanConfirmed"])
     unlabeled_record_count = len(valid_summaries) - labeled_record_count
-    labels_missing_take = sorted(labeled_ids - legacy_valid_ids)
-    unconfirmed_ids = [
-        entry["takeId"]
-        for entry in unconfirmed_labels
-        if entry["takeId"] in legacy_valid_ids
-    ]
+    labels_missing_take = sorted(set(legacy_confirmed) - legacy_valid_ids)
+    labels_missing_record_ids = sorted(set(record_id_confirmed) - valid_record_ids)
+    labels_missing_take_keys = sorted(set(take_key_confirmed) - valid_take_keys)
+    unconfirmed_record_count = sum(
+        1 for s in valid_summaries if "label_unconfirmed" in s["warnings"]
+    )
     aggregate = {
         "evaluator": {
             "version": EVALUATOR_VERSION,
@@ -927,8 +994,10 @@ def evaluate_records(
             "invalidCandidates": invalid_candidates,
             "labeledRecords": labeled_record_count,
             "unlabeledRecords": unlabeled_record_count,
-            "unconfirmedLabelRecords": len(unconfirmed_ids),
+            "unconfirmedLabelRecords": unconfirmed_record_count,
             "labelsMissingTakeIds": labels_missing_take,
+            "labelsMissingRecordIds": labels_missing_record_ids,
+            "labelsMissingTakeKeys": labels_missing_take_keys,
             "ambiguousLegacyTakeIds": ambiguous_legacy_take_ids,
             "ambiguousLegacyDuplicateCount": len(ambiguous_legacy_duplicates),
         },
@@ -963,7 +1032,13 @@ def _parse_label_entries(raw: Any) -> list[dict[str, Any]]:
 
 def load_labels(
     path: str | None,
-) -> tuple[dict[int, dict[str, Any]], list[dict[str, Any]], list[str]]:
+) -> tuple[dict[Any, dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """Load human labels.
+
+    ``confirmed`` uses legacy integer ``takeId`` keys for bare takeId labels
+    (strictly legacy records) and typed tuple keys ``("recordId", value)`` /
+    ``("takeKey", value)`` for modern identity records.
+    """
     if path is None:
         return {}, [], []
     errors: list[str] = []
@@ -984,26 +1059,65 @@ def load_labels(
             except (JsonParseError, json.JSONDecodeError) as exc:
                 errors.append(f"labels line {line_no}: invalid JSON: {exc}")
 
-    confirmed: dict[int, dict[str, Any]] = {}
+    confirmed: dict[Any, dict[str, Any]] = {}
     unconfirmed: list[dict[str, Any]] = []
+    seen_identity_keys: set[tuple[str, Any]] = set()
     for index, entry in enumerate(entries, 1):
         prefix = f"labels[{index}]"
         if not isinstance(entry, dict):
             errors.append(f"{prefix}: must be an object")
             continue
+        raw_record_id = entry.get("recordId", entry.get("record_id"))
+        raw_take_key = entry.get("takeKey", entry.get("take_key"))
         raw_take_id = entry.get("takeId", entry.get("take_id"))
-        if isinstance(raw_take_id, str) and raw_take_id.strip().lstrip("-").isdigit():
-            raw_take_id = int(raw_take_id)
-        if not _is_int(raw_take_id):
-            errors.append(f"{prefix}.takeId: must be an integer")
+        has_record_id = "recordId" in entry or "record_id" in entry
+        has_take_key = "takeKey" in entry or "take_key" in entry
+        has_take_id = "takeId" in entry or "take_id" in entry
+
+        record_id: str | None = None
+        take_key: str | None = None
+        take_id: int | None = None
+        if has_record_id:
+            if not _is_nonempty_str(raw_record_id):
+                errors.append(f"{prefix}.recordId: must be a non-empty string")
+                continue
+            record_id = raw_record_id.strip()
+        if has_take_key:
+            if not _is_nonempty_str(raw_take_key):
+                errors.append(f"{prefix}.takeKey: must be a non-empty string")
+                continue
+            take_key = raw_take_key.strip()
+        if has_take_id:
+            parsed_take_id = raw_take_id
+            if isinstance(parsed_take_id, str) and parsed_take_id.strip().lstrip("-").isdigit():
+                parsed_take_id = int(parsed_take_id)
+            if not _is_int(parsed_take_id):
+                errors.append(f"{prefix}.takeId: must be an integer")
+                continue
+            take_id = int(parsed_take_id)
+        if record_id is None and take_key is None and take_id is None:
+            errors.append(f"{prefix}: must provide recordId, takeKey, or takeId")
             continue
-        take_id = int(raw_take_id)
+
+        if record_id is not None:
+            identity_kind, identity_value = "recordId", record_id
+            confirmed_key: Any = ("recordId", record_id)
+        elif take_key is not None:
+            identity_kind, identity_value = "takeKey", take_key
+            confirmed_key = ("takeKey", take_key)
+        else:
+            identity_kind, identity_value = "takeId", take_id
+            confirmed_key = take_id
+        identity_key = (identity_kind, identity_value)
+        if identity_key in seen_identity_keys:
+            errors.append(
+                f"{prefix}.{identity_kind}: duplicate label for {identity_kind} {identity_value!r}"
+            )
+            continue
+
         label = entry.get("humanLabel", entry.get("label"))
         if not _is_nonempty_str(label):
             errors.append(f"{prefix}.label: must be a non-empty string")
-            continue
-        if take_id in confirmed or any(x["takeId"] == take_id for x in unconfirmed):
-            errors.append(f"{prefix}.takeId: duplicate label for takeId {take_id}")
             continue
         expected = entry.get("expectedFamily")
         if expected is not None:
@@ -1015,15 +1129,18 @@ def load_labels(
             expected = expected.strip().upper()
             if expected == "NONE":
                 expected = "REFERENCE"
+        seen_identity_keys.add(identity_key)
         info = {
             "takeId": take_id,
+            "recordId": record_id,
+            "takeKey": take_key,
             "label": label.strip(),
             "expectedFamily": expected,
             "humanConfirmed": entry.get("humanConfirmed") is True,
             "notes": entry.get("notes"),
         }
         if info["humanConfirmed"]:
-            confirmed[take_id] = info
+            confirmed[confirmed_key] = info
         else:
             unconfirmed.append(info)
     return confirmed, unconfirmed, errors
@@ -1125,7 +1242,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input", required=True, help="Path to whole_take_results.jsonl")
     parser.add_argument(
         "--labels",
-        help="Optional JSON/JSONL human labels: takeId, label, humanConfirmed/strict, optional expectedFamily",
+        help="Optional JSON/JSONL human labels: recordId/takeKey/takeId, label, humanConfirmed/strict, optional expectedFamily",
     )
     parser.add_argument("--output-json", help="Write machine-readable aggregate report here")
     parser.add_argument("--output-table", help="Write text table here instead of stdout")

@@ -642,7 +642,7 @@ function TajweedSmokeHarnessInner() {
       if (!mountedRef.current) return;
       setWholeTakeResult(result);
       pushLog(
-        `analyzeWholeTake ${surah}:${ayah} done in ${elapsedMs}ms: norm=${String(result.normalization.normalized)} (${result.normalization.scoreScaleLabel}) refValid=${String(result.reference.validPath)} refFwd=${result.reference.forwardLogScore?.toFixed(2) ?? 'n/a'} logLines=${result.logSummary.lineCount}`,
+        `analyzeWholeTake ${surah}:${ayah} done in ${elapsedMs}ms: recordId=${result.recordId} takeKey=${result.takeKey} sessionId=${result.sessionId ?? '-'} norm=${String(result.normalization.normalized)} (${result.normalization.scoreScaleLabel}) refValid=${String(result.reference.validPath)} refFwd=${result.reference.forwardLogScore?.toFixed(2) ?? 'n/a'} logLines=${result.logSummary.lineCount}`,
       );
     } catch (err: unknown) {
       const elapsedMs = Date.now() - t0;
@@ -1295,7 +1295,7 @@ function TajweedSmokeHarnessInner() {
                 {'\n'}Target input: {referenceSurahInput.trim() || '?'}:{referenceAyahInput.trim() || '?'}
                 {'\n'}Analysis:{' '}
                 {wholeTakeResult
-                  ? `${wholeTakeResult.surah}:${wholeTakeResult.ayah} · takeId=${wholeTakeResult.takeId} · bank=${wholeTakeResult.bankId} · sdkWords=${wholeTakeResult.sdkWordCount} · ${wholeTakeResult.frameCount}x${wholeTakeResult.classCount}@${wholeTakeResult.frameMs}ms`
+                  ? `${wholeTakeResult.surah}:${wholeTakeResult.ayah} · takeId=${wholeTakeResult.takeId} · takeKey=${wholeTakeResult.takeKey} · recordId=${wholeTakeResult.recordId} · sessionId=${wholeTakeResult.sessionId ?? '-'} · bank=${wholeTakeResult.bankId} · sdkWords=${wholeTakeResult.sdkWordCount} · ${wholeTakeResult.frameCount}x${wholeTakeResult.classCount}@${wholeTakeResult.frameMs}ms`
                   : '-'}
                 {wholeTakeResult
                   ? `\nNormalization: normalized=${String(wholeTakeResult.normalization.normalized)} · maxErr=${wholeTakeResult.normalization.maxAbsRowSumError.toExponential(2)} · scale=${wholeTakeResult.normalization.scoreScaleLabel}`
