@@ -225,15 +225,33 @@ export type LiveMatchStatus =
   | 'idle'
   | 'tracking'
   | 'ayah_complete'
+  | 'ayah_complete_with_mismatch'
   | 'mismatch'
   | 'unaligned_word_count';
+
+export type MismatchSeverity = 'major' | 'minor';
 
 export interface LiveTokenMatchResult {
   status: LiveMatchStatus;
   totalRefUnits: number;
   matchedUnits: number;
   decodedAcousticUnits: number;
+  /** Contiguous leading matched word count (backward-compatible). */
   matchedWordCount: number;
+  /** Exact word indices that completed cleanly with zero mismatches (resync-aware). */
+  matchedWordIndices: number[];
+  /** Word indices with a real substitution, omission, or skipped cluster. */
+  mismatchedWordIndices: number[];
+  /**
+   * Honest per-word severity classification:
+   * - `minor`: single short-vowel flip (`a/i/u`) or single dropped short vowel
+   *   with a verified resync anchor right after. Never treated as green/correct.
+   * - `major`: any consonant, long-vowel (`aa/ii/uu`), hamza, multi-unit, or
+   *   unanchored mismatch.
+   */
+  wordMismatchSeverities: Record<number, MismatchSeverity>;
+  /** True when the matcher re-anchored and matched at least one unit after a mismatch. */
+  resyncedPastMismatch: boolean;
   activeWordIndex: number | null;
   mismatchWordIndex: number | null;
   extraUnitsAfterAyah: number;
@@ -250,6 +268,97 @@ export interface LiveTokenMatchResult {
 const HAMZA_TOKEN_ID = 2;
 const SHORT_VOWEL_IDS: ReadonlySet<number> = new Set([31, 32, 33]);
 
+/**
+ * Bounded resynchronization parameters:
+ * - Recovers from single-word glitches (e.g., `85:1` `و→ء`, `62:5` `ر→ن`) and
+ *   short dense-cluster glitches (e.g., `62:5` `w7–w10`) WITHOUT ever hiding
+ *   mismatches or auto-advancing wrong-ayah takes.
+ */
+const MIN_RESYNC_ANCHOR_UNITS = 4;
+const MAX_INTRA_WORD_SKIP_UNITS = 3;
+const MAX_RESYNC_WORD_SKIP = 4;
+const MAX_RESYNC_DECODE_SKIP = 32;
+export const MIN_AUTO_ADVANCE_MATCH_RATIO = 0.75;
+
+function findResyncAnchor(
+  flatRef: readonly { wordPos: number; unitId: number }[],
+  wordStartOffsets: readonly number[],
+  acousticDecoded: readonly number[],
+  refCursor: number,
+  decCursor: number,
+): { refPos: number; decPos: number } | null {
+  const totalRef = flatRef.length;
+  const totalDec = acousticDecoded.length;
+  if (refCursor >= totalRef || decCursor >= totalDec) return null;
+
+  const currentWordPos = flatRef[refCursor]?.wordPos ?? 0;
+  const candidateRefPositions: number[] = [];
+
+  // 1) Local intra-word recovery (1–3 units) for substitutions/omissions.
+  const localLimit = Math.min(totalRef - 1, refCursor + MAX_INTRA_WORD_SKIP_UNITS);
+  for (let r = refCursor; r <= localLimit; r += 1) {
+    candidateRefPositions.push(r);
+  }
+
+  // 2) Word-boundary recovery up to MAX_RESYNC_WORD_SKIP words ahead.
+  const maxWordPos = Math.min(
+    wordStartOffsets.length - 1,
+    currentWordPos + MAX_RESYNC_WORD_SKIP,
+  );
+  for (let w = currentWordPos + 1; w <= maxWordPos; w += 1) {
+    const startOffset = wordStartOffsets[w];
+    if (startOffset != null && startOffset > localLimit && startOffset < totalRef) {
+      candidateRefPositions.push(startOffset);
+    }
+  }
+
+  const maxDec = Math.min(totalDec - 1, decCursor + MAX_RESYNC_DECODE_SKIP);
+  let best: { refPos: number; decPos: number; cost: number } | null = null;
+
+  for (const r of candidateRefPositions) {
+    const refRemaining = totalRef - r;
+    // Require 4 exact consecutive units, or exact match to ayah end if 2–3 units remain.
+    const requiredRun =
+      refRemaining >= MIN_RESYNC_ANCHOR_UNITS
+        ? MIN_RESYNC_ANCHOR_UNITS
+        : refRemaining >= 2
+          ? refRemaining
+          : 0;
+    if (requiredRun === 0) continue;
+
+    const rUnit = flatRef[r]?.unitId;
+    if (rUnit == null) continue;
+
+    const decLimit = Math.min(maxDec, totalDec - requiredRun);
+    for (let d = decCursor; d <= decLimit; d += 1) {
+      if (r === refCursor && d === decCursor) continue;
+      if (acousticDecoded[d] !== rUnit) continue;
+
+      let matched = true;
+      for (let k = 1; k < requiredRun; k += 1) {
+        if (flatRef[r + k]?.unitId !== acousticDecoded[d + k]) {
+          matched = false;
+          break;
+        }
+      }
+      if (!matched) continue;
+
+      const refSkip = r - refCursor;
+      const decSkip = d - decCursor;
+      const cost = refSkip + decSkip;
+      if (
+        best == null ||
+        cost < best.cost ||
+        (cost === best.cost && refSkip < best.refPos - refCursor)
+      ) {
+        best = { refPos: r, decPos: d, cost };
+      }
+    }
+  }
+
+  return best ? { refPos: best.refPos, decPos: best.decPos } : null;
+}
+
 export interface LiveMatchOptions {
   /**
    * Allows soft/crisp *hamzat al-wasl* onset at ayah start only:
@@ -261,14 +370,18 @@ export interface LiveMatchOptions {
 }
 
 /**
- * Pure, strictly monotonic live matcher between settled CTC decoder token IDs
- * and an ayah's authoritative SDK reference words (`inspectReferenceAyah`).
+ * Pure, monotonic live matcher between settled CTC decoder token IDs and an
+ * ayah's authoritative SDK reference words (`inspectReferenceAyah`), with
+ * bounded word-level resynchronization after isolated acoustic glitches.
  *
  * Honesty guarantees:
  * - Filters out blank/word-bar IDs only; preserves repeated acoustic units.
- * - Never advances past a mismatch (zero fake progress).
+ * - Never masks mismatches: flagged words stay in `mismatchedWordIndices` and
+ *   skipped units never inflate `matchedUnits`.
  * - Never guesses Mushaf word slots when SDK word count differs from displayed
  *   whitespace-split Arabic word count (`wordCountAligned: false`).
+ * - Returns `'ayah_complete_with_mismatch'` (never `'ayah_complete'`) if any
+ *   word had a diff.
  */
 export function matchLiveTokensToReference(
   referenceWords: readonly ReferenceWordUnits[],
@@ -279,14 +392,17 @@ export function matchLiveTokensToReference(
   options?: LiveMatchOptions,
 ): LiveTokenMatchResult & { decodedUnitsConsumed: number } {
   const flatRef: { wordPos: number; unitId: number }[] = [];
+  const wordStartOffsets: number[] = [];
   const wordEndOffsets: number[] = [];
 
   for (let wordPos = 0; wordPos < referenceWords.length; wordPos += 1) {
     const word = referenceWords[wordPos];
-    if (!word) continue;
-    for (const unitId of word.units) {
-      if (unitId === blankTokenId || unitId === wordBarTokenId) continue;
-      flatRef.push({ wordPos, unitId });
+    wordStartOffsets.push(flatRef.length);
+    if (word) {
+      for (const unitId of word.units) {
+        if (unitId === blankTokenId || unitId === wordBarTokenId) continue;
+        flatRef.push({ wordPos, unitId });
+      }
     }
     wordEndOffsets.push(flatRef.length);
   }
@@ -310,6 +426,10 @@ export function matchLiveTokensToReference(
       matchedUnits: 0,
       decodedAcousticUnits: acousticDecoded.length,
       matchedWordCount: 0,
+      matchedWordIndices: [],
+      mismatchedWordIndices: [],
+      wordMismatchSeverities: {},
+      resyncedPastMismatch: false,
       activeWordIndex: null,
       mismatchWordIndex: null,
       extraUnitsAfterAyah: 0,
@@ -320,7 +440,23 @@ export function matchLiveTokensToReference(
 
   let refCursor = 0;
   let decCursor = 0;
-  let mismatchWordIndex: number | null = null;
+  let openingHamzaSkipped = 0;
+  let matchedUnits = 0;
+  let firstMismatchWordIndex: number | null = null;
+  let resyncedPastMismatch = false;
+  const mismatchedWordSet = new Set<number>();
+  const wordMismatchSeverityMap = new Map<number, MismatchSeverity>();
+
+  const recordWordSeverity = (wordIdx: number, severity: MismatchSeverity) => {
+    mismatchedWordSet.add(wordIdx);
+    const existing = wordMismatchSeverityMap.get(wordIdx);
+    // Any major diff or second diff in the same word escalates to `major`.
+    if (existing == null) {
+      wordMismatchSeverityMap.set(wordIdx, severity);
+    } else {
+      wordMismatchSeverityMap.set(wordIdx, 'major');
+    }
+  };
 
   // Ayah-start *hamzat al-wasl* onset tolerance (soft vowel vs crisp glottal stop).
   if (options?.allowOptionalOpeningHamza && totalRefUnits >= 2) {
@@ -336,6 +472,7 @@ export function matchLiveTokensToReference(
     ) {
       // Soft onset: speaker started directly on the vowel without a glottal stop.
       refCursor = 1;
+      openingHamzaSkipped = 1;
     } else if (
       dec0 === HAMZA_TOKEN_ID &&
       ref0 != null &&
@@ -350,39 +487,123 @@ export function matchLiveTokensToReference(
   while (refCursor < totalRefUnits && decCursor < acousticDecoded.length) {
     const refEntry = flatRef[refCursor];
     const decUnit = acousticDecoded[decCursor];
-    if (!refEntry || decUnit == null || refEntry.unitId !== decUnit) {
-      mismatchWordIndex = refEntry ? refEntry.wordPos : null;
+    if (refEntry && decUnit != null && refEntry.unitId === decUnit) {
+      matchedUnits += 1;
+      if (mismatchedWordSet.size > 0) {
+        resyncedPastMismatch = true;
+      }
+      refCursor += 1;
+      decCursor += 1;
+      continue;
+    }
+
+    const mismatchWord = refEntry ? refEntry.wordPos : null;
+    if (mismatchWord != null && firstMismatchWordIndex == null) {
+      firstMismatchWordIndex = mismatchWord;
+    }
+
+    const anchor = findResyncAnchor(
+      flatRef,
+      wordStartOffsets,
+      acousticDecoded,
+      refCursor,
+      decCursor,
+    );
+    if (!anchor) {
+      if (mismatchWord != null) {
+        recordWordSeverity(mismatchWord, 'major');
+      }
       break;
     }
-    refCursor += 1;
-    decCursor += 1;
+
+    const refSkip = anchor.refPos - refCursor;
+    const decSkip = anchor.decPos - decCursor;
+    const skippedRefUnit = flatRef[refCursor]?.unitId;
+    const skippedDecUnit = acousticDecoded[decCursor];
+    const isSingleShortVowelDiff =
+      refSkip === 1 &&
+      skippedRefUnit != null &&
+      SHORT_VOWEL_IDS.has(skippedRefUnit) &&
+      (decSkip === 0 ||
+        (decSkip === 1 &&
+          skippedDecUnit != null &&
+          SHORT_VOWEL_IDS.has(skippedDecUnit)));
+    const stepSeverity: MismatchSeverity = isSingleShortVowelDiff
+      ? 'minor'
+      : 'major';
+
+    // Record every affected word (never fake green).
+    const affectedWords = new Set<number>();
+    if (mismatchWord != null) {
+      affectedWords.add(mismatchWord);
+    }
+    for (let k = refCursor; k < anchor.refPos; k += 1) {
+      const skippedWord = flatRef[k]?.wordPos;
+      if (skippedWord != null) {
+        affectedWords.add(skippedWord);
+      }
+    }
+    const anchorWord = flatRef[anchor.refPos]?.wordPos;
+    if (
+      anchorWord != null &&
+      anchor.refPos > (wordStartOffsets[anchorWord] ?? 0)
+    ) {
+      affectedWords.add(anchorWord);
+    }
+    for (const wIdx of affectedWords) {
+      recordWordSeverity(wIdx, stepSeverity);
+    }
+
+    refCursor = anchor.refPos;
+    decCursor = anchor.decPos;
   }
 
-  const matchedUnits = refCursor;
+  // Opening soft hamzat al-wasl counts as matching the reference prefix cleanly.
+  const effectiveMatchedUnits = matchedUnits + openingHamzaSkipped;
 
+  const matchedWordIndices: number[] = [];
   let matchedWordCount = 0;
+  let prefixIntact = true;
   for (let w = 0; w < wordEndOffsets.length; w += 1) {
+    const startOffset = wordStartOffsets[w] ?? 0;
     const endOffset = wordEndOffsets[w] ?? 0;
-    if (endOffset > 0 && matchedUnits >= endOffset) {
-      matchedWordCount = w + 1;
+    const completed = endOffset > startOffset && refCursor >= endOffset;
+    const clean = completed && !mismatchedWordSet.has(w);
+    if (clean) {
+      matchedWordIndices.push(w);
+      if (prefixIntact) {
+        matchedWordCount = w + 1;
+      }
     } else {
-      break;
+      prefixIntact = false;
     }
   }
 
-  const isComplete = matchedUnits >= totalRefUnits;
-  const extraUnitsAfterAyah = isComplete
+  const mismatchedWordIndices = Array.from(mismatchedWordSet).sort(
+    (a, b) => a - b,
+  );
+  const wordMismatchSeverities: Record<number, MismatchSeverity> = {};
+  if (wordCountAligned) {
+    for (const wIdx of mismatchedWordIndices) {
+      wordMismatchSeverities[wIdx] = wordMismatchSeverityMap.get(wIdx) ?? 'major';
+    }
+  }
+  const reachedEnd = refCursor >= totalRefUnits;
+  const extraUnitsAfterAyah = reachedEnd
     ? Math.max(0, acousticDecoded.length - decCursor)
     : 0;
   const activeWordIndex =
-    !isComplete && matchedUnits < totalRefUnits
-      ? (flatRef[matchedUnits]?.wordPos ?? null)
+    !reachedEnd && refCursor < totalRefUnits
+      ? (flatRef[refCursor]?.wordPos ?? null)
       : null;
 
   let status: LiveMatchStatus = 'tracking';
-  if (isComplete) {
-    status = 'ayah_complete';
-  } else if (mismatchWordIndex != null) {
+  if (reachedEnd) {
+    status =
+      mismatchedWordIndices.length === 0
+        ? 'ayah_complete'
+        : 'ayah_complete_with_mismatch';
+  } else if (mismatchedWordIndices.length > 0) {
     status = 'mismatch';
   } else if (!wordCountAligned) {
     status = 'unaligned_word_count';
@@ -391,11 +612,15 @@ export function matchLiveTokensToReference(
   return {
     status,
     totalRefUnits,
-    matchedUnits,
+    matchedUnits: effectiveMatchedUnits,
     decodedAcousticUnits: acousticDecoded.length,
     matchedWordCount: wordCountAligned ? matchedWordCount : 0,
+    matchedWordIndices: wordCountAligned ? matchedWordIndices : [],
+    mismatchedWordIndices: wordCountAligned ? mismatchedWordIndices : [],
+    wordMismatchSeverities,
+    resyncedPastMismatch,
     activeWordIndex: wordCountAligned ? activeWordIndex : null,
-    mismatchWordIndex: wordCountAligned ? mismatchWordIndex : null,
+    mismatchWordIndex: wordCountAligned ? firstMismatchWordIndex : null,
     extraUnitsAfterAyah,
     wordCountAligned,
     decodedUnitsConsumed: decCursor,
@@ -413,6 +638,12 @@ export interface ContinuousStreamMatchResult {
   activeOffset: number;
   /** Ayah numbers whose full acoustic unit sequences matched consecutively. */
   completedAyahNumbers: number[];
+  /** Ayah numbers that finished with ≥75% matched units and flagged word(s). */
+  completedWithMismatchAyahNumbers: number[];
+  /** Flagged word indices per ayahNumber (persists after auto-advance). */
+  mismatchedWordsByAyah: Record<number, number[]>;
+  /** Severity (`major` vs `minor`) for each flagged word per ayahNumber. */
+  mismatchSeveritiesByAyah: Record<number, Record<number, MismatchSeverity>>;
   /** Match details for the currently active ayah. */
   activeMatch: LiveTokenMatchResult;
   /** True when every loaded ayah in `ayahRefs` matched completely. */
@@ -511,6 +742,9 @@ export function matchContinuousAyahStream(
     return {
       activeOffset: 0,
       completedAyahNumbers: [],
+      completedWithMismatchAyahNumbers: [],
+      mismatchedWordsByAyah: {},
+      mismatchSeveritiesByAyah: {},
       activeMatch: matchLiveTokensToReference(
         [],
         acousticDecoded,
@@ -524,6 +758,9 @@ export function matchContinuousAyahStream(
 
   let cursor = 0;
   const completedAyahNumbers: number[] = [];
+  const completedWithMismatchAyahNumbers: number[] = [];
+  const mismatchedWordsByAyah: Record<number, number[]> = {};
+  const mismatchSeveritiesByAyah: Record<number, Record<number, MismatchSeverity>> = {};
   const hamzaOptions: LiveMatchOptions = { allowOptionalOpeningHamza: true };
 
   for (let offset = 0; offset < ayahRefs.length; offset += 1) {
@@ -540,9 +777,26 @@ export function matchContinuousAyahStream(
       hamzaOptions,
     );
 
+    if (match.mismatchedWordIndices.length > 0) {
+      mismatchedWordsByAyah[entry.ayahNumber] = match.mismatchedWordIndices;
+      mismatchSeveritiesByAyah[entry.ayahNumber] = match.wordMismatchSeverities;
+    }
+
     const hasNext = offset < ayahRefs.length - 1;
-    if (match.status === 'ayah_complete' && match.totalRefUnits > 0) {
+    const matchRatio =
+      match.totalRefUnits > 0 ? match.matchedUnits / match.totalRefUnits : 0;
+    const canAdvanceClean =
+      match.status === 'ayah_complete' && match.totalRefUnits > 0;
+    const canAdvanceWithMismatch =
+      match.status === 'ayah_complete_with_mismatch' &&
+      match.totalRefUnits > 0 &&
+      matchRatio >= MIN_AUTO_ADVANCE_MATCH_RATIO;
+
+    if (canAdvanceClean || canAdvanceWithMismatch) {
       completedAyahNumbers.push(entry.ayahNumber);
+      if (canAdvanceWithMismatch) {
+        completedWithMismatchAyahNumbers.push(entry.ayahNumber);
+      }
       cursor += match.decodedUnitsConsumed;
       if (hasNext) {
         const nextEntry = ayahRefs[offset + 1];
@@ -583,6 +837,9 @@ export function matchContinuousAyahStream(
       return {
         activeOffset: offset,
         completedAyahNumbers,
+        completedWithMismatchAyahNumbers,
+        mismatchedWordsByAyah,
+        mismatchSeveritiesByAyah,
         activeMatch: match,
         allLoadedComplete: true,
       };
@@ -591,6 +848,9 @@ export function matchContinuousAyahStream(
     return {
       activeOffset: offset,
       completedAyahNumbers,
+      completedWithMismatchAyahNumbers,
+      mismatchedWordsByAyah,
+      mismatchSeveritiesByAyah,
       activeMatch: match,
       allLoadedComplete: false,
     };
@@ -601,6 +861,9 @@ export function matchContinuousAyahStream(
   return {
     activeOffset: lastOffset,
     completedAyahNumbers,
+    completedWithMismatchAyahNumbers,
+    mismatchedWordsByAyah,
+    mismatchSeveritiesByAyah,
     activeMatch: matchLiveTokensToReference(
       lastEntry?.referenceWords ?? [],
       acousticDecoded.slice(cursor),

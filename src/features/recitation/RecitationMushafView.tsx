@@ -14,6 +14,7 @@ import type { Ayah, Surah } from '../../types/content';
 import {
   splitArabicWords,
   toArabicIndicDigits,
+  type MismatchSeverity,
   type RecitationMistakeItem,
   type RecitationMode,
   type RecitationPhase,
@@ -39,6 +40,11 @@ interface RecitationMushafViewProps {
   onPeekWord: () => void;
   onMistakePress?: (mistake: RecitationMistakeItem) => void;
   liveMatchedWordCount?: number;
+  liveMatchedWordIndices?: ReadonlySet<number>;
+  liveMismatchedWordIndices?: ReadonlySet<number>;
+  liveMismatchSeverities?: Record<number, MismatchSeverity>;
+  liveMismatchedWordsByAyah?: Record<number, readonly number[]>;
+  liveMismatchSeveritiesByAyah?: Record<number, Record<number, MismatchSeverity>>;
   liveActiveWordIndex?: number | null;
   liveMismatchWordIndex?: number | null;
   liveWordCountAligned?: boolean;
@@ -63,6 +69,11 @@ export function RecitationMushafView({
   onPeekWord,
   onMistakePress,
   liveMatchedWordCount = 0,
+  liveMatchedWordIndices,
+  liveMismatchedWordIndices,
+  liveMismatchSeverities,
+  liveMismatchedWordsByAyah,
+  liveMismatchSeveritiesByAyah,
   liveActiveWordIndex = null,
   liveMismatchWordIndex = null,
   liveWordCountAligned = false,
@@ -211,7 +222,16 @@ export function RecitationMushafView({
       // Words are either all visible or hidden manually by the user for Hifz.
       // Live word reveals happen strictly from matched SDK token IDs.
       const hiddenActive = hideVerses && !isAyahRevealed;
-      const ayahHasMistake = ayahMistakes.length > 0;
+      const pastLiveMismatches = liveMismatchedWordsByAyah?.[ayah.ayahNumber];
+      const pastLiveSeverities = liveMismatchSeveritiesByAyah?.[ayah.ayahNumber];
+      const ayahHasMajorMismatch =
+        ayahMistakes.length > 0 ||
+        (pastLiveMismatches?.some(
+          (w) => (pastLiveSeverities?.[w] ?? 'major') === 'major',
+        ) ??
+          false);
+      const ayahHasMinorOnly =
+        !ayahHasMajorMismatch && (pastLiveMismatches?.length ?? 0) > 0;
       const isFirst = absoluteIndex === 0;
       const isLast = absoluteIndex === ayahs.length - 1;
 
@@ -270,13 +290,23 @@ export function RecitationMushafView({
                 const isDemoMode = mode === 'demo';
                 const isLiveAligned = !isDemoMode && liveWordCountAligned;
                 const isLiveMatched =
-                  isLiveAligned && isCurrent && wordIdx < liveMatchedWordCount;
+                  isLiveAligned &&
+                  isCurrent &&
+                  (liveMatchedWordIndices != null
+                    ? liveMatchedWordIndices.has(wordIdx)
+                    : wordIdx < liveMatchedWordCount);
                 const isLiveActive =
                   isLiveAligned && isCurrent && liveActiveWordIndex === wordIdx;
                 const isLiveMismatch =
                   isLiveAligned &&
                   isCurrent &&
-                  liveMismatchWordIndex === wordIdx;
+                  (liveMismatchedWordIndices != null
+                    ? liveMismatchedWordIndices.has(wordIdx)
+                    : liveMismatchWordIndex === wordIdx);
+                const isPastLiveMismatch =
+                  !isDemoMode &&
+                  !isCurrent &&
+                  (pastLiveMismatches?.includes(wordIdx) ?? false);
                 const isDemoRecited =
                   isDemoMode &&
                   isCurrent &&
@@ -299,6 +329,8 @@ export function RecitationMushafView({
                   isPeeked ||
                   isLiveMatched ||
                   isLiveActive ||
+                  isLiveMismatch ||
+                  isPastLiveMismatch ||
                   (isDemoMode && (isDemoRecited || isDemoActive || isPast));
 
                 if (!showWordText) {
@@ -334,17 +366,28 @@ export function RecitationMushafView({
                 }
 
                 const hasHighlightMistake =
-                  Boolean(wordMistake) || isLiveMismatch;
+                  Boolean(wordMistake) || isLiveMismatch || isPastLiveMismatch;
+                const liveSeverity: MismatchSeverity = isLiveMismatch
+                  ? (liveMismatchSeverities?.[wordIdx] ?? 'major')
+                  : isPastLiveMismatch
+                    ? (pastLiveSeverities?.[wordIdx] ?? 'major')
+                    : 'major';
+                const isMinorOnlyMistake =
+                  !wordMistake &&
+                  (isLiveMismatch || isPastLiveMismatch) &&
+                  liveSeverity === 'minor';
                 const hasActiveHighlight = isDemoActive || isLiveActive;
                 const hasMatchedHighlight = isDemoRecited || isLiveMatched;
 
-                const textColor = hasHighlightMistake
-                  ? theme.colors.danger
-                  : hasActiveHighlight
-                    ? theme.colors.goldText
-                    : hasMatchedHighlight || isAyahLiveCompleted
-                      ? theme.colors.primary
-                      : theme.colors.text;
+                const textColor = isMinorOnlyMistake
+                  ? theme.colors.goldText
+                  : hasHighlightMistake
+                    ? theme.colors.danger
+                    : hasActiveHighlight
+                      ? theme.colors.goldText
+                      : hasMatchedHighlight || isAyahLiveCompleted
+                        ? theme.colors.primary
+                        : theme.colors.text;
 
                 return (
                   <Pressable
@@ -354,9 +397,11 @@ export function RecitationMushafView({
                     }
                     accessibilityRole="button"
                     accessibilityLabel={
-                      hasHighlightMistake
-                        ? `பிழை குறிக்கப்பட்ட சொல் ${wordIdx + 1}`
-                        : `வசனம் ${ayah.ayahNumber} சொல் ${wordIdx + 1}`
+                      isMinorOnlyMistake
+                        ? `சிறிய உயிரொலி வேறுபாடு · சொல் ${wordIdx + 1}`
+                        : hasHighlightMistake
+                          ? `பிழை குறிக்கப்பட்ட சொல் ${wordIdx + 1}`
+                          : `வசனம் ${ayah.ayahNumber} சொல் ${wordIdx + 1}`
                     }
                     onPress={() => {
                       if (wordMistake && onMistakePress) {
@@ -369,16 +414,22 @@ export function RecitationMushafView({
                       styles.wordCell,
                       {
                         borderRadius: theme.radii.xs,
-                        backgroundColor: hasActiveHighlight
+                        backgroundColor: hasActiveHighlight || isMinorOnlyMistake
                           ? theme.colors.goldSoft
                           : hasHighlightMistake
                             ? theme.colors.dangerSoft
                             : 'transparent',
                         borderBottomWidth: hasHighlightMistake ? 2 : 0,
-                        borderBottomColor: hasHighlightMistake
-                          ? theme.colors.danger
-                          : 'transparent',
-                        borderStyle: hasHighlightMistake ? 'dashed' : 'solid',
+                        borderBottomColor: isMinorOnlyMistake
+                          ? theme.colors.warning
+                          : hasHighlightMistake
+                            ? theme.colors.danger
+                            : 'transparent',
+                        borderStyle: isMinorOnlyMistake
+                          ? 'dotted'
+                          : hasHighlightMistake
+                            ? 'dashed'
+                            : 'solid',
                       },
                     ]}
                   >
@@ -418,11 +469,13 @@ export function RecitationMushafView({
                 style={[
                   styles.ayahMedallion,
                   {
-                    borderColor: ayahHasMistake
+                    borderColor: ayahHasMajorMismatch
                       ? theme.colors.danger
-                      : isCurrent
-                        ? theme.colors.primary
-                        : theme.colors.gold,
+                      : ayahHasMinorOnly
+                        ? theme.colors.warning
+                        : isCurrent
+                          ? theme.colors.primary
+                          : theme.colors.gold,
                     backgroundColor: isCurrent
                       ? theme.colors.primarySoft
                       : theme.colors.surface,
@@ -432,11 +485,13 @@ export function RecitationMushafView({
                 <AppText
                   variant="label"
                   color={
-                    ayahHasMistake
+                    ayahHasMajorMismatch
                       ? theme.colors.danger
-                      : isCurrent
-                        ? theme.colors.onPrimarySoft
-                        : theme.colors.goldText
+                      : ayahHasMinorOnly
+                        ? theme.colors.goldText
+                        : isCurrent
+                          ? theme.colors.onPrimarySoft
+                          : theme.colors.goldText
                   }
                 >
                   {toArabicIndicDigits(ayah.ayahNumber)}
@@ -492,7 +547,12 @@ export function RecitationMushafView({
       liveActiveWordIndex,
       liveCompletedAyahNumbers,
       liveMatchedWordCount,
+      liveMatchedWordIndices,
       liveMismatchWordIndex,
+      liveMismatchSeverities,
+      liveMismatchSeveritiesByAyah,
+      liveMismatchedWordIndices,
+      liveMismatchedWordsByAyah,
       liveWordCountAligned,
       mistakesByAyah,
       mode,

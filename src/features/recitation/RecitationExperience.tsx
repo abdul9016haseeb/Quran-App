@@ -343,6 +343,14 @@ export function RecitationExperience({
     () => new Set(continuousMatch?.completedAyahNumbers ?? []),
     [continuousMatch?.completedAyahNumbers],
   );
+  const liveMatchedWordSet = useMemo(
+    () => new Set(liveMatch?.matchedWordIndices ?? []),
+    [liveMatch?.matchedWordIndices],
+  );
+  const liveMismatchedWordSet = useMemo(
+    () => new Set(liveMatch?.mismatchedWordIndices ?? []),
+    [liveMatch?.mismatchedWordIndices],
+  );
 
   // Automatically advance the displayed Mushaf ayah as consecutive ayahs match.
   const displayedAyahIndex =
@@ -772,6 +780,11 @@ export function RecitationExperience({
           onPeekWord={handlePeekWord}
           onMistakePress={() => setMistakesOpen(true)}
           liveMatchedWordCount={liveMatch?.matchedWordCount ?? 0}
+          liveMatchedWordIndices={liveMatchedWordSet}
+          liveMismatchedWordIndices={liveMismatchedWordSet}
+          liveMismatchSeverities={liveMatch?.wordMismatchSeverities}
+          liveMismatchedWordsByAyah={continuousMatch?.mismatchedWordsByAyah}
+          liveMismatchSeveritiesByAyah={continuousMatch?.mismatchSeveritiesByAyah}
           liveActiveWordIndex={liveMatch?.activeWordIndex ?? null}
           liveMismatchWordIndex={liveMatch?.mismatchWordIndex ?? null}
           liveWordCountAligned={liveMatch?.wordCountAligned ?? false}
@@ -804,7 +817,8 @@ export function RecitationExperience({
                 color={
                   liveMatch.status === 'ayah_complete'
                     ? theme.colors.success
-                    : liveMatch.status === 'mismatch'
+                    : liveMatch.status === 'mismatch' ||
+                        liveMatch.status === 'ayah_complete_with_mismatch'
                       ? theme.colors.warning
                       : theme.colors.primary
                 }
@@ -825,7 +839,8 @@ export function RecitationExperience({
                 color={
                   liveMatch.status === 'ayah_complete'
                     ? theme.colors.success
-                    : liveMatch.status === 'mismatch'
+                    : liveMatch.status === 'mismatch' ||
+                        liveMatch.status === 'ayah_complete_with_mismatch'
                       ? theme.colors.warning
                       : theme.colors.primary
                 }
@@ -842,15 +857,37 @@ export function RecitationExperience({
             {session.lastText.length > 0 ? session.lastText : '…'}
           </AppText>
 
-          {liveMatch?.status === 'ayah_complete' ? (
+          {liveMatch?.status === 'ayah_complete' ||
+          liveMatch?.status === 'ayah_complete_with_mismatch' ? (
             <View style={{ marginTop: theme.spacing.xxs, gap: theme.spacing.xs }}>
-              <AppText variant="label" color={theme.colors.success}>
-                {continuousMatch?.allLoadedComplete &&
-                displayedAyahIndex === ayahs.length - 1
-                  ? `அத்தியாயம் நிறைவு (${completedAyahNumberSet.size} வசனங்கள் முடிந்தது)`
-                  : liveMatch.extraUnitsAfterAyah > 0
-                    ? `வசனம் முடிந்தது · +${liveMatch.extraUnitsAfterAyah} கூடுதல் அலகுகள்`
-                    : 'வசன ஒலி அலகுகள் பொருந்தின (தஜ்வீத் மதிப்பீடு அல்ல)'}
+              <AppText
+                variant="label"
+                color={
+                  liveMatch.status === 'ayah_complete'
+                    ? theme.colors.success
+                    : theme.colors.warning
+                }
+              >
+                {liveMatch.status === 'ayah_complete_with_mismatch'
+                  ? (() => {
+                      const majors = liveMatch.mismatchedWordIndices.filter(
+                        (w) => (liveMatch.wordMismatchSeverities[w] ?? 'major') === 'major',
+                      ).length;
+                      const minors = liveMatch.mismatchedWordIndices.length - majors;
+                      if (majors === 0 && minors > 0) {
+                        return `சிறிய உயிரொலி வேறுபாட்டுடன் முடிந்தது · ${minors} ${minors === 1 ? 'சொல்' : 'சொற்கள்'} (தஜ்வீத் மதிப்பீடு அல்ல)`;
+                      }
+                      if (minors > 0) {
+                        return `வேறுபாட்டுடன் முடிந்தது · ${majors} முக்கியம் · ${minors} உயிரொலி`;
+                      }
+                      return `வேறுபாட்டுடன் முடிந்தது · ${majors} ${majors === 1 ? 'சொல் குறிக்கப்பட்டது' : 'சொற்கள் குறிக்கப்பட்டன'}`;
+                    })()
+                  : continuousMatch?.allLoadedComplete &&
+                      displayedAyahIndex === ayahs.length - 1
+                    ? `அத்தியாயம் நிறைவு (${completedAyahNumberSet.size} வசனங்கள் முடிந்தது)`
+                    : liveMatch.extraUnitsAfterAyah > 0
+                      ? `வசனம் முடிந்தது · +${liveMatch.extraUnitsAfterAyah} கூடுதல் அலகுகள்`
+                      : 'வசன ஒலி அலகுகள் பொருந்தின (தஜ்வீத் மதிப்பீடு அல்ல)'}
               </AppText>
               {continuousMatch?.allLoadedComplete &&
               displayedAyahIndex === ayahs.length - 1 &&
@@ -869,7 +906,22 @@ export function RecitationExperience({
               color={theme.colors.warning}
               style={{ marginTop: theme.spacing.xxs }}
             >
-              வேறுபாடு கண்டறியப்பட்டது · அலகு {liveMatch.matchedUnits + 1} இல் நிறுத்தப்பட்டது
+              {(() => {
+                if (!liveMatch.resyncedPastMismatch) {
+                  return `வேறுபாடு கண்டறியப்பட்டது · அலகு ${liveMatch.matchedUnits + 1} இல் நிறுத்தப்பட்டது`;
+                }
+                const majors = liveMatch.mismatchedWordIndices.filter(
+                  (w) => (liveMatch.wordMismatchSeverities[w] ?? 'major') === 'major',
+                ).length;
+                const minors = liveMatch.mismatchedWordIndices.length - majors;
+                if (majors === 0 && minors > 0) {
+                  return `சிறிய உயிரொலி வேறுபாடு (${minors} ${minors === 1 ? 'சொல்' : 'சொற்கள்'}) · தொடர்ந்து கண்காணிக்கப்படுகிறது`;
+                }
+                if (minors > 0) {
+                  return `${majors} முக்கியம் · ${minors} உயிரொலி · தொடர்ந்து கண்காணிக்கப்படுகிறது`;
+                }
+                return `வேறுபாடு குறிக்கப்பட்டது (${majors} ${majors === 1 ? 'சொல்' : 'சொற்கள்'}) · தொடர்ந்து கண்காணிக்கப்படுகிறது`;
+              })()}
             </AppText>
           ) : liveMatch?.status === 'unaligned_word_count' ? (
             <AppText
@@ -920,17 +972,29 @@ export function RecitationExperience({
           </View>
 
           {session.analysisResult ? (
-            <AppText
-              variant="label"
-              color={theme.colors.textSecondary}
-              style={{ marginTop: theme.spacing.xs }}
-            >
-              recordId={session.analysisResult.recordId} · takeKey=
-              {session.analysisResult.takeKey}
-              {session.analysisResult.decoderHypothesis
-                ? ` · exact=${String(session.analysisResult.decoderHypothesis.exactMatch)} dist=${session.analysisResult.decoderHypothesis.editDistance} (S=${session.analysisResult.decoderHypothesis.substitutions}/O=${session.analysisResult.decoderHypothesis.omissions}/I=${session.analysisResult.decoderHypothesis.insertions})`
-                : ''}
-            </AppText>
+            <View style={{ marginTop: theme.spacing.xs, gap: 2 }}>
+              <AppText
+                variant="label"
+                color={
+                  session.analysisResult.decoderHypothesis?.exactMatch
+                    ? theme.colors.success
+                    : theme.colors.text
+                }
+              >
+                {`பகுப்பாய்வு (${session.analysisResult.surah}:${session.analysisResult.ayah})`}
+                {session.analysisResult.decoderHypothesis
+                  ? ` · ${
+                      session.analysisResult.decoderHypothesis.exactMatch
+                        ? 'முழுப் பொருத்தம்'
+                        : `${session.analysisResult.decoderHypothesis.decodedUnitCount}/${session.analysisResult.decoderHypothesis.referenceUnitCount} அலகுகள்`
+                    } · dist=${session.analysisResult.decoderHypothesis.editDistance} (S=${session.analysisResult.decoderHypothesis.substitutions}/O=${session.analysisResult.decoderHypothesis.omissions}/I=${session.analysisResult.decoderHypothesis.insertions})`
+                  : ''}
+              </AppText>
+              <AppText variant="caption" color={theme.colors.textMuted}>
+                recordId={session.analysisResult.recordId} · takeKey=
+                {session.analysisResult.takeKey}
+              </AppText>
+            </View>
           ) : !session.referenceDownloaded ? (
             <AppText
               variant="label"

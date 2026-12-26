@@ -273,4 +273,236 @@ describe('recitationLogic', () => {
     expect(trailingEchoOnly.activeMatch.status).toBe('idle');
     expect(trailingEchoOnly.activeMatch.mismatchWordIndex).toBeNull();
   });
+
+  test('resyncs honestly on real 62:5 Imam #2 cluster glitches without faking mismatched words', () => {
+    // Clean 41-unit prefix for w0..w6 (exact length verified from Row 13) +
+    // verbatim SDK referenceUnits for w7..w22 from Waydroid JSONL export.
+    const prefixLengths = [6, 7, 7, 8, 4, 3, 6]; // sum = 41
+    let nextPrefixId = 100;
+    const prefixWords = prefixLengths.map((len, index) => ({
+      index,
+      units: Array.from({ length: len }, () => {
+        nextPrefixId += 1;
+        return nextPrefixId;
+      }),
+    }));
+    const w7to22 = [
+      { index: 7, units: [23, 31, 25, 31, 5, 31, 24, 32] },
+      { index: 8, units: [24, 7, 32, 25, 34, 11, 32] },
+      { index: 9, units: [29, 31, 7, 25, 32, 24, 33] },
+      { index: 10, units: [2, 31, 13, 21, 34, 11, 31, 25] },
+      { index: 11, units: [3, 32, 2, 13, 31] },
+      { index: 12, units: [25, 31, 5, 31, 24, 33] },
+      { index: 13, units: [24, 22, 31, 28, 25, 32] },
+      { index: 14, units: [24, 31, 10, 35, 26, 31] },
+      { index: 15, units: [23, 31, 10, 31, 3, 36] },
+      { index: 16, units: [3, 32, 2, 34, 29, 34, 4, 32] },
+      { index: 17, units: [24, 34, 27, 32] },
+      { index: 18, units: [28, 31, 24, 34, 27, 33] },
+      { index: 19, units: [24, 34] },
+      { index: 20, units: [29, 31, 27, 9, 32] },
+      { index: 21, units: [24, 22, 31, 28, 25, 31] },
+      { index: 22, units: [18, 34, 24, 32, 25, 35, 26] },
+    ];
+    const ref62_5 = [...prefixWords, ...w7to22];
+    const prefixStream = prefixWords.flatMap((w) => w.units);
+
+    // Exact Row 13 decoded stream: w7+w8 merged ل + dropped ح, w9 ح م->ه د, w10 ف->م + dropped م,
+    // w11..w21 100% clean, w22 missing final ن (26).
+    const imam2Decoded = [
+      ...prefixStream,
+      23, 31, 25, 31, 5, 31, // w7 without ل i
+      24, 32, 25, 34, 11, 32, // w8 without ح (ل i merges with w7 end)
+      29, 31, 27, 9, 32, 24, 33, // w9 ح م -> ه د
+      2, 31, 13, 25, 34, 11, 31, // w10 ف -> م, missing final م
+      ...w7to22.slice(4, 15).flatMap((w) => w.units), // w11..w21 clean
+      18, 34, 24, 32, 25, 35, // w22 missing final ن
+    ];
+
+    const res = matchLiveTokensToReference(ref62_5, imam2Decoded, 23);
+    expect(res.totalRefUnits).toBe(138);
+    expect(res.resyncedPastMismatch).toBe(true);
+    expect(res.status).toBe('mismatch'); // w22 still missing final ن
+    expect(res.activeWordIndex).toBe(22);
+    // Flagged words stay honestly marked — never turned green!
+    expect(res.mismatchedWordIndices).toEqual([8, 9, 10]);
+    // Words 0..7 AND 11..21 highlight cleanly instead of freezing at 49/138!
+    expect(res.matchedWordIndices).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+    ]);
+    expect(res.matchedUnits).toBeGreaterThanOrEqual(125);
+    expect(res.matchedUnits).toBeLessThan(138);
+
+    // Imam #1 partial take (ر -> ن on w8, no w11+ continuation) stays halted on w8.
+    const imam1Decoded = [
+      ...prefixStream,
+      ...w7to22[0]!.units,
+      24, 7, 32, 25, 34, 26, 32, // w8 ر(11) -> ن(26)
+    ];
+    const imam1 = matchLiveTokensToReference(ref62_5, imam1Decoded, 23);
+    expect(imam1.status).toBe('mismatch');
+    expect(imam1.resyncedPastMismatch).toBe(false);
+    expect(imam1.matchedUnits).toBe(54);
+    expect(imam1.mismatchWordIndex).toBe(8);
+    expect(imam1.mismatchedWordIndices).toEqual([8]);
+    expect(imam1.matchedWordIndices).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  test('auto-advances past a single-word substitution with >=75% match while preserving red flag, and blocks wrong-ayah takes', () => {
+    const surahAyahs = [
+      {
+        ayahNumber: 1,
+        mushafWordCount: 3,
+        // Mirrors 85:1 (w0=9 units, w1=4 units, w2=6 units -> 19 units total)
+        referenceWords: [
+          { index: 0, units: [28, 31, 13, 13, 31, 25, 34, 2, 32] },
+          { index: 1, units: [10, 34, 4, 32] },
+          { index: 2, units: [24, 3, 33, 11, 36, 12] },
+        ],
+      },
+      {
+        ayahNumber: 2,
+        mushafWordCount: 2,
+        referenceWords: [
+          { index: 0, units: [28, 31, 24, 29, 31, 28, 25] },
+          { index: 1, units: [24, 25, 31, 28, 36, 9] },
+        ],
+      },
+    ];
+
+    // w0 substituted و(28)->ء(2), rest of ayah 1 clean, starting ayah 2.
+    const stream = matchContinuousAyahStream(surahAyahs, [
+      2, 31, 13, 13, 31, 25, 34, 2, 32,
+      10, 34, 4, 32,
+      24, 3, 33, 11, 36, 12,
+      28, 31, 24, 29,
+    ]);
+    expect(stream.completedAyahNumbers).toEqual([1]);
+    expect(stream.completedWithMismatchAyahNumbers).toEqual([1]);
+    expect(stream.mismatchedWordsByAyah).toEqual({ 1: [0] });
+    expect(stream.activeOffset).toBe(1);
+    expect(stream.activeMatch.status).toBe('tracking');
+    expect(stream.activeMatch.matchedUnits).toBe(4);
+
+    // Wrong-ayah: reciting 112:1 against 1:1 (even with shared للaaه!) MUST NOT advance.
+    const fatiha = [
+      {
+        ayahNumber: 1,
+        mushafWordCount: 4,
+        referenceWords: [
+          { index: 0, units: [3, 32, 13, 25, 32] },
+          { index: 1, units: [24, 24, 34, 27, 32] },
+          { index: 2, units: [24, 11, 11, 31, 7, 25, 34, 26, 32] },
+          { index: 3, units: [24, 11, 11, 31, 7, 35, 25] },
+        ],
+      },
+      {
+        ayahNumber: 2,
+        mushafWordCount: 2,
+        referenceWords: [
+          { index: 0, units: [2, 31, 24, 7, 31, 25, 9, 33] },
+          { index: 1, units: [24, 32, 24, 34, 27, 32] },
+        ],
+      },
+    ];
+    const wrongAyah112 = [22, 33, 24, 27, 33, 28, 31, 24, 24, 34, 27, 33, 2, 31, 7, 31, 9];
+    const wrong = matchContinuousAyahStream(fatiha, wrongAyah112);
+    expect(wrong.completedAyahNumbers).toEqual([]);
+    expect(wrong.activeOffset).toBe(0);
+    expect(wrong.activeMatch.status).toBe('mismatch');
+    expect(wrong.activeMatch.matchedUnits / wrong.activeMatch.totalRefUnits).toBeLessThan(0.75);
+  });
+
+  test('blocks auto-advance when matched ratio falls below 75% despite reaching ayah end', () => {
+    const ayahs = [
+      {
+        ayahNumber: 1,
+        mushafWordCount: 3,
+        referenceWords: [
+          { index: 0, units: [2, 3, 4, 5, 6, 7] },
+          { index: 1, units: [8, 9, 10, 11, 12, 13] },
+          { index: 2, units: [14, 15, 16, 17] },
+        ],
+      },
+      {
+        ayahNumber: 2,
+        mushafWordCount: 1,
+        referenceWords: [{ index: 0, units: [20, 21, 22, 23] }],
+      },
+    ];
+    // Only w2 (4/16 = 25%) matches — reaches ayah end but MUST NOT advance!
+    const lowCoverage = matchContinuousAyahStream(ayahs, [
+      99, 98, 97, 96, 14, 15, 16, 17, 20, 21, 22, 23,
+    ]);
+    expect(lowCoverage.completedAyahNumbers).toEqual([]);
+    expect(lowCoverage.activeOffset).toBe(0);
+    expect(lowCoverage.activeMatch.status).toBe('ayah_complete_with_mismatch');
+    expect(lowCoverage.activeMatch.mismatchedWordIndices).toEqual([0, 1]);
+  });
+
+  test('classifies single short-vowel diffs as minor (amber) while keeping consonants, long vowels, and multi-unit diffs major (red)', () => {
+    // Mirrors 62:6 owner w12 (`فَتَمَنَّوُا۟ ٱلْمَوْتَ`): only final short vowel u(33) dropped!
+    const ayah62_6_pair = [
+      {
+        ayahNumber: 6,
+        mushafWordCount: 3,
+        referenceWords: [
+          { index: 5, units: [15, 31, 19, 31, 25, 4, 33, 25] }, // ز a ع a م ت u م
+          { index: 12, units: [21, 31, 4, 31, 25, 31, 26, 31, 28, 33] }, // ف a ت a م a ن a و u
+          { index: 13, units: [24, 25, 31, 28, 4, 31] }, // ل م a و ت a
+        ],
+      },
+    ];
+
+    // Both w0 (a->i flip) and w1 (dropped trailing u before w2) are single short-vowel diffs -> minor!
+    const minorOnly = matchContinuousAyahStream(ayah62_6_pair, [
+      15, 32, 19, 31, 25, 4, 33, 25, // w0: a(31) -> i(32)
+      21, 31, 4, 31, 25, 31, 26, 31, 28, // w1: trailing u(33) dropped
+      24, 25, 31, 28, 4, 31, // w2 clean
+    ]);
+    expect(minorOnly.activeMatch.status).toBe('ayah_complete_with_mismatch');
+    expect(minorOnly.activeMatch.mismatchedWordIndices).toEqual([0, 1]);
+    expect(minorOnly.activeMatch.wordMismatchSeverities).toEqual({
+      0: 'minor',
+      1: 'minor',
+    });
+    expect(minorOnly.mismatchSeveritiesByAyah).toEqual({
+      6: { 0: 'minor', 1: 'minor' },
+    });
+
+    // Long vowel aa(34) -> a(31) (mirrors 76:5 w7 كَافُورًا) MUST remain major!
+    const longVowelRef = [
+      { index: 0, units: [23, 34, 21, 36, 11, 31] },
+      { index: 1, units: [25, 31, 13, 4, 31, 11, 34] },
+    ];
+    const longVowelDiff = matchLiveTokensToReference(
+      longVowelRef,
+      [23, 31, 21, 36, 11, 31, 25, 31, 13, 4, 31, 11, 34],
+      2,
+    );
+    expect(longVowelDiff.wordMismatchSeverities).toEqual({ 0: 'major' });
+
+    // Consonant substitution ر(11) -> ن(26) MUST remain major!
+    const consonantRef = [
+      { index: 0, units: [24, 7, 32, 25, 34, 11, 32] },
+      { index: 1, units: [29, 31, 7, 25, 32, 24, 33] },
+    ];
+    const consonantDiff = matchLiveTokensToReference(
+      consonantRef,
+      [24, 7, 32, 25, 34, 26, 32, 29, 31, 7, 25, 32, 24, 33],
+      2,
+    );
+    expect(consonantDiff.wordMismatchSeverities).toEqual({ 0: 'major' });
+
+    // Two separate short-vowel slips in the same word MUST escalate to major!
+    const twoVowelsInOneWord = matchLiveTokensToReference(
+      [
+        { index: 0, units: [21, 31, 4, 31, 25, 31, 26, 31, 28, 33] },
+        { index: 1, units: [24, 25, 31, 28, 4, 31] },
+      ],
+      [21, 32, 4, 31, 25, 31, 26, 31, 28, 24, 25, 31, 28, 4, 31],
+      2,
+    );
+    expect(twoVowelsInOneWord.wordMismatchSeverities).toEqual({ 0: 'major' });
+  });
 });
