@@ -29,6 +29,11 @@ jest.mock('../../../../modules/tajweed-engine/src', () => ({
     available: true,
     isDownloaded: true,
   }),
+  inspectReferenceAyah: jest.fn().mockResolvedValue({
+    surah: 112,
+    ayah: 1,
+    words: [],
+  }),
   prepareModel: jest.fn(),
   fetchReferencePack: jest.fn(),
   startListening: jest.fn().mockResolvedValue({ takeId: 1 }),
@@ -96,11 +101,11 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
 
     await renderExperience(112, 2);
 
-    expect(screen.getByText('அத்தியாயம் 112 · வசனம் 2')).toBeOnTheScreen();
+    expect(screen.getByText('அத் 112 · வசனம் 2')).toBeOnTheScreen();
     expect(screen.getByText('ٱلصَّمَدُ')).toBeOnTheScreen();
     expect(screen.getByText('test-tamil-112-2')).toBeOnTheScreen();
     expect(
-      screen.getByText('மாதிரி முன்னோட்டம்: தொடங்க மைக்கைத் தொடவும்'),
+      screen.getByText('மைக் (R&D) தயார் · ஓதத் தொடங்கு'),
     ).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByRole('button', { name: 'வாசிப்பில் திற' }));
@@ -147,6 +152,7 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
     ]);
 
     await renderExperience(113, 1);
+    await fireEvent.press(screen.getByRole('tab', { name: 'UI மாதிரி' }));
     await fireEvent.press(screen.getByRole('button', { name: 'ஓதத் தொடங்கு' }));
 
     for (let index = 0; index < words.length; index += 1) {
@@ -159,14 +165,14 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
     });
 
     expect(
-      screen.getByText('மாதிரி வசனம் முடிந்தது · பிழைகள் பொத்தானை அழுத்தவும்'),
+      screen.getByText('மாதிரி முடிந்தது · பிழைகள் பட்டியலைப் பார்க்கவும்'),
     ).toBeOnTheScreen();
     expect(
-      screen.getByRole('button', { name: '1 பிழைகள், பட்டியலைப் பார்' }),
+      screen.getByRole('button', { name: '1 பிழை, பட்டியலைப் பார்' }),
     ).toBeOnTheScreen();
 
     await fireEvent.press(
-      screen.getByRole('button', { name: '1 பிழைகள், பட்டியலைப் பார்' }),
+      screen.getByRole('button', { name: '1 பிழை, பட்டியலைப் பார்' }),
     );
     expect(screen.getByText('பிழைகள்')).toBeOnTheScreen();
     expect(screen.getByText('தவறான சொல்')).toBeOnTheScreen();
@@ -220,7 +226,6 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
       await Promise.resolve();
     });
 
-    await fireEvent.press(screen.getByRole('tab', { name: 'மைக் (R&D)' }));
     expect(
       screen.getByText('மைக் (R&D) தயார் · ஓதத் தொடங்கு'),
     ).toBeOnTheScreen();
@@ -230,7 +235,7 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
       jest.advanceTimersByTime(10_000);
     });
     expect(
-      screen.queryByText('மாதிரி வசனம் முடிந்தது · பிழைகள் பொத்தானை அழுத்தவும்'),
+      screen.queryByText('மாதிரி முடிந்தது · பிழைகள் பட்டியலைப் பார்க்கவும்'),
     ).toBeNull();
   });
 

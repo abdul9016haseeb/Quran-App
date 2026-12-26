@@ -1670,10 +1670,10 @@ function ActionButton({
 const styles = StyleSheet.create({
   fab: {
     position: 'absolute',
-    right: 14,
-    bottom: 76,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    right: 12,
+    bottom: 196,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderWidth: 1,
     zIndex: 200,
     elevation: 6,

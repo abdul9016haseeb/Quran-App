@@ -137,7 +137,7 @@ export function RecitationDock({
         {mistakeCount > 0 ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${mistakeCount} பிழைகள், பட்டியலைப் பார்`}
+            accessibilityLabel={`${mistakeCount} ${mistakeCount === 1 ? 'பிழை' : 'பிழைகள்'}, பட்டியலைப் பார்`}
             onPress={onOpenMistakes}
             style={[
               styles.mistakePill,
@@ -158,7 +158,7 @@ export function RecitationDock({
               color={theme.colors.onPrimary}
               style={{ marginLeft: theme.spacing.xs }}
             >
-              {mistakeCount} பிழைகள்
+              {mistakeCount} {mistakeCount === 1 ? 'பிழை' : 'பிழைகள்'}
             </AppText>
           </Pressable>
         ) : null}
@@ -204,7 +204,7 @@ export function RecitationDock({
               : theme.colors.textSecondary
         }
         accessibilityLiveRegion="polite"
-        numberOfLines={1}
+        numberOfLines={2}
         style={{ marginTop: theme.spacing.xs, marginBottom: theme.spacing.sm }}
       >
         {statusText}

@@ -7,6 +7,7 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '../../app/providers/PreferencesProvider';
 import { AppText } from '../../components/ui/AppText';
@@ -51,6 +52,7 @@ export function MistakesSheet({
   onSaveCopy,
 }: MistakesSheetProps) {
   const theme = useAppTheme();
+  const insets = useSafeAreaInsets();
   const [view, setView] = useState<'current' | 'history'>('current');
   const [collapsedSessions, setCollapsedSessions] = useState<
     Readonly<Record<string, boolean>>
@@ -114,8 +116,8 @@ export function MistakesSheet({
               </AppText>
               <AppText variant="caption" color={theme.colors.textMuted}>
                 {view === 'current'
-                  ? `${currentMistakes.length} குறிப்புகள்`
-                  : `${history.length} அமர்வுகள் (நினைவகத்தில் மட்டும்)`}
+                  ? `${currentMistakes.length} ${currentMistakes.length === 1 ? 'குறிப்பு' : 'குறிப்புகள்'}`
+                  : `${history.length} ${history.length === 1 ? 'அமர்வு' : 'அமர்வுகள்'} (நினைவகத்தில் மட்டும்)`}
               </AppText>
             </View>
             <IconButton
@@ -305,7 +307,9 @@ export function MistakesSheet({
               {
                 backgroundColor: theme.colors.surface,
                 borderTopColor: theme.colors.border,
-                padding: theme.spacing.lg,
+                paddingHorizontal: theme.spacing.lg,
+                paddingTop: theme.spacing.md,
+                paddingBottom: Math.max(insets.bottom, theme.spacing.lg),
                 gap: theme.spacing.sm,
               },
             ]}
@@ -429,14 +433,13 @@ function MistakeCard({
             <AppText
               variant="label"
               color={theme.colors.textMuted}
-              style={styles.diffLabel}
             >
               எதிர்பார்த்தது
             </AppText>
             <AppText
               variant="arabicSmall"
               color={theme.colors.primary}
-              style={{ flex: 1 }}
+              style={{ width: '100%' }}
             >
               {item.expectedText}
             </AppText>
@@ -447,14 +450,13 @@ function MistakeCard({
               <AppText
                 variant="label"
                 color={theme.colors.textMuted}
-                style={styles.diffLabel}
               >
                 மாதிரி ஓதியது
               </AppText>
               <AppText
                 variant="arabicSmall"
                 color={theme.colors.danger}
-                style={{ flex: 1 }}
+                style={{ width: '100%' }}
               >
                 {item.recitedText}
               </AppText>
@@ -464,14 +466,13 @@ function MistakeCard({
               <AppText
                 variant="label"
                 color={theme.colors.textMuted}
-                style={styles.diffLabel}
               >
                 கண்டறிந்தது
               </AppText>
               <AppText
                 variant="caption"
                 color={theme.colors.danger}
-                style={{ flex: 1 }}
+                style={{ width: '100%' }}
               >
                 {item.diagnosticDetail}
               </AppText>
@@ -587,14 +588,11 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   diffRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    gap: 8,
-  },
-  diffLabel: {
-    width: 82,
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 4,
   },
   similarBtn: {
     minHeight: 44,

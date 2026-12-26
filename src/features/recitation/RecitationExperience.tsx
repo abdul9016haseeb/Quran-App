@@ -13,6 +13,7 @@ import { AppText } from '../../components/ui/AppText';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { IconButton } from '../../components/ui/IconButton';
 import { PrimaryButton } from '../../components/ui/PrimaryButton';
+import { ProgressBar } from '../../components/ui/ProgressBar';
 import { SampleBadge } from '../../components/ui/SampleBadge';
 import { Screen } from '../../components/ui/Screen';
 import {
@@ -31,12 +32,15 @@ import {
   DEFAULT_RECITATION_SETTINGS,
   demoWordDurationMs,
   formatSessionTimestamp,
+  matchContinuousAyahStream,
   splitArabicWords,
+  type ContinuousAyahRef,
   type RecitationMistakeItem,
   type RecitationMode,
   type RecitationPhase,
   type RecitationSessionRecord,
   type RecitationSettings,
+  type ReferenceWordUnits,
 } from './recitationLogic';
 import { RecitationMushafView } from './RecitationMushafView';
 import { RecitationSettingsSheet } from './RecitationSettingsSheet';
@@ -53,8 +57,8 @@ interface RecitationExperienceProps {
 }
 
 const MODE_OPTIONS: readonly SegmentOption<RecitationMode>[] = [
-  { value: 'demo', label: 'UI மாதிரி' },
   { value: 'mic', label: 'மைக் (R&D)' },
+  { value: 'demo', label: 'UI மாதிரி' },
 ];
 
 export function RecitationExperience({
@@ -110,7 +114,9 @@ export function RecitationExperience({
     return 0;
   }, [ayahs, routeKey, selectedTargetAyah, userAyahChoice]);
 
-  const [mode, setMode] = useState<RecitationMode>('demo');
+  const [mode, setMode] = useState<RecitationMode>(
+    isDevMicCaptureAvailable ? 'mic' : 'demo',
+  );
   const [settings, setSettings] = useState<RecitationSettings>(
     DEFAULT_RECITATION_SETTINGS,
   );
@@ -210,6 +216,137 @@ export function RecitationExperience({
           : 'idle'
       : demoPhase;
 
+  const [takeAnchorAyahIndex, setTakeAnchorAyahIndex] = useState<number | null>(
+    null,
+  );
+  const [refWindowState, setRefWindowState] = useState<{
+    key: string;
+    byAyah: Record<number, ReferenceWordUnits[]>;
+  } | null>(null);
+
+  const anchorAyahIndex =
+    mode === 'mic' &&
+    takeAnchorAyahIndex != null &&
+    (session.isListening ||
+      session.settledTokenIds.length > 0 ||
+      session.lastCompletedTake != null)
+      ? Math.min(Math.max(takeAnchorAyahIndex, 0), Math.max(ayahs.length - 1, 0))
+      : safeAyahIndex;
+
+  const anchorAyah = ayahs[anchorAyahIndex];
+  const anchorAyahNumber = anchorAyah?.ayahNumber ?? null;
+  const maxLoadedEndAyah =
+    ayahs.length > 0
+      ? (ayahs[Math.min(ayahs.length - 1, anchorAyahIndex + 7)]?.ayahNumber ??
+          anchorAyahNumber ??
+          1)
+      : 1;
+  const refWindowKey =
+    anchorAyahNumber != null
+      ? `${resolvedSurahId}:${anchorAyahNumber}-${maxLoadedEndAyah}`
+      : '';
+
+  const {
+    loadReferenceRange,
+    modelReady: sessionModelReady,
+    referenceDownloaded: sessionReferenceDownloaded,
+  } = session;
+
+  useEffect(() => {
+    if (
+      mode !== 'mic' ||
+      !micAvailable ||
+      !sessionModelReady ||
+      !sessionReferenceDownloaded ||
+      anchorAyahNumber == null
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void loadReferenceRange(
+      resolvedSurahId,
+      anchorAyahNumber,
+      maxLoadedEndAyah,
+    ).then((loadedByAyah) => {
+      if (cancelled || Object.keys(loadedByAyah).length === 0) return;
+      setRefWindowState({ key: refWindowKey, byAyah: loadedByAyah });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    anchorAyahNumber,
+    loadReferenceRange,
+    maxLoadedEndAyah,
+    micAvailable,
+    mode,
+    refWindowKey,
+    resolvedSurahId,
+    sessionModelReady,
+    sessionReferenceDownloaded,
+  ]);
+
+  const consecutiveAyahRefs = useMemo<ContinuousAyahRef[]>(() => {
+    if (mode !== 'mic' || refWindowState?.key !== refWindowKey) {
+      return [];
+    }
+    const refs: ContinuousAyahRef[] = [];
+    for (let idx = anchorAyahIndex; idx < ayahs.length; idx += 1) {
+      const candidate = ayahs[idx];
+      if (!candidate) break;
+      const units = refWindowState.byAyah[candidate.ayahNumber];
+      if (!units) break;
+      refs.push({
+        ayahNumber: candidate.ayahNumber,
+        mushafWordCount: splitArabicWords(candidate.arabic).length,
+        referenceWords: units,
+      });
+    }
+    return refs;
+  }, [anchorAyahIndex, ayahs, mode, refWindowKey, refWindowState]);
+
+  const continuousMatch = useMemo(
+    () =>
+      mode === 'mic'
+        ? matchContinuousAyahStream(
+            consecutiveAyahRefs,
+            session.settledTokenIds,
+            session.blankTokenId,
+            session.wordBarTokenId,
+          )
+        : null,
+    [
+      consecutiveAyahRefs,
+      mode,
+      session.blankTokenId,
+      session.settledTokenIds,
+      session.wordBarTokenId,
+    ],
+  );
+
+  const liveMatch = continuousMatch?.activeMatch ?? null;
+  const completedAyahNumberSet = useMemo(
+    () => new Set(continuousMatch?.completedAyahNumbers ?? []),
+    [continuousMatch?.completedAyahNumbers],
+  );
+
+  // Automatically advance the displayed Mushaf ayah as consecutive ayahs match.
+  const displayedAyahIndex =
+    mode === 'mic' &&
+    continuousMatch != null &&
+    consecutiveAyahRefs.length > 0 &&
+    session.settledTokenIds.length > 0
+      ? Math.min(
+          ayahs.length - 1,
+          anchorAyahIndex + continuousMatch.activeOffset,
+        )
+      : safeAyahIndex;
+  const displayedAyah = ayahs[displayedAyahIndex] ?? ayah;
+  const displayedWords = useMemo(
+    () => (displayedAyah ? splitArabicWords(displayedAyah.arabic) : []),
+    [displayedAyah],
+  );
+
   const activeMistakeCount = useMemo(
     () => mistakes.filter((m) => !m.hidden).length,
     [mistakes],
@@ -221,6 +358,7 @@ export function RecitationExperience({
     setDemoElapsedSec(0);
     setPeekedWordCount(0);
     setMistakes([]);
+    setTakeAnchorAyahIndex(null);
     setRevealedAyahNumbers(new Set());
     if (settings.hideVersesOnStart) {
       setHideVerses(true);
@@ -284,6 +422,7 @@ export function RecitationExperience({
         void session.handleStopMic();
       } else if (session.modelReady) {
         setMistakes([]);
+        setTakeAnchorAyahIndex(safeAyahIndex);
         void session.handleStartMic(
           settings.autoStopOnSilence ? 2000 : undefined,
         );
@@ -305,10 +444,11 @@ export function RecitationExperience({
     setDemoElapsedSec(0);
     setMistakes([]);
     setDemoPhase(words.length === 0 ? 'completed' : 'listening');
-  }, [demoPhase, mode, session, settings.autoStopOnSilence, words.length]);
+  }, [demoPhase, mode, safeAyahIndex, session, settings.autoStopOnSilence, words.length]);
 
   const handleCancel = useCallback(() => {
     if (mode === 'mic') {
+      setTakeAnchorAyahIndex(null);
       void session.handleCancelMic();
     } else {
       setDemoPhase('idle');
@@ -418,7 +558,7 @@ export function RecitationExperience({
           : session.error
             ? `பிழை (${session.error.code}): ${session.error.message}`
             : !session.modelReady
-              ? 'மைக்கைப் பயன்படுத்த முதலில் அமைப்பில் மாதிரியைத் தயார் செய்'
+              ? 'மைக் இயக்க ⚙ அமைப்பில் மாதிரியைத் தயார் செய்க'
               : session.lastCompletedTake
                 ? `பதிவு முடிந்தது (takeId=${session.lastCompletedTake.takeId}) · பகுப்பாய்வுக்குத் தயார்`
                 : 'மைக் (R&D) தயார் · ஓதத் தொடங்கு'
@@ -428,7 +568,7 @@ export function RecitationExperience({
           ? `மாதிரி ஓதல்… (${demoWordCount}/${words.length})`
           : demoPhase === 'paused'
             ? 'மாதிரி இடைநிறுத்தப்பட்டது'
-            : 'மாதிரி வசனம் முடிந்தது · பிழைகள் பொத்தானை அழுத்தவும்';
+            : 'மாதிரி முடிந்தது · பிழைகள் பட்டியலைப் பார்க்கவும்';
 
   const micLabel =
     mode === 'mic'
@@ -460,7 +600,7 @@ export function RecitationExperience({
           },
         ]}
       >
-        <View style={styles.toolbarSide}>
+        <View style={styles.toolbarLeft}>
           <IconButton
             name="book-outline"
             label="வாசிப்பில் திற"
@@ -495,12 +635,19 @@ export function RecitationExperience({
               style={{ marginLeft: theme.spacing.xs }}
             />
           </View>
-          <AppText variant="label" color={theme.colors.textMuted}>
-            அத்தியாயம் {resolvedSurahId} · வசனம் {ayah.ayahNumber}
+          <AppText
+            variant="label"
+            color={theme.colors.textMuted}
+            numberOfLines={1}
+          >
+            அத் {resolvedSurahId} · வசனம் {displayedAyah?.ayahNumber ?? ayah.ayahNumber}
+            {completedAyahNumberSet.size > 0
+              ? ` · ${completedAyahNumberSet.size} முடிந்தது`
+              : ''}
           </AppText>
         </Pressable>
 
-        <View style={[styles.toolbarSide, styles.toolbarRight]}>
+        <View style={styles.toolbarRight}>
           <IconButton
             name="settings-outline"
             label="ஓதல் அமைப்புகள்"
@@ -545,7 +692,7 @@ export function RecitationExperience({
         <RecitationMushafView
           surah={resolvedSurah}
           ayahs={ayahs}
-          currentAyahIndex={safeAyahIndex}
+          currentAyahIndex={displayedAyahIndex}
           mode={mode}
           phase={effectivePhase}
           demoWordCount={demoWordCount}
@@ -559,8 +706,106 @@ export function RecitationExperience({
           onSelectAyah={selectAyahIndex}
           onPeekWord={handlePeekWord}
           onMistakePress={() => setMistakesOpen(true)}
+          liveMatchedWordCount={liveMatch?.matchedWordCount ?? 0}
+          liveActiveWordIndex={liveMatch?.activeWordIndex ?? null}
+          liveMismatchWordIndex={liveMatch?.mismatchWordIndex ?? null}
+          liveWordCountAligned={liveMatch?.wordCountAligned ?? false}
+          liveCompletedAyahNumbers={completedAyahNumberSet}
         />
       </View>
+
+      {/* Live phonetic stream & reference-unit progress (real mic mode only) */}
+      {mode === 'mic' &&
+      (session.isListening || session.lastText.length > 0 || (liveMatch != null && liveMatch.decodedAcousticUnits > 0)) ? (
+        <View
+          testID="live-phonetic-strip"
+          style={[
+            styles.liveStrip,
+            {
+              backgroundColor: theme.colors.surface,
+              borderTopColor: theme.colors.border,
+              paddingHorizontal: theme.spacing.lg,
+              paddingVertical: theme.spacing.sm,
+            },
+          ]}
+        >
+          <View style={styles.liveStripHeader}>
+            <AppText variant="label" color={theme.colors.textMuted}>
+              நேரடி ஒலி அலகுகள் (R&D)
+            </AppText>
+            {liveMatch && liveMatch.totalRefUnits > 0 ? (
+              <AppText
+                variant="label"
+                color={
+                  liveMatch.status === 'ayah_complete'
+                    ? theme.colors.success
+                    : liveMatch.status === 'mismatch'
+                      ? theme.colors.warning
+                      : theme.colors.primary
+                }
+              >
+                {liveMatch.matchedUnits}/{liveMatch.totalRefUnits} அலகுகள்
+                {liveMatch.extraUnitsAfterAyah > 0
+                  ? ` (+${liveMatch.extraUnitsAfterAyah})`
+                  : ''}
+              </AppText>
+            ) : null}
+          </View>
+
+          {liveMatch && liveMatch.totalRefUnits > 0 ? (
+            <View style={{ marginTop: theme.spacing.xs }}>
+              <ProgressBar
+                value={liveMatch.matchedUnits / liveMatch.totalRefUnits}
+                height={4}
+                color={
+                  liveMatch.status === 'ayah_complete'
+                    ? theme.colors.success
+                    : liveMatch.status === 'mismatch'
+                      ? theme.colors.warning
+                      : theme.colors.primary
+                }
+              />
+            </View>
+          ) : null}
+
+          <AppText
+            variant="arabicSmall"
+            color={theme.colors.text}
+            numberOfLines={2}
+            style={{ marginTop: theme.spacing.xs }}
+          >
+            {session.lastText.length > 0 ? session.lastText : '…'}
+          </AppText>
+
+          {liveMatch?.status === 'ayah_complete' ? (
+            <AppText
+              variant="label"
+              color={theme.colors.success}
+              style={{ marginTop: theme.spacing.xxs }}
+            >
+              {liveMatch.extraUnitsAfterAyah > 0
+                ? `வசனம் முடிந்தது · +${liveMatch.extraUnitsAfterAyah} கூடுதல் அலகுகள்`
+                : 'வசன ஒலி அலகுகள் பொருந்தின (தஜ்வீத் மதிப்பீடு அல்ல)'}
+            </AppText>
+          ) : liveMatch?.status === 'mismatch' ? (
+            <AppText
+              variant="label"
+              color={theme.colors.warning}
+              style={{ marginTop: theme.spacing.xxs }}
+            >
+              வேறுபாடு கண்டறியப்பட்டது · அலகு {liveMatch.matchedUnits + 1} இல் நிறுத்தப்பட்டது
+            </AppText>
+          ) : liveMatch?.status === 'unaligned_word_count' ? (
+            <AppText
+              variant="label"
+              color={theme.colors.textMuted}
+              style={{ marginTop: theme.spacing.xxs }}
+            >
+              சொல் எண்ணிக்கை வேறுபாடு · அலகு முன்னேற்றம் மட்டும் காட்டப்படுகிறது
+            </AppText>
+          ) : null}
+        </View>
+      ) : null}
 
       {/* Compact R&D post-take action strip (real mic mode only) */}
       {mode === 'mic' &&
@@ -633,8 +878,8 @@ export function RecitationExperience({
         statusText={statusText}
         micLabel={micLabel}
         micDisabled={mode === 'mic' && session.referenceFetchInProgress}
-        canPeek={words.length > 0 && (!hideVerses || peekedWordCount < words.length)}
-        canRevealAyah={hideVerses && !revealedAyahNumbers.has(ayah.ayahNumber)}
+        canPeek={displayedWords.length > 0 && (!hideVerses || peekedWordCount < displayedWords.length)}
+        canRevealAyah={hideVerses && !revealedAyahNumbers.has(displayedAyah?.ayahNumber ?? ayah.ayahNumber)}
         canCancel={effectivePhase === 'listening'}
         onOpenMistakes={() => setMistakesOpen(true)}
         onToggleHideVerses={handleToggleHideVerses}
@@ -723,12 +968,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  toolbarSide: {
+  toolbarLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    width: 96,
   },
   toolbarRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'flex-end',
   },
   toolbarCenter: {
@@ -756,6 +1002,15 @@ const styles = StyleSheet.create({
   },
   devStripActions: {
     flexDirection: 'row',
+    gap: 8,
+  },
+  liveStrip: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  liveStripHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
   },
 });

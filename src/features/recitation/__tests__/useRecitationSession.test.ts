@@ -10,6 +10,7 @@ let errorListener: ((ev: unknown) => void) | null = null;
 
 const mockGetStatus = jest.fn();
 const mockGetReferenceInfo = jest.fn();
+const mockInspectReferenceAyah = jest.fn();
 const mockPrepareModel = jest.fn();
 const mockFetchReferencePack = jest.fn();
 const mockStartListening = jest.fn();
@@ -22,6 +23,7 @@ jest.mock('../../../../modules/tajweed-engine/src', () => ({
   isTajweedEngineAvailable: true,
   getStatus: (...args: unknown[]) => mockGetStatus(...args),
   getReferenceInfo: (...args: unknown[]) => mockGetReferenceInfo(...args),
+  inspectReferenceAyah: (...args: unknown[]) => mockInspectReferenceAyah(...args),
   prepareModel: (...args: unknown[]) => mockPrepareModel(...args),
   fetchReferencePack: (...args: unknown[]) => mockFetchReferencePack(...args),
   startListening: (...args: unknown[]) => mockStartListening(...args),
@@ -76,6 +78,14 @@ beforeEach(() => {
   mockGetReferenceInfo.mockResolvedValue({
     available: true,
     isDownloaded: true,
+  });
+  mockInspectReferenceAyah.mockResolvedValue({
+    surah: 112,
+    ayah: 1,
+    words: [
+      { index: 0, units: [2, 3] },
+      { index: 1, units: [4, 5] },
+    ],
   });
   mockStartListening.mockResolvedValue({ takeId: 7 });
   mockStopListening.mockResolvedValue({ takeId: 7, reason: 'USER_STOPPED' });
@@ -171,17 +181,32 @@ describe('useRecitationSession', () => {
     expect(hook.result.current.settledCount).toBe(0);
     expect(hook.result.current.speechActive).toBe(false);
 
-    // Matching chunk updates live state.
+    // Matching chunk updates live state and appends newly settled token IDs once.
     await act(async () => {
       chunkListener?.({
         takeId: 7,
+        index: 0,
         speech: true,
         settledCount: 5,
+        newlySettledTokens: [{ id: 2 }, { id: 3 }],
+        tentativeTokens: [{ id: 2 }],
+        text: 'live',
+      });
+    });
+    // Duplicate chunk index must not double-append settled token IDs.
+    await act(async () => {
+      chunkListener?.({
+        takeId: 7,
+        index: 0,
+        speech: true,
+        settledCount: 5,
+        newlySettledTokens: [{ id: 2 }, { id: 3 }],
         tentativeTokens: [{ id: 2 }],
         text: 'live',
       });
     });
     expect(hook.result.current.settledCount).toBe(5);
+    expect(hook.result.current.settledTokenIds).toEqual([2, 3]);
     expect(hook.result.current.tentativeCount).toBe(1);
     expect(hook.result.current.speechActive).toBe(true);
 

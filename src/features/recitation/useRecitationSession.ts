@@ -21,6 +21,7 @@ import {
   fetchReferencePack,
   getReferenceInfo,
   getStatus,
+  inspectReferenceAyah,
   isTajweedEngineAvailable,
   parseTajweedAlignmentError,
   prepareModel,
@@ -33,6 +34,7 @@ import {
   type WholeTakeAnalysisResult,
   type WholeTakeSaveResult,
 } from '../../../modules/tajweed-engine/src';
+import type { ReferenceWordUnits } from './recitationLogic';
 
 export const isDevMicCaptureAvailable = __DEV__ && isTajweedEngineAvailable;
 
@@ -57,13 +59,25 @@ export interface UseRecitationSessionResult {
   lastCompletedTake: TajweedTakeCompletedEvent | null;
   speechActive: boolean;
   settledCount: number;
+  settledTokenIds: readonly number[];
   tentativeCount: number;
   lastText: string;
+  blankTokenId: number;
+  wordBarTokenId: number;
   elapsedSec: number;
   analysisResult: WholeTakeAnalysisResult | null;
   lastSaveResult: WholeTakeSaveResult | null;
   error: RecitationSessionError | null;
   refreshStatus: () => Promise<void>;
+  loadReferenceWords: (
+    surah: number,
+    ayah: number,
+  ) => Promise<ReferenceWordUnits[] | null>;
+  loadReferenceRange: (
+    surah: number,
+    startAyah: number,
+    endAyah: number,
+  ) => Promise<Record<number, ReferenceWordUnits[]>>;
   handlePrepareModel: () => Promise<void>;
   handleFetchReferencePack: () => Promise<void>;
   handleStartMic: (endOnSilenceMs?: number) => Promise<boolean>;
@@ -81,7 +95,9 @@ export function useRecitationSession(): UseRecitationSessionResult {
   const available = isDevMicCaptureAvailable;
   const mountedRef = useRef(true);
   const activeTakeIdRef = useRef<number | null>(null);
+  const lastChunkIndexRef = useRef<number>(-1);
   const isListeningRef = useRef(false);
+  const referenceCacheRef = useRef<Map<string, ReferenceWordUnits[]>>(new Map());
 
   const [engineStatus, setEngineStatus] = useState<TajweedEngineStatus | null>(
     null,
@@ -99,6 +115,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
     useState<TajweedTakeCompletedEvent | null>(null);
   const [speechActive, setSpeechActive] = useState(false);
   const [settledCount, setSettledCount] = useState(0);
+  const [settledTokenIds, setSettledTokenIds] = useState<number[]>([]);
   const [tentativeCount, setTentativeCount] = useState(0);
   const [lastText, setLastText] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -181,11 +198,22 @@ export function useRecitationSession(): UseRecitationSessionResult {
       }
       if (currentTake == null) {
         activeTakeIdRef.current = chunk.takeId;
+        lastChunkIndexRef.current = -1;
         setActiveTakeId(chunk.takeId);
       }
       setSpeechActive(chunk.speech);
       setSettledCount(chunk.settledCount);
       setTentativeCount(chunk.tentativeTokens.length);
+      if (
+        chunk.index > lastChunkIndexRef.current &&
+        chunk.newlySettledTokens.length > 0
+      ) {
+        lastChunkIndexRef.current = chunk.index;
+        const added = chunk.newlySettledTokens.map((tok) => tok.id);
+        setSettledTokenIds((prev) => prev.concat(added));
+      } else if (chunk.index > lastChunkIndexRef.current) {
+        lastChunkIndexRef.current = chunk.index;
+      }
       if (chunk.text.length > 0) {
         setLastText(chunk.text);
       }
@@ -293,9 +321,11 @@ export function useRecitationSession(): UseRecitationSessionResult {
       setLastCompletedTake(null);
       setSpeechActive(false);
       setSettledCount(0);
+      setSettledTokenIds([]);
       setTentativeCount(0);
       setLastText('');
       setElapsedSec(0);
+      lastChunkIndexRef.current = -1;
       try {
         const res = await startListening(
           endOnSilenceMs != null ? { endOnSilenceMs } : undefined,
@@ -339,9 +369,94 @@ export function useRecitationSession(): UseRecitationSessionResult {
     isListeningRef.current = false;
     setSpeechActive(false);
     activeTakeIdRef.current = null;
+    lastChunkIndexRef.current = -1;
     setActiveTakeId(null);
     setElapsedSec(0);
   }, [available]);
+
+  const loadReferenceWords = useCallback(
+    async (
+      surah: number,
+      ayah: number,
+    ): Promise<ReferenceWordUnits[] | null> => {
+      if (
+        !available ||
+        !engineStatus?.modelReady ||
+        !referenceDownloaded ||
+        referenceFetchInProgress
+      ) {
+        return null;
+      }
+      const cacheKey = `${surah}:${ayah}`;
+      const cached = referenceCacheRef.current.get(cacheKey);
+      if (cached) {
+        return cached;
+      }
+      try {
+        const info = await inspectReferenceAyah({
+          surah,
+          ayah,
+          includeUnits: true,
+        });
+        const mapped = info.words.map((w) => ({
+          index: w.index,
+          units: w.units ?? [],
+        }));
+        referenceCacheRef.current.set(cacheKey, mapped);
+        return mapped;
+      } catch {
+        return null;
+      }
+    },
+    [
+      available,
+      engineStatus?.modelReady,
+      referenceDownloaded,
+      referenceFetchInProgress,
+    ],
+  );
+
+  const loadReferenceRange = useCallback(
+    async (
+      surah: number,
+      startAyah: number,
+      endAyah: number,
+    ): Promise<Record<number, ReferenceWordUnits[]>> => {
+      const result: Record<number, ReferenceWordUnits[]> = {};
+      if (
+        !available ||
+        !engineStatus?.modelReady ||
+        !referenceDownloaded ||
+        referenceFetchInProgress ||
+        endAyah < startAyah
+      ) {
+        return result;
+      }
+      const ayahNums: number[] = [];
+      for (let num = startAyah; num <= endAyah; num += 1) {
+        ayahNums.push(num);
+      }
+      const loaded = await Promise.all(
+        ayahNums.map(async (ayahNum) => ({
+          ayahNum,
+          words: await loadReferenceWords(surah, ayahNum),
+        })),
+      );
+      for (const entry of loaded) {
+        if (entry.words) {
+          result[entry.ayahNum] = entry.words;
+        }
+      }
+      return result;
+    },
+    [
+      available,
+      engineStatus?.modelReady,
+      loadReferenceWords,
+      referenceDownloaded,
+      referenceFetchInProgress,
+    ],
+  );
 
   const handleAnalyzeTake = useCallback(
     async (
@@ -417,13 +532,18 @@ export function useRecitationSession(): UseRecitationSessionResult {
     lastCompletedTake,
     speechActive,
     settledCount,
+    settledTokenIds,
     tentativeCount,
     lastText,
+    blankTokenId: engineStatus?.tokens?.blank ?? 0,
+    wordBarTokenId: engineStatus?.tokens?.wordBar ?? 1,
     elapsedSec,
     analysisResult,
     lastSaveResult,
     error,
     refreshStatus,
+    loadReferenceWords,
+    loadReferenceRange,
     handlePrepareModel,
     handleFetchReferencePack,
     handleStartMic,
