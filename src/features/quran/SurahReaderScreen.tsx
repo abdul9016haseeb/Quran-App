@@ -113,6 +113,16 @@ export function SurahReaderScreen() {
     }
   }, [activeAyah, toggleAyahAudio]);
 
+  const handleReciteAyah = useCallback(
+    (ayahNumber: number) => {
+      navigation.navigate('Recitation', {
+        surahId: surah.id,
+        ayahNumber,
+      });
+    },
+    [navigation, surah.id],
+  );
+
   const handleOpenReciters = useCallback(() => {
     navigation.navigate('ReciterPicker');
   }, [navigation]);
@@ -448,6 +458,7 @@ export function SurahReaderScreen() {
         bookmarkedAyahs={bookmarkedAyahs}
         onToggleBookmark={handleToggleAyahBookmark}
         onTogglePlay={toggleAyahAudio}
+        onRecite={handleReciteAyah}
         setFlatListRef={setFlatListRef}
         onScrollToIndexFailed={onScrollToIndexFailed}
         listHeader={renderHeader}
@@ -490,6 +501,7 @@ interface SurahAyahListProps {
   bookmarkedAyahs: ReadonlySet<number>;
   onToggleBookmark: (ayah: Ayah) => void;
   onTogglePlay: (ayahNumber: number) => void;
+  onRecite: (ayahNumber: number) => void;
   setFlatListRef: (node: FlatList<Ayah> | null) => void;
   onScrollToIndexFailed: (info: {
     index: number;
@@ -517,6 +529,7 @@ const SurahAyahList = React.memo(function SurahAyahList({
   bookmarkedAyahs,
   onToggleBookmark,
   onTogglePlay,
+  onRecite,
   setFlatListRef,
   onScrollToIndexFailed,
   listHeader,
@@ -539,6 +552,7 @@ const SurahAyahList = React.memo(function SurahAyahList({
         playDisabled={!isAyahAudioAvailable}
         onToggleBookmark={onToggleBookmark}
         onTogglePlay={onTogglePlay}
+        onRecite={onRecite}
       />
     ),
     [
@@ -552,6 +566,7 @@ const SurahAyahList = React.memo(function SurahAyahList({
       isAyahAudioAvailable,
       onToggleBookmark,
       onTogglePlay,
+      onRecite,
     ],
   );
 

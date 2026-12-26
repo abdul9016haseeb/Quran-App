@@ -5,12 +5,14 @@ import {
   Modal,
   Pressable,
   StyleSheet,
+  TextInput,
   View,
 } from 'react-native';
 
 import { useAppTheme } from '../../app/providers/PreferencesProvider';
 import { AppText } from '../../components/ui/AppText';
 import { IconButton } from '../../components/ui/IconButton';
+import { SearchField } from '../../components/ui/SearchField';
 import { MOCK_SURAHS } from '../../data/mock/surahs';
 import type { Surah } from '../../types/content';
 
@@ -22,7 +24,19 @@ interface SurahAyahPickerModalProps {
   onSelect: (surahId: number, ayahNumber: number) => void;
 }
 
-export function SurahAyahPickerModal({
+export function SurahAyahPickerModal(props: SurahAyahPickerModalProps) {
+  if (!props.visible) {
+    return null;
+  }
+  return (
+    <SurahAyahPickerContent
+      key={`${props.currentSurahId}:${props.currentAyahNumber}`}
+      {...props}
+    />
+  );
+}
+
+function SurahAyahPickerContent({
   visible,
   currentSurahId,
   currentAyahNumber,
@@ -31,16 +45,45 @@ export function SurahAyahPickerModal({
 }: SurahAyahPickerModalProps) {
   const theme = useAppTheme();
   const [selectedSurahId, setSelectedSurahId] = useState(currentSurahId);
+  const [surahQuery, setSurahQuery] = useState('');
+  const [ayahJumpText, setAyahJumpText] = useState('');
+  const [ayahJumpError, setAyahJumpError] = useState<string | null>(null);
+
+  const filteredSurahs = useMemo(() => {
+    const trimmed = surahQuery.trim().toLowerCase();
+    if (!trimmed) {
+      return MOCK_SURAHS as Surah[];
+    }
+    return (MOCK_SURAHS as Surah[]).filter(
+      (s) =>
+        String(s.id) === trimmed ||
+        s.nameTamil.toLowerCase().includes(trimmed) ||
+        s.nameTransliteration.toLowerCase().includes(trimmed) ||
+        s.nameArabic.includes(surahQuery.trim()),
+    );
+  }, [surahQuery]);
 
   const selectedSurah: Surah | undefined = useMemo(
     () => MOCK_SURAHS.find((s) => s.id === selectedSurahId) ?? MOCK_SURAHS[0],
     [selectedSurahId],
   );
 
-  const ayahNumbers = useMemo(() => {
-    const count = selectedSurah?.ayahCount ?? 1;
-    return Array.from({ length: count }, (_, idx) => idx + 1);
-  }, [selectedSurah]);
+  const maxAyah = selectedSurah?.ayahCount ?? 1;
+  const ayahNumbers = useMemo(
+    () => Array.from({ length: maxAyah }, (_, idx) => idx + 1),
+    [maxAyah],
+  );
+
+  const handleAyahJump = () => {
+    const parsed = Number(ayahJumpText.trim());
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > maxAyah) {
+      setAyahJumpError(`1 முதல் ${maxAyah} வரை உள்ளிடவும்`);
+      return;
+    }
+    setAyahJumpError(null);
+    onSelect(selectedSurahId, parsed);
+    onClose();
+  };
 
   return (
     <Modal
@@ -93,8 +136,7 @@ export function SurahAyahPickerModal({
             <View style={{ flex: 1 }}>
               <AppText variant="heading">அத்தியாயம் · வசனம்</AppText>
               <AppText variant="caption" color={theme.colors.textMuted}>
-                {selectedSurah?.nameTamil ?? ''} · {selectedSurah?.ayahCount ?? 0}{' '}
-                வசனங்கள்
+                {selectedSurah?.nameTamil ?? ''} · {maxAyah} வசனங்கள்
               </AppText>
             </View>
             <IconButton
@@ -105,22 +147,92 @@ export function SurahAyahPickerModal({
             />
           </View>
 
+          <View
+            style={{
+              paddingHorizontal: theme.spacing.lg,
+              paddingVertical: theme.spacing.sm,
+              gap: theme.spacing.sm,
+              borderBottomWidth: StyleSheet.hairlineWidth,
+              borderBottomColor: theme.colors.divider,
+            }}
+          >
+            <SearchField
+              value={surahQuery}
+              onChangeText={setSurahQuery}
+              placeholder="அத்தியாயம் எண் அல்லது பெயர்…"
+            />
+
+            <View style={styles.jumpRow}>
+              <TextInput
+                accessibilityLabel="வசனம் எண்"
+                keyboardType="number-pad"
+                value={ayahJumpText}
+                onChangeText={(txt) => {
+                  setAyahJumpText(txt);
+                  if (ayahJumpError) setAyahJumpError(null);
+                }}
+                onSubmitEditing={handleAyahJump}
+                placeholder={`வசனம் (1–${maxAyah})`}
+                placeholderTextColor={theme.colors.textMuted}
+                returnKeyType="go"
+                style={[
+                  styles.jumpInput,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: ayahJumpError
+                      ? theme.colors.danger
+                      : theme.colors.border,
+                    borderRadius: theme.radii.md,
+                    color: theme.colors.text,
+                    fontFamily: theme.fonts.tamilRegular,
+                  },
+                ]}
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="தேர்ந்தெடுத்த வசனத்திற்குச் செல்"
+                onPress={handleAyahJump}
+                style={[
+                  styles.jumpBtn,
+                  {
+                    backgroundColor: theme.colors.primary,
+                    borderRadius: theme.radii.md,
+                    paddingHorizontal: theme.spacing.lg,
+                  },
+                ]}
+              >
+                <AppText variant="label" color={theme.colors.onPrimary}>
+                  செல்
+                </AppText>
+              </Pressable>
+            </View>
+            {ayahJumpError ? (
+              <AppText variant="caption" color={theme.colors.danger}>
+                {ayahJumpError}
+              </AppText>
+            ) : null}
+          </View>
+
           <View style={styles.columns}>
             <FlatList
-              data={MOCK_SURAHS as Surah[]}
+              data={filteredSurahs}
               keyExtractor={(item) => String(item.id)}
               style={[
                 styles.surahList,
                 { borderRightColor: theme.colors.divider },
               ]}
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
               renderItem={({ item }) => {
                 const active = item.id === selectedSurahId;
                 return (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`${item.id}. ${item.nameTamil}`}
-                    onPress={() => setSelectedSurahId(item.id)}
+                    onPress={() => {
+                      setSelectedSurahId(item.id);
+                      setAyahJumpError(null);
+                    }}
                     style={[
                       styles.surahRow,
                       {
@@ -179,6 +291,7 @@ export function SurahAyahPickerModal({
               keyExtractor={(num) => String(num)}
               style={styles.ayahList}
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
               renderItem={({ item: ayahNum }) => {
                 const isCurrent =
                   selectedSurahId === currentSurahId &&
@@ -233,7 +346,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   sheet: {
-    height: '76%',
+    height: '82%',
     overflow: 'hidden',
   },
   grabber: {
@@ -247,6 +360,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  jumpRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  jumpInput: {
+    flex: 1,
+    minHeight: 44,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+  },
+  jumpBtn: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   columns: {
     flex: 1,

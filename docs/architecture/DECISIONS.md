@@ -452,6 +452,24 @@ preserved as recorded; this addendum records the changes it now covers.
 
 ---
 
+## ADR-019 — Enable R&D-labelled live recitation screen in Android release APKs
+
+- **Date:** 26 December 2026
+- **Status:** Owner-approved (`user-approved: yes`)
+- **Decision:** Allow the Tarteel-inspired `Recitation` screen (`src/features/recitation/`)
+  to use the on-device `TajweedEngine` microphone session on Android `release`
+  APKs as well as `__DEV__` builds (`isTajweedEngineAvailable`, removing the
+  `__DEV__` gate in `useRecitationSession.ts`). The `TF4 DEV` smoke harness
+  (`TajweedSmokeHarness`) remains strictly `__DEV__`-only.
+- **Constraints retained:** All UI copy keeps honest R&D disclaimers
+  (`தஜ்வீத் மதிப்பீடு அல்ல` — acoustic unit matching only, never a certified
+  Tajweed grade or accuracy score). No raw audio upload, no new persisted
+  databases/keys, no production SDK key decision, and no iOS expansion.
+- **Context:** Owner requested testing the all-surah live recitation flow in a
+  standalone `release` APK on the physical Oppo A15s without Metro.
+
+---
+
 ## Pending owner decisions
 
 Rows marked **RESOLVED** are settled and link to their ADR. Every other row is

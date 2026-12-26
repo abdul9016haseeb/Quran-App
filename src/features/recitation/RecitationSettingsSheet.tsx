@@ -15,11 +15,12 @@ import { Card } from '../../components/ui/Card';
 import { IconButton } from '../../components/ui/IconButton';
 import { PrimaryButton } from '../../components/ui/PrimaryButton';
 import { SampleBadge } from '../../components/ui/SampleBadge';
-import type { RecitationSettings } from './recitationLogic';
+import type { RecitationMode, RecitationSettings } from './recitationLogic';
 
 interface RecitationSettingsSheetProps {
   visible: boolean;
   settings: RecitationSettings;
+  mode?: RecitationMode;
   devEngineAvailable: boolean;
   modelReady: boolean;
   referenceDownloaded: boolean;
@@ -28,6 +29,7 @@ interface RecitationSettingsSheetProps {
   isListening: boolean;
   onClose: () => void;
   onChange: (next: RecitationSettings) => void;
+  onModeChange?: (mode: RecitationMode) => void;
   onPrepareModel?: () => void;
   onFetchReferencePack?: () => void;
 }
@@ -35,6 +37,7 @@ interface RecitationSettingsSheetProps {
 export function RecitationSettingsSheet({
   visible,
   settings,
+  mode = 'mic',
   devEngineAvailable,
   modelReady,
   referenceDownloaded,
@@ -43,6 +46,7 @@ export function RecitationSettingsSheet({
   isListening,
   onClose,
   onChange,
+  onModeChange,
   onPrepareModel,
   onFetchReferencePack,
 }: RecitationSettingsSheetProps) {
@@ -275,6 +279,26 @@ export function RecitationSettingsSheet({
                   குறிப்புத் தொகுப்பு உங்கள் அனுமதியின்றி பதிவிறக்கப்படாது.
                   ஒலிப் பதிவுகள் தொலைபேசியில் மட்டுமே செயலாக்கப்படும்.
                 </AppText>
+
+                {onModeChange ? (
+                  <>
+                    <View
+                      style={[
+                        styles.divider,
+                        { backgroundColor: theme.colors.divider },
+                      ]}
+                    />
+                    <ToggleRow
+                      label="UI மாதிரி முன்னோட்டம் (Demo)"
+                      description="மைக் இன்றி வடிவமைப்பைச் சோதிக்க மட்டும்; உண்மையான ஒலி அங்கீகாரம் அல்ல."
+                      value={mode === 'demo'}
+                      disabled={isListening}
+                      onValueChange={(enabled) =>
+                        onModeChange(enabled ? 'demo' : 'mic')
+                      }
+                    />
+                  </>
+                ) : null}
               </Card>
             ) : null}
           </ScrollView>

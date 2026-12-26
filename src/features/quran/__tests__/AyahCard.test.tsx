@@ -80,7 +80,8 @@ describe('AyahCard', () => {
   test('invokes bookmark and playback callbacks with the ayah', async () => {
     const onToggleBookmark = jest.fn();
     const onTogglePlay = jest.fn();
-    await renderCard({ onToggleBookmark, onTogglePlay });
+    const onRecite = jest.fn();
+    await renderCard({ onToggleBookmark, onTogglePlay, onRecite });
 
     await fireEvent.press(
       screen.getByRole('button', { name: 'குறிப்பில் சேர்' }),
@@ -88,9 +89,13 @@ describe('AyahCard', () => {
     await fireEvent.press(
       screen.getByRole('button', { name: 'வசனத்தை இயக்கு' }),
     );
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'இந்த வசனத்திலிருந்து ஓது' }),
+    );
 
     expect(onToggleBookmark).toHaveBeenCalledWith(TEST_AYAH);
     expect(onTogglePlay).toHaveBeenCalledWith(1);
+    expect(onRecite).toHaveBeenCalledWith(1);
   });
 
   test('reflects bookmark, playing, buffering, and unavailable audio states', async () => {

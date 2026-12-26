@@ -16,10 +16,6 @@ import { PrimaryButton } from '../../components/ui/PrimaryButton';
 import { ProgressBar } from '../../components/ui/ProgressBar';
 import { SampleBadge } from '../../components/ui/SampleBadge';
 import { Screen } from '../../components/ui/Screen';
-import {
-  SegmentedControl,
-  type SegmentOption,
-} from '../../components/ui/SegmentedControl';
 import { getPlaceholderAyahs } from '../../data/mock/sampleAyahs';
 import { findSurah, MOCK_SURAHS } from '../../data/mock/surahs';
 import { useSurahAyahs } from '../../data/quranRepository';
@@ -56,10 +52,8 @@ interface RecitationExperienceProps {
   initialAyahNumber?: number;
 }
 
-const MODE_OPTIONS: readonly SegmentOption<RecitationMode>[] = [
-  { value: 'mic', label: 'மைக் (R&D)' },
-  { value: 'demo', label: 'UI மாதிரி' },
-];
+const REFERENCE_BATCH_SIZE = 8;
+const PREFETCH_AHEAD_THRESHOLD = 3;
 
 export function RecitationExperience({
   surahId,
@@ -220,7 +214,8 @@ export function RecitationExperience({
     null,
   );
   const [refWindowState, setRefWindowState] = useState<{
-    key: string;
+    anchorKey: string;
+    loadedEndIndex: number;
     byAyah: Record<number, ReferenceWordUnits[]>;
   } | null>(null);
 
@@ -235,16 +230,17 @@ export function RecitationExperience({
 
   const anchorAyah = ayahs[anchorAyahIndex];
   const anchorAyahNumber = anchorAyah?.ayahNumber ?? null;
-  const maxLoadedEndAyah =
-    ayahs.length > 0
-      ? (ayahs[Math.min(ayahs.length - 1, anchorAyahIndex + 7)]?.ayahNumber ??
-          anchorAyahNumber ??
-          1)
-      : 1;
-  const refWindowKey =
-    anchorAyahNumber != null
-      ? `${resolvedSurahId}:${anchorAyahNumber}-${maxLoadedEndAyah}`
-      : '';
+  const anchorKey =
+    anchorAyahNumber != null ? `${resolvedSurahId}:${anchorAyahNumber}` : '';
+
+  const initialEndIndex = Math.min(
+    Math.max(ayahs.length - 1, 0),
+    anchorAyahIndex + REFERENCE_BATCH_SIZE - 1,
+  );
+  const loadedEndIndex =
+    refWindowState?.anchorKey === anchorKey
+      ? refWindowState.loadedEndIndex
+      : -1;
 
   const {
     loadReferenceRange,
@@ -252,42 +248,60 @@ export function RecitationExperience({
     referenceDownloaded: sessionReferenceDownloaded,
   } = session;
 
+  // Initial window load for the anchored ayah (up to REFERENCE_BATCH_SIZE ayahs).
   useEffect(() => {
     if (
       mode !== 'mic' ||
       !micAvailable ||
       !sessionModelReady ||
       !sessionReferenceDownloaded ||
-      anchorAyahNumber == null
+      anchorAyahNumber == null ||
+      loadedEndIndex >= initialEndIndex
     ) {
       return;
     }
+    const endAyahNum = ayahs[initialEndIndex]?.ayahNumber ?? anchorAyahNumber;
     let cancelled = false;
     void loadReferenceRange(
       resolvedSurahId,
       anchorAyahNumber,
-      maxLoadedEndAyah,
+      endAyahNum,
     ).then((loadedByAyah) => {
       if (cancelled || Object.keys(loadedByAyah).length === 0) return;
-      setRefWindowState({ key: refWindowKey, byAyah: loadedByAyah });
+      setRefWindowState((prev) => {
+        if (prev?.anchorKey === anchorKey) {
+          return {
+            anchorKey,
+            loadedEndIndex: Math.max(prev.loadedEndIndex, initialEndIndex),
+            byAyah: { ...prev.byAyah, ...loadedByAyah },
+          };
+        }
+        return {
+          anchorKey,
+          loadedEndIndex: initialEndIndex,
+          byAyah: loadedByAyah,
+        };
+      });
     });
     return () => {
       cancelled = true;
     };
   }, [
     anchorAyahNumber,
+    anchorKey,
+    ayahs,
+    initialEndIndex,
     loadReferenceRange,
-    maxLoadedEndAyah,
+    loadedEndIndex,
     micAvailable,
     mode,
-    refWindowKey,
     resolvedSurahId,
     sessionModelReady,
     sessionReferenceDownloaded,
   ]);
 
   const consecutiveAyahRefs = useMemo<ContinuousAyahRef[]>(() => {
-    if (mode !== 'mic' || refWindowState?.key !== refWindowKey) {
+    if (mode !== 'mic' || refWindowState?.anchorKey !== anchorKey) {
       return [];
     }
     const refs: ContinuousAyahRef[] = [];
@@ -303,7 +317,7 @@ export function RecitationExperience({
       });
     }
     return refs;
-  }, [anchorAyahIndex, ayahs, mode, refWindowKey, refWindowState]);
+  }, [anchorAyahIndex, anchorKey, ayahs, mode, refWindowState]);
 
   const continuousMatch = useMemo(
     () =>
@@ -347,6 +361,59 @@ export function RecitationExperience({
     [displayedAyah],
   );
 
+  // Rolling prefetch: extend by +REFERENCE_BATCH_SIZE whenever tracking nears the window end.
+  useEffect(() => {
+    if (
+      mode !== 'mic' ||
+      !micAvailable ||
+      !sessionModelReady ||
+      !sessionReferenceDownloaded ||
+      loadedEndIndex < 0 ||
+      loadedEndIndex >= ayahs.length - 1 ||
+      displayedAyahIndex < loadedEndIndex - PREFETCH_AHEAD_THRESHOLD
+    ) {
+      return;
+    }
+    const nextStartIndex = loadedEndIndex + 1;
+    const nextEndIndex = Math.min(
+      ayahs.length - 1,
+      nextStartIndex + REFERENCE_BATCH_SIZE - 1,
+    );
+    const startAyahNum = ayahs[nextStartIndex]?.ayahNumber;
+    const endAyahNum = ayahs[nextEndIndex]?.ayahNumber;
+    if (startAyahNum == null || endAyahNum == null) {
+      return;
+    }
+    let cancelled = false;
+    void loadReferenceRange(resolvedSurahId, startAyahNum, endAyahNum).then(
+      (loadedByAyah) => {
+        if (cancelled || Object.keys(loadedByAyah).length === 0) return;
+        setRefWindowState((prev) => {
+          if (prev?.anchorKey !== anchorKey) return prev;
+          return {
+            anchorKey,
+            loadedEndIndex: Math.max(prev.loadedEndIndex, nextEndIndex),
+            byAyah: { ...prev.byAyah, ...loadedByAyah },
+          };
+        });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    anchorKey,
+    ayahs,
+    displayedAyahIndex,
+    loadReferenceRange,
+    loadedEndIndex,
+    micAvailable,
+    mode,
+    resolvedSurahId,
+    sessionModelReady,
+    sessionReferenceDownloaded,
+  ]);
+
   const activeMistakeCount = useMemo(
     () => mistakes.filter((m) => !m.hidden).length,
     [mistakes],
@@ -370,6 +437,7 @@ export function RecitationExperience({
       if (session.isListening) {
         void session.handleCancelMic();
       }
+      session.clearTakeState();
       setOverrideSelection({
         routeKey,
         surahId: nextSurahId,
@@ -391,10 +459,11 @@ export function RecitationExperience({
       if (nextIndex < 0 || nextIndex >= ayahs.length || session.isListening) {
         return;
       }
+      session.clearTakeState();
       setUserAyahChoice({ routeKey, index: nextIndex });
       resetAyahTransientState();
     },
-    [ayahs.length, resetAyahTransientState, routeKey, session.isListening],
+    [ayahs.length, resetAyahTransientState, routeKey, session],
   );
 
   const handleModeChange = useCallback(
@@ -656,24 +725,18 @@ export function RecitationExperience({
         </View>
       </View>
 
-      {/* Honest mode switcher: real dev mic vs labelled UI demo */}
-      <View
-        style={[
-          styles.modeBar,
-          {
-            paddingHorizontal: theme.spacing.lg,
-            paddingTop: theme.spacing.sm,
-            paddingBottom: theme.spacing.xs,
-          },
-        ]}
-      >
-        {micAvailable ? (
-          <SegmentedControl
-            options={MODE_OPTIONS}
-            value={mode}
-            onChange={handleModeChange}
-          />
-        ) : (
+      {/* Honest mode indicator: Demo mode lives inside Settings in __DEV__ to avoid accidental taps */}
+      {!micAvailable || mode === 'demo' ? (
+        <View
+          style={[
+            styles.modeBar,
+            {
+              paddingHorizontal: theme.spacing.lg,
+              paddingTop: theme.spacing.sm,
+              paddingBottom: theme.spacing.xs,
+            },
+          ]}
+        >
           <View style={styles.demoOnlyRow}>
             <SampleBadge label="ஓதல் UI மாதிரி" />
             <AppText
@@ -681,11 +744,13 @@ export function RecitationExperience({
               color={theme.colors.textMuted}
               style={{ marginLeft: theme.spacing.sm, flex: 1 }}
             >
-              ஒலி அங்கீகாரம் Android DEV பதிப்பில் மட்டுமே கிடைக்கும்
+              {micAvailable
+                ? 'மாதிரி முன்னோட்டம் செயலில் · மைக்கிற்கு ⚙ அமைப்புகளில் மாற்றவும்'
+                : 'ஒலி அங்கீகாரம் Android பதிப்பில் மட்டுமே கிடைக்கும்'}
             </AppText>
           </View>
-        )}
-      </View>
+        </View>
+      ) : null}
 
       {/* Full Mushaf recitation & Hifz memorisation canvas */}
       <View style={styles.canvas}>
@@ -778,15 +843,26 @@ export function RecitationExperience({
           </AppText>
 
           {liveMatch?.status === 'ayah_complete' ? (
-            <AppText
-              variant="label"
-              color={theme.colors.success}
-              style={{ marginTop: theme.spacing.xxs }}
-            >
-              {liveMatch.extraUnitsAfterAyah > 0
-                ? `வசனம் முடிந்தது · +${liveMatch.extraUnitsAfterAyah} கூடுதல் அலகுகள்`
-                : 'வசன ஒலி அலகுகள் பொருந்தின (தஜ்வீத் மதிப்பீடு அல்ல)'}
-            </AppText>
+            <View style={{ marginTop: theme.spacing.xxs, gap: theme.spacing.xs }}>
+              <AppText variant="label" color={theme.colors.success}>
+                {continuousMatch?.allLoadedComplete &&
+                displayedAyahIndex === ayahs.length - 1
+                  ? `அத்தியாயம் நிறைவு (${completedAyahNumberSet.size} வசனங்கள் முடிந்தது)`
+                  : liveMatch.extraUnitsAfterAyah > 0
+                    ? `வசனம் முடிந்தது · +${liveMatch.extraUnitsAfterAyah} கூடுதல் அலகுகள்`
+                    : 'வசன ஒலி அலகுகள் பொருந்தின (தஜ்வீத் மதிப்பீடு அல்ல)'}
+              </AppText>
+              {continuousMatch?.allLoadedComplete &&
+              displayedAyahIndex === ayahs.length - 1 &&
+              resolvedSurahId < 114 ? (
+                <PrimaryButton
+                  label={`அடுத்த அத்தியாயம் (${resolvedSurahId + 1}) →`}
+                  icon="arrow-forward-outline"
+                  variant="soft"
+                  onPress={() => goToSurahAndAyah(resolvedSurahId + 1, 1)}
+                />
+              ) : null}
+            </View>
           ) : liveMatch?.status === 'mismatch' ? (
             <AppText
               variant="label"
@@ -925,6 +1001,7 @@ export function RecitationExperience({
       <RecitationSettingsSheet
         visible={settingsOpen}
         settings={settings}
+        mode={mode}
         devEngineAvailable={micAvailable}
         modelReady={session.modelReady}
         referenceDownloaded={session.referenceDownloaded}
@@ -932,6 +1009,7 @@ export function RecitationExperience({
         fetchingReference={session.fetchingReference}
         isListening={session.isListening}
         onClose={() => setSettingsOpen(false)}
+        onModeChange={micAvailable ? handleModeChange : undefined}
         onChange={(next) => {
           setSettings(next);
           if (next.hideVersesOnStart !== settings.hideVersesOnStart) {

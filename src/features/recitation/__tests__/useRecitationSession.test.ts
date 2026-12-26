@@ -295,4 +295,45 @@ describe('useRecitationSession', () => {
       message: 'Permission denied',
     });
   });
+
+  test('caches reference words and clears take state without dropping the cache', async () => {
+    const hook = await renderHook(() => useRecitationSession());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await hook.result.current.loadReferenceRange(112, 1, 2);
+      await hook.result.current.loadReferenceRange(112, 1, 2);
+    });
+    // Only 2 unique ayah calls despite requesting range 1..2 twice.
+    expect(mockInspectReferenceAyah).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await hook.result.current.handleStartMic();
+      chunkListener?.({
+        takeId: 7,
+        index: 0,
+        speech: true,
+        settledCount: 2,
+        newlySettledTokens: [{ id: 2 }, { id: 3 }],
+        tentativeTokens: [],
+        text: 'قُلْ',
+      });
+    });
+    expect(hook.result.current.settledTokenIds).toEqual([2, 3]);
+
+    await act(async () => {
+      hook.result.current.clearTakeState();
+    });
+    expect(hook.result.current.settledTokenIds).toEqual([]);
+    expect(hook.result.current.lastText).toBe('');
+    expect(hook.result.current.lastCompletedTake).toBeNull();
+
+    // Cache remains warm after clearTakeState().
+    await act(async () => {
+      await hook.result.current.loadReferenceRange(112, 1, 2);
+    });
+    expect(mockInspectReferenceAyah).toHaveBeenCalledTimes(2);
+  });
 });

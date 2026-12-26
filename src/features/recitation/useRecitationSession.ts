@@ -36,7 +36,12 @@ import {
 } from '../../../modules/tajweed-engine/src';
 import type { ReferenceWordUnits } from './recitationLogic';
 
-export const isDevMicCaptureAvailable = __DEV__ && isTajweedEngineAvailable;
+/**
+ * Enabled on Android builds where the native TajweedEngine module is present,
+ * including local release APKs for owner evaluation (ADR-019). The dev smoke
+ * harness (`TF4 DEV`) remains strictly `__DEV__`-only.
+ */
+export const isDevMicCaptureAvailable = isTajweedEngineAvailable;
 
 export interface RecitationSessionError {
   code: string;
@@ -88,6 +93,7 @@ export interface UseRecitationSessionResult {
     ayah: number,
   ) => Promise<WholeTakeAnalysisResult | null>;
   handleSaveCopy: () => Promise<WholeTakeSaveResult | null>;
+  clearTakeState: () => void;
   clearError: () => void;
 }
 
@@ -512,6 +518,19 @@ export function useRecitationSession(): UseRecitationSessionResult {
     }
   }, [available, savingCopy]);
 
+  const clearTakeState = useCallback(() => {
+    setSpeechActive(false);
+    setSettledCount(0);
+    setSettledTokenIds([]);
+    setTentativeCount(0);
+    setLastText('');
+    setElapsedSec(0);
+    setLastCompletedTake(null);
+    setAnalysisResult(null);
+    setLastSaveResult(null);
+    lastChunkIndexRef.current = -1;
+  }, []);
+
   const clearError = useCallback(() => {
     setError(null);
   }, []);
@@ -551,6 +570,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
     handleCancelMic,
     handleAnalyzeTake,
     handleSaveCopy,
+    clearTakeState,
     clearError,
   };
 }

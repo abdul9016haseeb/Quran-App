@@ -152,7 +152,15 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
     ]);
 
     await renderExperience(113, 1);
-    await fireEvent.press(screen.getByRole('tab', { name: 'UI மாதிரி' }));
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'ஓதல் அமைப்புகள்' }),
+    );
+    await fireEvent(
+      screen.getByLabelText('UI மாதிரி முன்னோட்டம் (Demo)'),
+      'valueChange',
+      true,
+    );
+    await fireEvent.press(screen.getByRole('button', { name: 'மூடு' }));
     await fireEvent.press(screen.getByRole('button', { name: 'ஓதத் தொடங்கு' }));
 
     for (let index = 0; index < words.length; index += 1) {
@@ -248,5 +256,32 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
         'இந்த உரை பாட வடிவமைப்புக்கான மாதிரி; குர்ஆன் வசனம் அல்ல.',
       ),
     ).toBeOnTheScreen();
+  });
+
+  test('jumps directly to any ayah via picker search and numeric jump input', async () => {
+    setMockAyahRows([
+      ayahRow(2, 1, 'الم', 'test-2-1'),
+      ayahRow(2, 255, 'ٱللَّهُ لَآ إِلَٰهَ إِلَّا هُوَ', 'test-2-255'),
+    ]);
+
+    await renderExperience(112, 1);
+    await fireEvent.press(
+      screen.getByRole('button', {
+        name: 'அத்தியாயம் மற்றும் வசனத்தைத் தேர்ந்தெடு',
+      }),
+    );
+
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('அத்தியாயம் எண் அல்லது பெயர்…'),
+      '2',
+    );
+    await fireEvent.press(screen.getByRole('button', { name: '2. அல்பகரா' }));
+    await fireEvent.changeText(screen.getByLabelText('வசனம் எண்'), '255');
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'தேர்ந்தெடுத்த வசனத்திற்குச் செல்' }),
+    );
+
+    expect(screen.getByText('அத் 2 · வசனம் 255')).toBeOnTheScreen();
+    expect(screen.getByText('test-2-255')).toBeOnTheScreen();
   });
 });
