@@ -70,6 +70,9 @@ data class WholeTakeAnalysisResult(
   val candidates: List<WholeTakeCandidateResult>,
   val deduplicatedCount: Int,
   val decoderHypothesis: DecoderHypothesisComparison? = null,
+  val untrimmedFrameCount: Int = frameCount,
+  val trimmedLeadingMs: Int = 0,
+  val trimmedTrailingMs: Int = 0,
 )
 
 sealed interface WholeTakeAnalysisOutcome {
@@ -171,9 +174,16 @@ object WholeTakeDetectionAnalyzer {
       bank = bank,
     )
 
-    val preparedOutcome = AlignmentHypothesisScorer.prepareMatrix(
+    val trimmed = SpeechWindowTrimmer.trim(
       logValues = timingHead.values,
       frameCount = timingHead.frames,
+      classCount = timingHead.classes,
+      blankToken = blankToken,
+      frameMs = timingHead.frameMs,
+    )
+    val preparedOutcome = AlignmentHypothesisScorer.prepareMatrix(
+      logValues = trimmed.values,
+      frameCount = trimmed.window.frameCount,
       classCount = timingHead.classes,
       blankToken = blankToken,
     )
@@ -352,7 +362,7 @@ object WholeTakeDetectionAnalyzer {
         ayah = ayah,
         sdkWordCount = referenceWords.size,
         bankId = bank.bankId,
-        frameCount = timingHead.frames,
+        frameCount = trimmed.window.frameCount,
         classCount = timingHead.classes,
         frameMs = timingHead.frameMs,
         blankToken = blankToken,
@@ -364,6 +374,9 @@ object WholeTakeDetectionAnalyzer {
         candidates = candidateResults,
         deduplicatedCount = generated.deduplicatedCount,
         decoderHypothesis = decoderHypothesis,
+        untrimmedFrameCount = trimmed.window.untrimmedFrameCount,
+        trimmedLeadingMs = trimmed.window.trimmedLeadingMs,
+        trimmedTrailingMs = trimmed.window.trimmedTrailingMs,
       ),
     )
   }
@@ -407,6 +420,9 @@ object WholeTakeDetectionAnalyzer {
     sb.append(",\"sdkWordCount\":").append(result.sdkWordCount)
     sb.append(",\"bankId\":").append(jsonStr(result.bankId))
     sb.append(",\"frameCount\":").append(result.frameCount)
+    sb.append(",\"untrimmedFrameCount\":").append(result.untrimmedFrameCount)
+    sb.append(",\"trimmedLeadingMs\":").append(result.trimmedLeadingMs)
+    sb.append(",\"trimmedTrailingMs\":").append(result.trimmedTrailingMs)
     sb.append(",\"classCount\":").append(result.classCount)
     sb.append(",\"frameMs\":").append(result.frameMs)
     sb.append(",\"blankToken\":").append(result.blankToken)
