@@ -1,0 +1,247 @@
+import React from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+
+import {
+  resetExpoSqliteMock,
+  setMockAyahRows,
+  type MockAyahRow,
+} from '../../../../test/mocks/expoSqliteMock';
+import {
+  mockNavigation,
+  resetNavigationMock,
+} from '../../../../test/mocks/navigationMock';
+import { PreferencesProvider } from '../../../app/providers/PreferencesProvider';
+import { RecitationExperience } from '../RecitationExperience';
+import { demoWordDurationMs } from '../recitationLogic';
+
+jest.mock('../../../../modules/tajweed-engine/src', () => ({
+  isTajweedEngineAvailable: true,
+  getStatus: jest.fn().mockResolvedValue({
+    state: 'ready',
+    keyConfigured: true,
+    modelReady: true,
+    isListening: false,
+    referenceDownloaded: true,
+    referenceFetchInProgress: false,
+    activeTakeId: null,
+  }),
+  getReferenceInfo: jest.fn().mockResolvedValue({
+    available: true,
+    isDownloaded: true,
+  }),
+  prepareModel: jest.fn(),
+  fetchReferencePack: jest.fn(),
+  startListening: jest.fn().mockResolvedValue({ takeId: 1 }),
+  stopListening: jest.fn().mockResolvedValue({ takeId: 1, reason: 'STOP' }),
+  cancelListening: jest.fn().mockResolvedValue(undefined),
+  analyzeWholeTake: jest.fn(),
+  saveWholeTakeResultsToDownloads: jest.fn(),
+  parseTajweedAlignmentError: (err: unknown) => ({
+    code: 'alignment_failed',
+    message: String(err),
+  }),
+  addEngineStateListener: () => ({ remove: jest.fn() }),
+  addRecognitionChunkListener: () => ({ remove: jest.fn() }),
+  addTakeCompletedListener: () => ({ remove: jest.fn() }),
+  addEngineErrorListener: () => ({ remove: jest.fn() }),
+}));
+
+function ayahRow(
+  surahId: number,
+  ayahNumber: number,
+  arabic: string,
+  tamil: string,
+): MockAyahRow {
+  return {
+    id: `${surahId}:${ayahNumber}`,
+    surah_id: surahId,
+    ayah_number: ayahNumber,
+    arabic_uthmani: arabic,
+    tamil_translation: tamil,
+    footnotes: null,
+    juz: 30,
+    page: 604,
+  };
+}
+
+async function renderExperience(
+  surahId: number,
+  initialAyahNumber?: number,
+) {
+  return render(
+    <PreferencesProvider>
+      <RecitationExperience
+        surahId={surahId}
+        initialAyahNumber={initialAyahNumber}
+      />
+    </PreferencesProvider>,
+  );
+}
+
+beforeEach(() => {
+  resetExpoSqliteMock();
+  resetNavigationMock();
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+describe('RecitationExperience (Tarteel-inspired UI)', () => {
+  test('renders Mushaf toolbar, ayah text, Tamil translation, and opens reader', async () => {
+    setMockAyahRows([
+      ayahRow(112, 1, 'قُلْ هُوَ ٱللَّهُ أَحَدٌ', 'test-tamil-112-1'),
+      ayahRow(112, 2, 'ٱللَّهُ ٱلصَّمَدُ', 'test-tamil-112-2'),
+    ]);
+
+    await renderExperience(112, 2);
+
+    expect(screen.getByText('அத்தியாயம் 112 · வசனம் 2')).toBeOnTheScreen();
+    expect(screen.getByText('ٱلصَّمَدُ')).toBeOnTheScreen();
+    expect(screen.getByText('test-tamil-112-2')).toBeOnTheScreen();
+    expect(
+      screen.getByText('மாதிரி முன்னோட்டம்: தொடங்க மைக்கைத் தொடவும்'),
+    ).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'வாசிப்பில் திற' }));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('SurahReader', {
+      surahId: 112,
+      ayahNumber: 2,
+    });
+  });
+
+  test('supports Hifz hide verses, peek next word, and reveal full ayah', async () => {
+    setMockAyahRows([
+      ayahRow(112, 1, 'قُلْ هُوَ ٱللَّهُ أَحَدٌ', 'test-tamil-112-1'),
+    ]);
+
+    await renderExperience(112, 1);
+    expect(screen.getByText('أَحَدٌ')).toBeOnTheScreen();
+
+    // Hide all words into blank slots while keeping ayah medallion visible.
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'மனப்பாடத்திற்கு வசனங்களை மறை' }),
+    );
+    expect(screen.queryByText('أَحَدٌ')).toBeNull();
+    expect(screen.getByText('١')).toBeOnTheScreen();
+
+    // Peek reveals one word at a time.
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'அடுத்த சொல்லைக் காட்டு' }),
+    );
+    expect(screen.getByText('قُلْ')).toBeOnTheScreen();
+    expect(screen.queryByText('أَحَدٌ')).toBeNull();
+
+    // Reveal entire ayah restores remaining words.
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'இந்த வசனத்தை முழுவதும் காட்டு' }),
+    );
+    expect(screen.getByText('أَحَدٌ')).toBeOnTheScreen();
+  });
+
+  test('runs labelled demo playback, shows Mistakes sheet, and switches to Past Mistakes', async () => {
+    jest.useFakeTimers();
+    const words = ['قُلْ', 'أَعُوذُ', 'بِرَبِّ', 'ٱلْفَلَقِ'];
+    setMockAyahRows([
+      ayahRow(113, 1, words.join(' '), 'test-tamil-113-1'),
+    ]);
+
+    await renderExperience(113, 1);
+    await fireEvent.press(screen.getByRole('button', { name: 'ஓதத் தொடங்கு' }));
+
+    for (let index = 0; index < words.length; index += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(demoWordDurationMs(words[index] ?? ''));
+      });
+    }
+    await act(async () => {
+      jest.advanceTimersByTime(1);
+    });
+
+    expect(
+      screen.getByText('மாதிரி வசனம் முடிந்தது · பிழைகள் பொத்தானை அழுத்தவும்'),
+    ).toBeOnTheScreen();
+    expect(
+      screen.getByRole('button', { name: '1 பிழைகள், பட்டியலைப் பார்' }),
+    ).toBeOnTheScreen();
+
+    await fireEvent.press(
+      screen.getByRole('button', { name: '1 பிழைகள், பட்டியலைப் பார்' }),
+    );
+    expect(screen.getByText('பிழைகள்')).toBeOnTheScreen();
+    expect(screen.getByText('தவறான சொல்')).toBeOnTheScreen();
+    expect(screen.getByText('எதிர்பார்த்தது')).toBeOnTheScreen();
+
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'கடந்த பிழைகளைப் பார்' }),
+    );
+    expect(screen.getByText('கடந்த பிழைகள்')).toBeOnTheScreen();
+  });
+
+  test('disables Detect Tashkeel when Detect Mistakes is turned off', async () => {
+    setMockAyahRows([
+      ayahRow(112, 1, 'قُلْ هُوَ ٱللَّهُ أَحَدٌ', 'test-tamil-112-1'),
+    ]);
+
+    await renderExperience(112, 1);
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'ஓதல் அமைப்புகள்' }),
+    );
+    expect(screen.getByText('ஓதல் அமைப்புகள்')).toBeOnTheScreen();
+
+    const detectMistakesSwitch = screen.getByLabelText('பிழைகளைக் கண்டறி');
+    const tashkeelSwitch = screen.getByLabelText('தஷ்கீல் (குறியீடுகள்) கண்டறி');
+    expect(tashkeelSwitch).toBeEnabled();
+
+    await fireEvent(detectMistakesSwitch, 'valueChange', false);
+    expect(tashkeelSwitch).toBeDisabled();
+  });
+
+  test('opens Voice Search sheet honestly noting offline text search', async () => {
+    setMockAyahRows([
+      ayahRow(112, 1, 'قُلْ هُوَ ٱللَّهُ أَحَدٌ', 'test-tamil-112-1'),
+    ]);
+
+    await renderExperience(112, 1);
+    await fireEvent.press(screen.getByRole('button', { name: 'குரல் தேடல்' }));
+    expect(
+      screen.getByText('குரல்-வழி வசனத் தேடல் இன்னும் தயாராகவில்லை'),
+    ).toBeOnTheScreen();
+  });
+
+  test('switches to real mic mode without running fake demo word timers', async () => {
+    jest.useFakeTimers();
+    setMockAyahRows([
+      ayahRow(112, 1, 'قُلْ هُوَ ٱللَّهُ أَحَدٌ', 'test-tamil-112-1'),
+    ]);
+
+    await renderExperience(112, 1);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await fireEvent.press(screen.getByRole('tab', { name: 'மைக் (R&D)' }));
+    expect(
+      screen.getByText('மைக் (R&D) தயார் · ஓதத் தொடங்கு'),
+    ).toBeOnTheScreen();
+    expect(screen.getByText('أَحَدٌ')).toBeOnTheScreen();
+
+    await act(async () => {
+      jest.advanceTimersByTime(10_000);
+    });
+    expect(
+      screen.queryByText('மாதிரி வசனம் முடிந்தது · பிழைகள் பொத்தானை அழுத்தவும்'),
+    ).toBeNull();
+  });
+
+  test('marks fallback content as sample data instead of Quranic text', async () => {
+    await renderExperience(105, 1);
+
+    expect(screen.getByLabelText('மாதிரி தரவு')).toBeOnTheScreen();
+    expect(
+      screen.getByText(
+        'இந்த உரை பாட வடிவமைப்புக்கான மாதிரி; குர்ஆன் வசனம் அல்ல.',
+      ),
+    ).toBeOnTheScreen();
+  });
+});

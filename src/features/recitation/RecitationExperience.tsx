@@ -1,0 +1,761 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { StatusBar } from 'expo-status-bar';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+
+import {
+  useAppTheme,
+  usePreferences,
+} from '../../app/providers/PreferencesProvider';
+import { AppText } from '../../components/ui/AppText';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { IconButton } from '../../components/ui/IconButton';
+import { PrimaryButton } from '../../components/ui/PrimaryButton';
+import { SampleBadge } from '../../components/ui/SampleBadge';
+import { Screen } from '../../components/ui/Screen';
+import {
+  SegmentedControl,
+  type SegmentOption,
+} from '../../components/ui/SegmentedControl';
+import { getPlaceholderAyahs } from '../../data/mock/sampleAyahs';
+import { findSurah, MOCK_SURAHS } from '../../data/mock/surahs';
+import { useSurahAyahs } from '../../data/quranRepository';
+import type { RootStackParamList } from '../../navigation/types';
+import { MistakesSheet } from './MistakesSheet';
+import { RecitationDock } from './RecitationDock';
+import {
+  buildDemoMistakePreview,
+  decoderHypothesisToMistakeCards,
+  DEFAULT_RECITATION_SETTINGS,
+  demoWordDurationMs,
+  formatSessionTimestamp,
+  splitArabicWords,
+  type RecitationMistakeItem,
+  type RecitationMode,
+  type RecitationPhase,
+  type RecitationSessionRecord,
+  type RecitationSettings,
+} from './recitationLogic';
+import { RecitationMushafView } from './RecitationMushafView';
+import { RecitationSettingsSheet } from './RecitationSettingsSheet';
+import { SurahAyahPickerModal } from './SurahAyahPickerModal';
+import {
+  isDevMicCaptureAvailable,
+  useRecitationSession,
+} from './useRecitationSession';
+import { VoiceSearchSheet } from './VoiceSearchSheet';
+
+interface RecitationExperienceProps {
+  surahId: number;
+  initialAyahNumber?: number;
+}
+
+const MODE_OPTIONS: readonly SegmentOption<RecitationMode>[] = [
+  { value: 'demo', label: 'UI மாதிரி' },
+  { value: 'mic', label: 'மைக் (R&D)' },
+];
+
+export function RecitationExperience({
+  surahId,
+  initialAyahNumber,
+}: RecitationExperienceProps) {
+  const theme = useAppTheme();
+  const navigation =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { arabicFontSize, tamilFontSize } = usePreferences();
+
+  const routeKey = `${surahId}:${initialAyahNumber ?? 'none'}`;
+  const [overrideSelection, setOverrideSelection] = useState<{
+    routeKey: string;
+    surahId: number;
+    ayahNumber?: number;
+  } | null>(null);
+  const [userAyahChoice, setUserAyahChoice] = useState<{
+    routeKey: string;
+    index: number;
+  } | null>(null);
+
+  const activeSelection =
+    overrideSelection?.routeKey === routeKey ? overrideSelection : null;
+  const selectedSurahId = activeSelection?.surahId ?? surahId;
+  const selectedTargetAyah =
+    activeSelection != null ? activeSelection.ayahNumber : initialAyahNumber;
+
+  const fallbackSurah = MOCK_SURAHS[0];
+  const resolvedSurah = findSurah(selectedSurahId) ?? fallbackSurah;
+  const resolvedSurahId = resolvedSurah?.id ?? 1;
+
+  const { ayahs: dbAyahs } = useSurahAyahs(resolvedSurahId);
+  const placeholderAyahs = useMemo(
+    () => (resolvedSurah ? getPlaceholderAyahs(resolvedSurah) : []),
+    [resolvedSurah],
+  );
+  const ayahs = dbAyahs.length > 0 ? dbAyahs : placeholderAyahs;
+
+  const safeAyahIndex = useMemo(() => {
+    if (ayahs.length === 0) return 0;
+    const explicit =
+      userAyahChoice?.routeKey === routeKey ? userAyahChoice.index : null;
+    if (explicit != null) {
+      return Math.min(Math.max(explicit, 0), ayahs.length - 1);
+    }
+    if (typeof selectedTargetAyah === 'number') {
+      const found = ayahs.findIndex(
+        (item) => item.ayahNumber === selectedTargetAyah,
+      );
+      if (found >= 0) return found;
+    }
+    return 0;
+  }, [ayahs, routeKey, selectedTargetAyah, userAyahChoice]);
+
+  const [mode, setMode] = useState<RecitationMode>('demo');
+  const [settings, setSettings] = useState<RecitationSettings>(
+    DEFAULT_RECITATION_SETTINGS,
+  );
+  const [hideVerses, setHideVerses] = useState(
+    DEFAULT_RECITATION_SETTINGS.hideVersesOnStart,
+  );
+  const [peekedWordCount, setPeekedWordCount] = useState(0);
+  const [revealedAyahNumbers, setRevealedAyahNumbers] = useState<Set<number>>(
+    () => new Set(),
+  );
+
+  // Demo playback state (strictly isolated from real mic capture).
+  const [demoPhase, setDemoPhase] = useState<RecitationPhase>('idle');
+  const [demoWordCount, setDemoWordCount] = useState(0);
+  const [demoElapsedSec, setDemoElapsedSec] = useState(0);
+
+  const [mistakes, setMistakes] = useState<RecitationMistakeItem[]>([]);
+  const [history, setHistory] = useState<RecitationSessionRecord[]>([]);
+
+  const [mistakesOpen, setMistakesOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  const session = useRecitationSession();
+  const micAvailable = isDevMicCaptureAvailable && session.available;
+
+  const ayah = ayahs[safeAyahIndex];
+  const words = useMemo(
+    () => (ayah ? splitArabicWords(ayah.arabic) : []),
+    [ayah],
+  );
+
+  // Demo word-by-word timer (NEVER runs in real mic mode).
+  useEffect(() => {
+    if (mode !== 'demo' || demoPhase !== 'listening') return;
+    const word = words[demoWordCount];
+    if (word == null) return;
+    const isLastWord = demoWordCount >= words.length - 1;
+    const timer = setTimeout(() => {
+      setDemoWordCount((count) => Math.min(count + 1, words.length));
+      if (isLastWord) {
+        setDemoPhase('completed');
+        if (ayah && settings.detectMistakes) {
+          const demoItems = buildDemoMistakePreview(
+            resolvedSurahId,
+            ayah.ayahNumber,
+            ayah.arabic,
+          );
+          if (demoItems.length > 0) {
+            setMistakes(demoItems);
+            setHistory((prev) => [
+              {
+                id: `demo-sess-${Date.now()}`,
+                surahId: resolvedSurahId,
+                surahNameTamil: resolvedSurah?.nameTamil ?? '',
+                startAyah: ayah.ayahNumber,
+                endAyah: ayah.ayahNumber,
+                startedAtLabel: formatSessionTimestamp(),
+                durationSec: Math.max(1, demoElapsedSec),
+                source: 'demo',
+                mistakes: demoItems,
+              },
+              ...prev,
+            ]);
+          }
+        }
+      }
+    }, demoWordDurationMs(word));
+    return () => clearTimeout(timer);
+  }, [
+    ayah,
+    demoElapsedSec,
+    demoPhase,
+    demoWordCount,
+    mode,
+    resolvedSurah?.nameTamil,
+    resolvedSurahId,
+    settings.detectMistakes,
+    words,
+  ]);
+
+  useEffect(() => {
+    if (mode !== 'demo' || demoPhase !== 'listening') return;
+    const timer = setInterval(() => {
+      setDemoElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [demoPhase, mode]);
+
+  const effectivePhase: RecitationPhase =
+    mode === 'mic'
+      ? session.isListening
+        ? 'listening'
+        : session.lastCompletedTake != null
+          ? 'completed'
+          : 'idle'
+      : demoPhase;
+
+  const activeMistakeCount = useMemo(
+    () => mistakes.filter((m) => !m.hidden).length,
+    [mistakes],
+  );
+
+  const resetAyahTransientState = useCallback(() => {
+    setDemoWordCount(0);
+    setDemoPhase('idle');
+    setDemoElapsedSec(0);
+    setPeekedWordCount(0);
+    setMistakes([]);
+    setRevealedAyahNumbers(new Set());
+    if (settings.hideVersesOnStart) {
+      setHideVerses(true);
+    }
+  }, [settings.hideVersesOnStart]);
+
+  const goToSurahAndAyah = useCallback(
+    (nextSurahId: number, nextAyahNumber: number) => {
+      if (session.isListening) {
+        void session.handleCancelMic();
+      }
+      setOverrideSelection({
+        routeKey,
+        surahId: nextSurahId,
+        ayahNumber: nextAyahNumber,
+      });
+      if (nextSurahId === resolvedSurahId) {
+        const idx = ayahs.findIndex((item) => item.ayahNumber === nextAyahNumber);
+        setUserAyahChoice(idx >= 0 ? { routeKey, index: idx } : null);
+      } else {
+        setUserAyahChoice(null);
+      }
+      resetAyahTransientState();
+    },
+    [ayahs, resetAyahTransientState, resolvedSurahId, routeKey, session],
+  );
+
+  const selectAyahIndex = useCallback(
+    (nextIndex: number) => {
+      if (nextIndex < 0 || nextIndex >= ayahs.length || session.isListening) {
+        return;
+      }
+      setUserAyahChoice({ routeKey, index: nextIndex });
+      resetAyahTransientState();
+    },
+    [ayahs.length, resetAyahTransientState, routeKey, session.isListening],
+  );
+
+  const handleModeChange = useCallback(
+    (nextMode: RecitationMode) => {
+      if (nextMode === 'mic' && !micAvailable) {
+        return;
+      }
+      if (nextMode !== mode) {
+        if (session.isListening) {
+          void session.handleCancelMic();
+        }
+        setDemoPhase('idle');
+        setDemoWordCount(0);
+        setDemoElapsedSec(0);
+        setMistakes([]);
+        setMode(nextMode);
+      }
+    },
+    [micAvailable, mode, session],
+  );
+
+  const handleMicPress = useCallback(() => {
+    if (mode === 'mic') {
+      if (session.isListening) {
+        void session.handleStopMic();
+      } else if (session.modelReady) {
+        setMistakes([]);
+        void session.handleStartMic(
+          settings.autoStopOnSilence ? 2000 : undefined,
+        );
+      } else {
+        setSettingsOpen(true);
+      }
+      return;
+    }
+
+    if (demoPhase === 'listening') {
+      setDemoPhase('paused');
+      return;
+    }
+    if (demoPhase === 'paused') {
+      setDemoPhase(words.length === 0 ? 'completed' : 'listening');
+      return;
+    }
+    setDemoWordCount(0);
+    setDemoElapsedSec(0);
+    setMistakes([]);
+    setDemoPhase(words.length === 0 ? 'completed' : 'listening');
+  }, [demoPhase, mode, session, settings.autoStopOnSilence, words.length]);
+
+  const handleCancel = useCallback(() => {
+    if (mode === 'mic') {
+      void session.handleCancelMic();
+    } else {
+      setDemoPhase('idle');
+      setDemoWordCount(0);
+      setDemoElapsedSec(0);
+    }
+  }, [mode, session]);
+
+  const handleAnalyze = useCallback(async () => {
+    if (!ayah) return;
+    const res = await session.handleAnalyzeTake(resolvedSurahId, ayah.ayahNumber);
+    if (!res) return;
+    const cards = settings.detectMistakes
+      ? decoderHypothesisToMistakeCards(res, ayah.arabic)
+      : [];
+    setMistakes(cards);
+    setHistory((prev) => [
+      {
+        id: res.recordId,
+        surahId: res.surah,
+        surahNameTamil: resolvedSurah?.nameTamil ?? '',
+        startAyah: res.ayah,
+        endAyah: res.ayah,
+        startedAtLabel: formatSessionTimestamp(),
+        durationSec: Math.round((res.frameCount * res.frameMs) / 1000),
+        source: 'decoder',
+        recordId: res.recordId,
+        takeKey: res.takeKey,
+        sessionId: res.sessionId,
+        exactMatch: res.decoderHypothesis?.exactMatch,
+        ambiguousAlignment: res.decoderHypothesis?.ambiguousAlignment,
+        editDistance: res.decoderHypothesis?.editDistance,
+        mistakes: cards,
+      },
+      ...prev,
+    ]);
+  }, [ayah, resolvedSurah?.nameTamil, resolvedSurahId, session, settings.detectMistakes]);
+
+  const handleOpenReader = useCallback(
+    (targetSurahId?: number, targetAyah?: number) => {
+      navigation.navigate('SurahReader', {
+        surahId: targetSurahId ?? resolvedSurahId,
+        ayahNumber: targetAyah ?? ayah?.ayahNumber ?? 1,
+      });
+    },
+    [ayah?.ayahNumber, navigation, resolvedSurahId],
+  );
+
+  const handlePeekWord = useCallback(() => {
+    if (!hideVerses) {
+      setHideVerses(true);
+      setPeekedWordCount(1);
+      return;
+    }
+    setPeekedWordCount((prev) => Math.min(prev + 1, words.length));
+  }, [hideVerses, words.length]);
+
+  const handleRevealAyah = useCallback(() => {
+    if (!ayah) return;
+    setRevealedAyahNumbers((prev) => {
+      const next = new Set(prev);
+      next.add(ayah.ayahNumber);
+      return next;
+    });
+    setPeekedWordCount(words.length);
+  }, [ayah, words.length]);
+
+  const handleToggleHideVerses = useCallback(() => {
+    setHideVerses((prev) => {
+      if (!prev) {
+        setPeekedWordCount(0);
+        setRevealedAyahNumbers(new Set());
+      }
+      return !prev;
+    });
+  }, []);
+
+  const handleToggleHideMistake = useCallback((mistakeId: string) => {
+    setMistakes((prev) =>
+      prev.map((m) => (m.id === mistakeId ? { ...m, hidden: !m.hidden } : m)),
+    );
+  }, []);
+
+  if (!ayah || !resolvedSurah) {
+    return (
+      <Screen>
+        <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
+        <EmptyState
+          icon="book-outline"
+          title="வசனங்கள் கிடைக்கவில்லை"
+          description="தற்போது இந்த அத்தியாயத்தை ஏற்ற முடியவில்லை. மீண்டும் வாசிப்புப் பக்கத்திற்குச் செல்லவும்."
+          actionLabel="திரும்பச் செல்"
+          onAction={() => navigation.goBack()}
+        />
+      </Screen>
+    );
+  }
+
+  const statusText =
+    mode === 'mic'
+      ? session.analyzing
+        ? 'பகுப்பாய்வு நடைபெறுகிறது…'
+        : session.isListening
+          ? session.speechActive
+            ? `குரல் உணரப்படுகிறது · ${session.settledCount} அலகுகள்`
+            : `கேட்கிறது… · ${session.settledCount} அலகுகள்`
+          : session.error
+            ? `பிழை (${session.error.code}): ${session.error.message}`
+            : !session.modelReady
+              ? 'மைக்கைப் பயன்படுத்த முதலில் அமைப்பில் மாதிரியைத் தயார் செய்'
+              : session.lastCompletedTake
+                ? `பதிவு முடிந்தது (takeId=${session.lastCompletedTake.takeId}) · பகுப்பாய்வுக்குத் தயார்`
+                : 'மைக் (R&D) தயார் · ஓதத் தொடங்கு'
+      : demoPhase === 'idle'
+        ? 'மாதிரி முன்னோட்டம்: தொடங்க மைக்கைத் தொடவும்'
+        : demoPhase === 'listening'
+          ? `மாதிரி ஓதல்… (${demoWordCount}/${words.length})`
+          : demoPhase === 'paused'
+            ? 'மாதிரி இடைநிறுத்தப்பட்டது'
+            : 'மாதிரி வசனம் முடிந்தது · பிழைகள் பொத்தானை அழுத்தவும்';
+
+  const micLabel =
+    mode === 'mic'
+      ? session.isListening
+        ? 'பதிவை நிறுத்து'
+        : session.modelReady
+          ? 'மைக் பதிவைத் தொடங்கு'
+          : 'மாதிரி அமைப்புகளைத் திற'
+      : demoPhase === 'listening'
+        ? 'இடைநிறுத்து'
+        : demoPhase === 'paused'
+          ? 'ஓதலைத் தொடர்'
+          : demoPhase === 'completed'
+            ? 'மீண்டும் ஓது'
+            : 'ஓதத் தொடங்கு';
+
+  return (
+    <Screen edges={['top', 'left', 'right']}>
+      <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
+
+      {/* Tarteel-style minimal Mushaf toolbar */}
+      <View
+        style={[
+          styles.toolbar,
+          {
+            backgroundColor: theme.colors.surface,
+            borderBottomColor: theme.colors.divider,
+            paddingHorizontal: theme.spacing.sm,
+          },
+        ]}
+      >
+        <View style={styles.toolbarSide}>
+          <IconButton
+            name="book-outline"
+            label="வாசிப்பில் திற"
+            onPress={() => handleOpenReader()}
+          />
+          <IconButton
+            name="search-outline"
+            label="குரல் தேடல்"
+            onPress={() => setSearchOpen(true)}
+          />
+        </View>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="அத்தியாயம் மற்றும் வசனத்தைத் தேர்ந்தெடு"
+          onPress={() => setPickerOpen(true)}
+          style={styles.toolbarCenter}
+        >
+          <View style={styles.titleRow}>
+            <AppText
+              variant="bodySmall"
+              color={theme.colors.text}
+              numberOfLines={1}
+              style={{ fontFamily: theme.fonts.tamilSemiBold }}
+            >
+              {resolvedSurah?.nameTamil ?? ''}
+            </AppText>
+            <Ionicons
+              name="chevron-expand-outline"
+              size={15}
+              color={theme.colors.textMuted}
+              style={{ marginLeft: theme.spacing.xs }}
+            />
+          </View>
+          <AppText variant="label" color={theme.colors.textMuted}>
+            அத்தியாயம் {resolvedSurahId} · வசனம் {ayah.ayahNumber}
+          </AppText>
+        </Pressable>
+
+        <View style={[styles.toolbarSide, styles.toolbarRight]}>
+          <IconButton
+            name="settings-outline"
+            label="ஓதல் அமைப்புகள்"
+            onPress={() => setSettingsOpen(true)}
+          />
+        </View>
+      </View>
+
+      {/* Honest mode switcher: real dev mic vs labelled UI demo */}
+      <View
+        style={[
+          styles.modeBar,
+          {
+            paddingHorizontal: theme.spacing.lg,
+            paddingTop: theme.spacing.sm,
+            paddingBottom: theme.spacing.xs,
+          },
+        ]}
+      >
+        {micAvailable ? (
+          <SegmentedControl
+            options={MODE_OPTIONS}
+            value={mode}
+            onChange={handleModeChange}
+          />
+        ) : (
+          <View style={styles.demoOnlyRow}>
+            <SampleBadge label="ஓதல் UI மாதிரி" />
+            <AppText
+              variant="caption"
+              color={theme.colors.textMuted}
+              style={{ marginLeft: theme.spacing.sm, flex: 1 }}
+            >
+              ஒலி அங்கீகாரம் Android DEV பதிப்பில் மட்டுமே கிடைக்கும்
+            </AppText>
+          </View>
+        )}
+      </View>
+
+      {/* Full Mushaf recitation & Hifz memorisation canvas */}
+      <View style={styles.canvas}>
+        <RecitationMushafView
+          surah={resolvedSurah}
+          ayahs={ayahs}
+          currentAyahIndex={safeAyahIndex}
+          mode={mode}
+          phase={effectivePhase}
+          demoWordCount={demoWordCount}
+          hideVerses={hideVerses}
+          peekedWordCount={peekedWordCount}
+          revealedAyahNumbers={revealedAyahNumbers}
+          arabicFontSize={arabicFontSize}
+          tamilFontSize={tamilFontSize}
+          showTamilTranslation={settings.showTamilTranslation}
+          mistakes={mistakes}
+          onSelectAyah={selectAyahIndex}
+          onPeekWord={handlePeekWord}
+          onMistakePress={() => setMistakesOpen(true)}
+        />
+      </View>
+
+      {/* Compact R&D post-take action strip (real mic mode only) */}
+      {mode === 'mic' &&
+      (session.lastCompletedTake != null || session.analysisResult != null) ? (
+        <View
+          style={[
+            styles.devStrip,
+            {
+              backgroundColor: theme.colors.surfaceMuted,
+              borderTopColor: theme.colors.border,
+              paddingHorizontal: theme.spacing.lg,
+              paddingVertical: theme.spacing.sm,
+            },
+          ]}
+        >
+          <View style={styles.devStripActions}>
+            <PrimaryButton
+              label={session.analyzing ? 'பகுப்பாய்வு…' : 'பகுப்பாய்வு செய்'}
+              icon="analytics-outline"
+              disabled={
+                session.analyzing ||
+                !session.referenceDownloaded ||
+                session.lastCompletedTake == null
+              }
+              onPress={() => void handleAnalyze()}
+              style={{ flex: 1 }}
+            />
+            <PrimaryButton
+              label={session.savingCopy ? 'சேமிக்கிறது…' : 'Save Copy'}
+              icon="download-outline"
+              variant="soft"
+              disabled={session.savingCopy}
+              onPress={() => void session.handleSaveCopy()}
+              style={{ flex: 1 }}
+            />
+          </View>
+
+          {session.analysisResult ? (
+            <AppText
+              variant="label"
+              color={theme.colors.textSecondary}
+              style={{ marginTop: theme.spacing.xs }}
+            >
+              recordId={session.analysisResult.recordId} · takeKey=
+              {session.analysisResult.takeKey}
+              {session.analysisResult.decoderHypothesis
+                ? ` · exact=${String(session.analysisResult.decoderHypothesis.exactMatch)} dist=${session.analysisResult.decoderHypothesis.editDistance} (S=${session.analysisResult.decoderHypothesis.substitutions}/O=${session.analysisResult.decoderHypothesis.omissions}/I=${session.analysisResult.decoderHypothesis.insertions})`
+                : ''}
+            </AppText>
+          ) : !session.referenceDownloaded ? (
+            <AppText
+              variant="label"
+              color={theme.colors.warning}
+              style={{ marginTop: theme.spacing.xs }}
+            >
+              பகுப்பாய்வுக்கு அமைப்புகளில் குறிப்புத் தொகுப்பைப் பதிவிறக்கவும்.
+            </AppText>
+          ) : null}
+        </View>
+      ) : null}
+
+      {/* Tarteel-style bottom floating dock */}
+      <RecitationDock
+        mode={mode}
+        phase={effectivePhase}
+        elapsedSec={mode === 'mic' ? session.elapsedSec : demoElapsedSec}
+        speechActive={session.speechActive}
+        mistakeCount={activeMistakeCount}
+        hideVerses={hideVerses}
+        statusText={statusText}
+        micLabel={micLabel}
+        micDisabled={mode === 'mic' && session.referenceFetchInProgress}
+        canPeek={words.length > 0 && (!hideVerses || peekedWordCount < words.length)}
+        canRevealAyah={hideVerses && !revealedAyahNumbers.has(ayah.ayahNumber)}
+        canCancel={effectivePhase === 'listening'}
+        onOpenMistakes={() => setMistakesOpen(true)}
+        onToggleHideVerses={handleToggleHideVerses}
+        onPeekWord={handlePeekWord}
+        onRevealAyah={handleRevealAyah}
+        onMicPress={handleMicPress}
+        onCancel={handleCancel}
+      />
+
+      {/* Modals & Sheets */}
+      <MistakesSheet
+        visible={mistakesOpen}
+        currentMistakes={mistakes}
+        history={history}
+        devExportAvailable={micAvailable}
+        savingCopy={session.savingCopy}
+        lastSavedPath={session.lastSaveResult?.relativePath ?? null}
+        onClose={() => setMistakesOpen(false)}
+        onJumpToAyah={goToSurahAndAyah}
+        onRetryAyah={(sId, aNum) => {
+          goToSurahAndAyah(sId, aNum);
+          if (mode === 'demo') {
+            setDemoPhase('listening');
+          }
+        }}
+        onToggleHideMistake={handleToggleHideMistake}
+        onFindSimilarVerses={() => setSearchOpen(true)}
+        onSaveCopy={
+          micAvailable ? () => void session.handleSaveCopy() : undefined
+        }
+      />
+
+      <VoiceSearchSheet
+        visible={searchOpen}
+        devMicAvailable={micAvailable}
+        isListening={session.isListening}
+        speechActive={session.speechActive}
+        onClose={() => setSearchOpen(false)}
+        onSelectAyah={goToSurahAndAyah}
+        onOpenInReader={handleOpenReader}
+      />
+
+      <RecitationSettingsSheet
+        visible={settingsOpen}
+        settings={settings}
+        devEngineAvailable={micAvailable}
+        modelReady={session.modelReady}
+        referenceDownloaded={session.referenceDownloaded}
+        preparingModel={session.preparingModel}
+        fetchingReference={session.fetchingReference}
+        isListening={session.isListening}
+        onClose={() => setSettingsOpen(false)}
+        onChange={(next) => {
+          setSettings(next);
+          if (next.hideVersesOnStart !== settings.hideVersesOnStart) {
+            setHideVerses(next.hideVersesOnStart);
+            setPeekedWordCount(0);
+            setRevealedAyahNumbers(new Set());
+          }
+        }}
+        onPrepareModel={
+          micAvailable ? () => void session.handlePrepareModel() : undefined
+        }
+        onFetchReferencePack={
+          micAvailable
+            ? () => void session.handleFetchReferencePack()
+            : undefined
+        }
+      />
+
+      <SurahAyahPickerModal
+        visible={pickerOpen}
+        currentSurahId={resolvedSurahId}
+        currentAyahNumber={ayah.ayahNumber}
+        onClose={() => setPickerOpen(false)}
+        onSelect={goToSurahAndAyah}
+      />
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  toolbar: {
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  toolbarSide: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    width: 96,
+  },
+  toolbarRight: {
+    justifyContent: 'flex-end',
+  },
+  toolbarCenter: {
+    flex: 1,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  modeBar: {
+    width: '100%',
+  },
+  demoOnlyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  canvas: {
+    flex: 1,
+  },
+  devStrip: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  devStripActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+});

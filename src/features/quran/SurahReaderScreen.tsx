@@ -4,6 +4,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useCallback, useMemo } from 'react';
 import {
   FlatList,
+  Pressable,
   type ListRenderItemInfo,
   StyleSheet,
   View,
@@ -180,6 +181,48 @@ export function SurahReaderScreen() {
           onChange={setReadingMode}
         />
 
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="இந்த வசனத்தை ஒலியுடன் ஓது"
+          onPress={() =>
+            navigation.navigate('Recitation', {
+              surahId: surah.id,
+              ayahNumber: focusedAyah ?? 1,
+            })
+          }
+          style={({ pressed }) => [
+            styles.reciteLink,
+            {
+              marginTop: theme.spacing.md,
+              backgroundColor: theme.colors.primarySoft,
+              borderRadius: theme.radii.pill,
+              paddingHorizontal: theme.spacing.lg,
+              opacity: pressed ? 0.75 : 1,
+            },
+          ]}
+        >
+          <Ionicons
+            name="mic-outline"
+            size={16}
+            color={theme.colors.onPrimarySoft}
+          />
+          <AppText
+            variant="label"
+            color={theme.colors.onPrimarySoft}
+            style={{
+              fontSize: theme.fontSize.caption,
+              marginHorizontal: theme.spacing.sm,
+            }}
+          >
+            ஒலியுடன் ஓது
+          </AppText>
+          <Ionicons
+            name="chevron-forward"
+            size={14}
+            color={theme.colors.onPrimarySoft}
+          />
+        </Pressable>
+
         <View
           style={{
             marginTop: theme.spacing.lg,
@@ -329,7 +372,15 @@ export function SurahReaderScreen() {
         )}
       </View>
     ),
-    [theme, surah, isPlaceholder, readingMode, setReadingMode]
+    [
+      theme,
+      surah,
+      isPlaceholder,
+      readingMode,
+      setReadingMode,
+      focusedAyah,
+      navigation,
+    ]
   );
 
   const renderFooter = useMemo(
@@ -557,5 +608,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  reciteLink: {
+    minHeight: 44,
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
   },
 });

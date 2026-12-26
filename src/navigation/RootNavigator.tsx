@@ -7,6 +7,7 @@ import { AboutScreen } from '../features/about/AboutScreen';
 import { ReciterPickerScreen } from '../features/audio/ReciterPickerScreen';
 import { BookmarksScreen } from '../features/bookmarks/BookmarksScreen';
 import { QiblaScreen } from '../features/qibla/QiblaScreen';
+import { RecitationScreen } from '../features/recitation/RecitationScreen';
 import { SurahReaderScreen } from '../features/quran/SurahReaderScreen';
 import { SearchScreen } from '../features/search/SearchScreen';
 import { AppearanceScreen } from '../features/settings/AppearanceScreen';
@@ -31,6 +32,7 @@ export function RootNavigator() {
       >
         <Stack.Screen name="MainTabs" component={MainTabs} />
         <Stack.Screen name="SurahReader" component={SurahReaderScreen} />
+        <Stack.Screen name="Recitation" component={RecitationScreen} />
         <Stack.Screen name="Qibla" component={QiblaScreen} />
         <Stack.Screen name="Bookmarks" component={BookmarksScreen} />
         <Stack.Screen name="Search" component={SearchScreen} />

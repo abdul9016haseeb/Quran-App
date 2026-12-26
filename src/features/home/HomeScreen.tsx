@@ -505,10 +505,11 @@ export function HomeScreen() {
             />
             <ExploreCard
               icon="mic-circle-outline"
-              title="ஓதுதல் சரிபார்ப்பு"
-              caption="குர்ஆன் ஓதலைப் பயிற்சி செய்து சரிபார்க்க"
-              badge="விரைவில்"
+              title="ஒலியுடன் ஓது"
+              caption="ஓதும்போது அரபு சொற்கள் தோன்றும்"
+              badge="மாதிரி"
               tone="recitation"
+              onPress={() => navigation.navigate('Recitation')}
             />
           </View>
 

@@ -1,0 +1,273 @@
+import { act, renderHook } from '@testing-library/react-native';
+
+import { useRecitationSession } from '../useRecitationSession';
+
+const mockRemove = jest.fn();
+let stateListener: ((ev: unknown) => void) | null = null;
+let chunkListener: ((ev: unknown) => void) | null = null;
+let completedListener: ((ev: unknown) => void) | null = null;
+let errorListener: ((ev: unknown) => void) | null = null;
+
+const mockGetStatus = jest.fn();
+const mockGetReferenceInfo = jest.fn();
+const mockPrepareModel = jest.fn();
+const mockFetchReferencePack = jest.fn();
+const mockStartListening = jest.fn();
+const mockStopListening = jest.fn();
+const mockCancelListening = jest.fn();
+const mockAnalyzeWholeTake = jest.fn();
+const mockSaveWholeTakeResultsToDownloads = jest.fn();
+
+jest.mock('../../../../modules/tajweed-engine/src', () => ({
+  isTajweedEngineAvailable: true,
+  getStatus: (...args: unknown[]) => mockGetStatus(...args),
+  getReferenceInfo: (...args: unknown[]) => mockGetReferenceInfo(...args),
+  prepareModel: (...args: unknown[]) => mockPrepareModel(...args),
+  fetchReferencePack: (...args: unknown[]) => mockFetchReferencePack(...args),
+  startListening: (...args: unknown[]) => mockStartListening(...args),
+  stopListening: (...args: unknown[]) => mockStopListening(...args),
+  cancelListening: (...args: unknown[]) => mockCancelListening(...args),
+  analyzeWholeTake: (...args: unknown[]) => mockAnalyzeWholeTake(...args),
+  saveWholeTakeResultsToDownloads: (...args: unknown[]) =>
+    mockSaveWholeTakeResultsToDownloads(...args),
+  parseTajweedAlignmentError: (err: unknown) => {
+    if (err && typeof err === 'object' && 'code' in err && 'message' in err) {
+      return {
+        code: String((err as { code: unknown }).code),
+        message: String((err as { message: unknown }).message),
+      };
+    }
+    return { code: 'alignment_failed', message: String(err) };
+  },
+  addEngineStateListener: (cb: (ev: unknown) => void) => {
+    stateListener = cb;
+    return { remove: mockRemove };
+  },
+  addRecognitionChunkListener: (cb: (ev: unknown) => void) => {
+    chunkListener = cb;
+    return { remove: mockRemove };
+  },
+  addTakeCompletedListener: (cb: (ev: unknown) => void) => {
+    completedListener = cb;
+    return { remove: mockRemove };
+  },
+  addEngineErrorListener: (cb: (ev: unknown) => void) => {
+    errorListener = cb;
+    return { remove: mockRemove };
+  },
+}));
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  stateListener = null;
+  chunkListener = null;
+  completedListener = null;
+  errorListener = null;
+
+  mockGetStatus.mockResolvedValue({
+    state: 'ready',
+    keyConfigured: true,
+    modelReady: true,
+    isListening: false,
+    referenceDownloaded: true,
+    referenceFetchInProgress: false,
+    activeTakeId: null,
+  });
+  mockGetReferenceInfo.mockResolvedValue({
+    available: true,
+    isDownloaded: true,
+  });
+  mockStartListening.mockResolvedValue({ takeId: 7 });
+  mockStopListening.mockResolvedValue({ takeId: 7, reason: 'USER_STOPPED' });
+  mockCancelListening.mockResolvedValue(undefined);
+  mockAnalyzeWholeTake.mockResolvedValue({
+    recordId: 'rec-abc',
+    sessionId: 'sess-1',
+    takeKey: 'sess-1:7',
+    takeId: 7,
+    surah: 112,
+    ayah: 1,
+    frameCount: 100,
+    frameMs: 20,
+    decoderHypothesis: {
+      version: 'decoder-hyp-v1',
+      recordId: 'rec-abc',
+      surah: 112,
+      ayah: 1,
+      exactMatch: false,
+      ambiguousAlignment: false,
+      tiedStepCount: 0,
+      editDistance: 1,
+      referenceUnitCount: 16,
+      decodedUnitCount: 16,
+      substitutions: 1,
+      omissions: 0,
+      insertions: 0,
+      filteredNonAcousticCount: 0,
+      leadingInsertions: 0,
+      changedWords: [
+        {
+          sdkWordIndex: 1,
+          referenceUnits: [27],
+          decodedUnits: [3],
+          substitutions: 1,
+          omissions: 0,
+          insertions: 0,
+          firstMs: 120,
+          lastMs: 240,
+          minConfidence: 0.9,
+        },
+      ],
+      edits: [],
+    },
+  });
+  mockSaveWholeTakeResultsToDownloads.mockResolvedValue({
+    relativePath: 'Download/TamilQuranExperiments/test.jsonl',
+    lineCount: 1,
+    bytes: 512,
+    sha256: 'deadbeef',
+  });
+});
+
+describe('useRecitationSession', () => {
+  test('checks status read-only on mount and never auto-downloads reference pack', async () => {
+    const hook = await renderHook(() => useRecitationSession());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(mockGetStatus).toHaveBeenCalledTimes(1);
+    expect(mockGetReferenceInfo).toHaveBeenCalledTimes(1);
+    expect(mockFetchReferencePack).not.toHaveBeenCalled();
+    expect(hook.result.current.modelReady).toBe(true);
+    expect(hook.result.current.referenceDownloaded).toBe(true);
+    await hook.unmount();
+    expect(mockRemove).toHaveBeenCalledTimes(4);
+  });
+
+  test('tracks active take chunks, ignores stale takeId, and analyzes/saves completed take', async () => {
+    const hook = await renderHook(() => useRecitationSession());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await hook.result.current.handleStartMic(2000);
+    });
+    expect(mockStartListening).toHaveBeenCalledWith({ endOnSilenceMs: 2000 });
+    expect(hook.result.current.isListening).toBe(true);
+    expect(hook.result.current.activeTakeId).toBe(7);
+
+    // Stale chunk from another take must be ignored.
+    await act(async () => {
+      chunkListener?.({
+        takeId: 99,
+        speech: true,
+        settledCount: 99,
+        tentativeTokens: [],
+        text: 'stale',
+      });
+    });
+    expect(hook.result.current.settledCount).toBe(0);
+    expect(hook.result.current.speechActive).toBe(false);
+
+    // Matching chunk updates live state.
+    await act(async () => {
+      chunkListener?.({
+        takeId: 7,
+        speech: true,
+        settledCount: 5,
+        tentativeTokens: [{ id: 2 }],
+        text: 'live',
+      });
+    });
+    expect(hook.result.current.settledCount).toBe(5);
+    expect(hook.result.current.tentativeCount).toBe(1);
+    expect(hook.result.current.speechActive).toBe(true);
+
+    // Take completes cleanly.
+    await act(async () => {
+      completedListener?.({
+        takeId: 7,
+        reason: 'SILENCE',
+        finalText: 'live',
+        settledCount: 8,
+        durationMs: 2100,
+      });
+    });
+    expect(hook.result.current.isListening).toBe(false);
+    expect(hook.result.current.lastCompletedTakeId).toBe(7);
+
+    await act(async () => {
+      await hook.result.current.handleAnalyzeTake(112, 1);
+    });
+    expect(mockAnalyzeWholeTake).toHaveBeenCalledWith({
+      surah: 112,
+      ayah: 1,
+      takeId: 7,
+      saveToLog: true,
+    });
+    expect(hook.result.current.analysisResult?.recordId).toBe('rec-abc');
+    expect(hook.result.current.analysisResult?.takeKey).toBe('sess-1:7');
+
+    await act(async () => {
+      await hook.result.current.handleSaveCopy();
+    });
+    expect(mockSaveWholeTakeResultsToDownloads).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.lastSaveResult?.relativePath).toBe(
+      'Download/TamilQuranExperiments/test.jsonl',
+    );
+  });
+
+  test('never surfaces cancellation as an error and cancels active listening on unmount', async () => {
+    const hook = await renderHook(() => useRecitationSession());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await hook.result.current.handleStartMic();
+    });
+    await act(async () => {
+      completedListener?.({
+        takeId: 7,
+        reason: 'CANCELLED',
+        finalText: '',
+        settledCount: 0,
+        durationMs: 400,
+      });
+    });
+    expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.lastCompletedTake).toBeNull();
+
+    // Start again and unmount while listening.
+    await act(async () => {
+      await hook.result.current.handleStartMic();
+    });
+    await hook.unmount();
+    expect(mockCancelListening).toHaveBeenCalledTimes(1);
+  });
+
+  test('records typed error from onEngineError without crashing', async () => {
+    const hook = await renderHook(() => useRecitationSession());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      stateListener?.({
+        state: 'error',
+        modelReady: false,
+        isListening: false,
+      });
+      errorListener?.({
+        code: 'mic_denied',
+        message: 'Permission denied',
+      });
+    });
+    expect(hook.result.current.error).toEqual({
+      code: 'mic_denied',
+      message: 'Permission denied',
+    });
+  });
+});
