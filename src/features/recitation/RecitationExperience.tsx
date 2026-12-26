@@ -62,7 +62,7 @@ export function RecitationExperience({
   const theme = useAppTheme();
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { arabicFontSize, tamilFontSize } = usePreferences();
+  const { arabicFontSize, tamilFontSize, setArabicFontSize } = usePreferences();
 
   const routeKey = `${surahId}:${initialAyahNumber ?? 'none'}`;
   const [overrideSelection, setOverrideSelection] = useState<{
@@ -1001,6 +1001,8 @@ export function RecitationExperience({
       <RecitationSettingsSheet
         visible={settingsOpen}
         settings={settings}
+        arabicFontSize={arabicFontSize}
+        onArabicFontSizeChange={setArabicFontSize}
         mode={mode}
         devEngineAvailable={micAvailable}
         modelReady={session.modelReady}

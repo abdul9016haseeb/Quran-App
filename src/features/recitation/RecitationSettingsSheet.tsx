@@ -15,11 +15,17 @@ import { Card } from '../../components/ui/Card';
 import { IconButton } from '../../components/ui/IconButton';
 import { PrimaryButton } from '../../components/ui/PrimaryButton';
 import { SampleBadge } from '../../components/ui/SampleBadge';
+import {
+  ARABIC_FONT_SIZE_MAX,
+  ARABIC_FONT_SIZE_MIN,
+} from '../../services/storage/preferenceSchema';
 import type { RecitationMode, RecitationSettings } from './recitationLogic';
 
 interface RecitationSettingsSheetProps {
   visible: boolean;
   settings: RecitationSettings;
+  arabicFontSize: number;
+  onArabicFontSizeChange: (size: number) => void;
   mode?: RecitationMode;
   devEngineAvailable: boolean;
   modelReady: boolean;
@@ -37,6 +43,8 @@ interface RecitationSettingsSheetProps {
 export function RecitationSettingsSheet({
   visible,
   settings,
+  arabicFontSize,
+  onArabicFontSizeChange,
   mode = 'mic',
   devEngineAvailable,
   modelReady,
@@ -209,6 +217,55 @@ export function RecitationSettingsSheet({
                 value={settings.showTamilTranslation}
                 onValueChange={(v) => update('showTamilTranslation', v)}
               />
+
+              <View
+                style={[
+                  styles.divider,
+                  { backgroundColor: theme.colors.divider },
+                ]}
+              />
+
+              <View style={styles.fontSizeRow}>
+                <View style={{ flex: 1, marginRight: theme.spacing.md }}>
+                  <AppText variant="bodySmall" color={theme.colors.text}>
+                    அரபு எழுத்து அளவு
+                  </AppText>
+                  <AppText
+                    variant="caption"
+                    color={theme.colors.textMuted}
+                    style={{ marginTop: 2 }}
+                  >
+                    முஸ்ஹஃப் மற்றும் வாசிப்புப் பக்கத்தில் சேமிக்கப்படும்.
+                  </AppText>
+                </View>
+
+                <View style={styles.stepper}>
+                  <IconButton
+                    name="remove"
+                    label="அரபு எழுத்து அளவைக் குறை"
+                    variant="soft"
+                    size={18}
+                    disabled={arabicFontSize <= ARABIC_FONT_SIZE_MIN}
+                    onPress={() => onArabicFontSizeChange(arabicFontSize - 2)}
+                  />
+                  <AppText
+                    testID="recitation-arabic-font-size"
+                    variant="bodySmall"
+                    color={theme.colors.text}
+                    style={styles.sizeValue}
+                  >
+                    {arabicFontSize}px
+                  </AppText>
+                  <IconButton
+                    name="add"
+                    label="அரபு எழுத்து அளவை அதிகரி"
+                    variant="soft"
+                    size={18}
+                    disabled={arabicFontSize >= ARABIC_FONT_SIZE_MAX}
+                    onPress={() => onArabicFontSizeChange(arabicFontSize + 2)}
+                  />
+                </View>
+              </View>
             </Card>
 
             {devEngineAvailable ? (
@@ -401,6 +458,22 @@ const styles = StyleSheet.create({
   divider: {
     height: StyleSheet.hairlineWidth,
     marginVertical: 8,
+  },
+  fontSizeRow: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+  stepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sizeValue: {
+    minWidth: 44,
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
   },
   engineHeader: {
     flexDirection: 'row',

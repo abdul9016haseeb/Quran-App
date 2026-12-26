@@ -192,7 +192,7 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
     expect(screen.getByText('கடந்த பிழைகள்')).toBeOnTheScreen();
   });
 
-  test('disables Detect Tashkeel when Detect Mistakes is turned off', async () => {
+  test('disables Detect Tashkeel when Detect Mistakes is turned off and resizes Arabic font', async () => {
     setMockAyahRows([
       ayahRow(112, 1, 'قُلْ هُوَ ٱللَّهُ أَحَدٌ', 'test-tamil-112-1'),
     ]);
@@ -209,6 +209,17 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
 
     await fireEvent(detectMistakesSwitch, 'valueChange', false);
     expect(tashkeelSwitch).toBeDisabled();
+
+    const beforeSize = Number.parseInt(
+      String(screen.getByTestId('recitation-arabic-font-size').props.children),
+      10,
+    );
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'அரபு எழுத்து அளவை அதிகரி' }),
+    );
+    expect(
+      screen.getByTestId('recitation-arabic-font-size'),
+    ).toHaveTextContent(`${beforeSize + 2}px`);
   });
 
   test('opens Voice Search sheet honestly noting offline text search', async () => {
