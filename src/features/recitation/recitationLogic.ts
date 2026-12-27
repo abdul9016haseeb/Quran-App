@@ -62,7 +62,6 @@ export interface RecitationSettings {
   detectTashkeel: boolean;
   hideVersesOnStart: boolean;
   autoStopOnSilence: boolean;
-  showTamilTranslation: boolean;
 }
 
 export const DEFAULT_RECITATION_SETTINGS: RecitationSettings = {
@@ -70,7 +69,6 @@ export const DEFAULT_RECITATION_SETTINGS: RecitationSettings = {
   detectTashkeel: false,
   hideVersesOnStart: false,
   autoStopOnSilence: true,
-  showTamilTranslation: true,
 };
 
 export const DEMO_WORD_MIN_DURATION_MS = 600;

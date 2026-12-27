@@ -93,7 +93,7 @@ afterEach(() => {
 });
 
 describe('RecitationExperience (Tarteel-inspired UI)', () => {
-  test('renders Mushaf toolbar, ayah text, Tamil translation, and opens reader', async () => {
+  test('renders clean Mushaf without top surah banner card or Tamil toggle, and opens reader', async () => {
     setMockAyahRows([
       ayahRow(112, 1, 'قُلْ هُوَ ٱللَّهُ أَحَدٌ', 'test-tamil-112-1'),
       ayahRow(112, 2, 'ٱللَّهُ ٱلصَّمَدُ', 'test-tamil-112-2'),
@@ -103,7 +103,9 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
 
     expect(screen.getByText('அத் 112 · வசனம் 2')).toBeOnTheScreen();
     expect(screen.getByText('ٱلصَّمَدُ')).toBeOnTheScreen();
-    expect(screen.getByText('test-tamil-112-2')).toBeOnTheScreen();
+    // Top bordered surah banner card and inline Tamil translation are removed.
+    expect(screen.queryByText(/سُورَةُ/u)).toBeNull();
+    expect(screen.queryByText('test-tamil-112-2')).toBeNull();
     expect(
       screen.getByText('மைக் (R&D) தயார் · ஓதத் தொடங்கு'),
     ).toBeOnTheScreen();
@@ -293,7 +295,7 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
     );
 
     expect(screen.getByText('அத் 2 · வசனம் 255')).toBeOnTheScreen();
-    expect(screen.getByText('test-2-255')).toBeOnTheScreen();
+    expect(screen.getByText('إِلَٰهَ')).toBeOnTheScreen();
   });
 
   test('lists all ayahs and selects any tapped ayah whether visible or hidden', async () => {
@@ -308,7 +310,7 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
     // Tapping a visible later ayah (past the old 6-ayah cap) selects it immediately.
     await fireEvent.press(screen.getByTestId('recitation-ayah-row-9'));
     expect(screen.getByText('அத் 100 · வசனம் 9')).toBeOnTheScreen();
-    expect(screen.getByText('test-100-9')).toBeOnTheScreen();
+    expect(screen.getByText('كلمة9')).toBeOnTheScreen();
 
     // Enable Hifz hide mode and tap a hidden ayah row → selects that hidden verse!
     await fireEvent.press(
@@ -316,5 +318,313 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
     );
     await fireEvent.press(screen.getByTestId('recitation-ayah-row-4'));
     expect(screen.getByText('அத் 100 · வசனம் 4')).toBeOnTheScreen();
+  });
+
+  test('persists recitation settings across unmount/remount and removes Tamil toggle', async () => {
+    setMockAyahRows([
+      ayahRow(112, 1, 'قُلْ هُوَ ٱللَّهُ أَحَدٌ', 'test-tamil-112-1'),
+    ]);
+
+    const first = await renderExperience(112, 1);
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'ஓதல் அமைப்புகள்' }),
+    );
+    expect(screen.getByText('சாதனத்தில் சேமிக்கப்படும்')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('தமிழ் விளக்கம் காட்டு')).toBeNull();
+
+    await fireEvent(
+      screen.getByLabelText('2 வினாடி மௌனத்தில் நிறுத்து'),
+      'valueChange',
+      false,
+    );
+    await fireEvent(
+      screen.getByLabelText('வசனங்களை மறைத்துத் தொடங்கு'),
+      'valueChange',
+      true,
+    );
+    await act(async () => {
+      first.unmount();
+    });
+
+    await renderExperience(112, 1);
+    // Hifz hide toggle immediately reflects persisted hideVersesOnStart=true!
+    expect(
+      await screen.findByRole('button', {
+        name: 'மறைக்கப்பட்ட வசனங்களைக் காட்டு',
+      }),
+    ).toBeOnTheScreen();
+
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'ஓதல் அமைப்புகள்' }),
+    );
+    const silenceSwitch = await screen.findByLabelText(
+      '2 வினாடி மௌனத்தில் நிறுத்து',
+    );
+    expect(silenceSwitch.props.accessibilityState?.checked).toBe(false);
+    expect(
+      screen.getByLabelText('வசனங்களை மறைத்துத் தொடங்கு').props
+        .accessibilityState?.checked,
+    ).toBe(true);
+  });
+
+  test('allows tapping another verse while mic is actively listening and cancels the old take', async () => {
+    const tajweedMock = jest.requireMock(
+      '../../../../modules/tajweed-engine/src',
+    ) as {
+      startListening: jest.Mock;
+      cancelListening: jest.Mock;
+    };
+    tajweedMock.cancelListening.mockClear();
+
+    setMockAyahRows([
+      ayahRow(100, 1, 'كلمة1', 't1'),
+      ayahRow(100, 2, 'كلمة2', 't2'),
+      ayahRow(100, 3, 'كلمة3', 't3'),
+    ]);
+
+    await renderExperience(100, 1);
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'மைக் பதிவைத் தொடங்கு' }),
+    );
+    expect(tajweedMock.startListening).toHaveBeenCalled();
+
+    // Tapping verse 3 while mic is listening cancels the take and switches immediately.
+    await fireEvent.press(screen.getByTestId('recitation-ayah-row-3'));
+    expect(tajweedMock.cancelListening).toHaveBeenCalled();
+    expect(screen.getByText('அத் 100 · வசனம் 3')).toBeOnTheScreen();
+  });
+
+  test('resumes mic reload from the verse where recitation stopped rather than the initial start ayah', async () => {
+    const listeners: {
+      chunk?: (event: unknown) => void;
+      completed?: (event: unknown) => void;
+    } = {};
+    const tajweedMock = jest.requireMock(
+      '../../../../modules/tajweed-engine/src',
+    ) as {
+      inspectReferenceAyah: jest.Mock;
+      startListening: jest.Mock;
+      addRecognitionChunkListener: (cb: (e: unknown) => void) => { remove: jest.Mock };
+      addTakeCompletedListener: (cb: (e: unknown) => void) => { remove: jest.Mock };
+    };
+    const origChunk = tajweedMock.addRecognitionChunkListener;
+    const origCompleted = tajweedMock.addTakeCompletedListener;
+    tajweedMock.addRecognitionChunkListener = (cb) => {
+      listeners.chunk = cb;
+      return { remove: jest.fn() };
+    };
+    tajweedMock.addTakeCompletedListener = (cb) => {
+      listeners.completed = cb;
+      return { remove: jest.fn() };
+    };
+    tajweedMock.startListening.mockClear();
+    tajweedMock.inspectReferenceAyah.mockImplementation(({ ayah }: { ayah: number }) =>
+      Promise.resolve({
+        surah: 99,
+        ayah,
+        words: [{ index: 0, units: [ayah * 10 + 1, ayah * 10 + 2] }],
+      }),
+    );
+
+    try {
+      setMockAyahRows([
+        ayahRow(99, 1, 'كلمة1', 't1'),
+        ayahRow(99, 2, 'كلمة2', 't2'),
+        ayahRow(99, 3, 'كلمة3', 't3'),
+      ]);
+
+      await renderExperience(99, 1);
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'மைக் பதிவைத் தொடங்கு' }),
+      );
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        // Complete ayahs 1 and 2 → active displayed ayah moves to 3.
+        listeners.chunk?.({
+          takeId: 1,
+          index: 0,
+          speech: true,
+          settledCount: 4,
+          tentativeTokens: [],
+          newlySettledTokens: [{ id: 11 }, { id: 12 }, { id: 21 }, { id: 22 }],
+          text: 'test',
+        });
+        listeners.completed?.({
+          takeId: 1,
+          reason: 'SILENCE',
+          settledCount: 4,
+          finalText: 'test',
+        });
+      });
+
+      expect(screen.getByText('அத் 99 · வசனம் 3 · 2 முடிந்தது')).toBeOnTheScreen();
+
+      // Reload/restart mic → must stay on ayah 3, NOT jump back to ayah 1!
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'மைக் பதிவைத் தொடங்கு' }),
+      );
+      expect(screen.getByText('அத் 99 · வசனம் 3')).toBeOnTheScreen();
+      expect(tajweedMock.startListening).toHaveBeenCalledTimes(2);
+    } finally {
+      tajweedMock.addRecognitionChunkListener = origChunk;
+      tajweedMock.addTakeCompletedListener = origCompleted;
+    }
+  });
+
+  test('auto-prepares model once on entry when unready, never auto-fetches reference pack, and hides ready buttons', async () => {
+    const tajweedMock = jest.requireMock(
+      '../../../../modules/tajweed-engine/src',
+    ) as {
+      getStatus: jest.Mock;
+      getReferenceInfo: jest.Mock;
+      prepareModel: jest.Mock;
+      fetchReferencePack: jest.Mock;
+    };
+    const origGetStatus = tajweedMock.getStatus.getMockImplementation();
+    const origGetRefInfo = tajweedMock.getReferenceInfo.getMockImplementation();
+    const origPrepare = tajweedMock.prepareModel.getMockImplementation();
+    tajweedMock.prepareModel.mockClear();
+    tajweedMock.fetchReferencePack.mockClear();
+
+    try {
+      tajweedMock.getStatus.mockResolvedValue({
+        state: 'notInitialized',
+        keyConfigured: true,
+        modelReady: false,
+        isListening: false,
+        referenceDownloaded: true,
+        referenceFetchInProgress: false,
+        activeTakeId: null,
+      });
+      tajweedMock.prepareModel.mockResolvedValue({
+        state: 'ready',
+        keyConfigured: true,
+        modelReady: true,
+        isListening: false,
+        referenceDownloaded: true,
+        referenceFetchInProgress: false,
+        activeTakeId: null,
+      });
+      setMockAyahRows([
+        ayahRow(112, 1, 'قُلْ هُوَ ٱللَّهُ أَحَدٌ', 't1'),
+      ]);
+
+      await renderExperience(112, 1);
+      expect(
+        await screen.findByText('மைக் (R&D) தயார் · ஓதத் தொடங்கு'),
+      ).toBeOnTheScreen();
+      expect(tajweedMock.prepareModel).toHaveBeenCalledTimes(1);
+      expect(tajweedMock.fetchReferencePack).not.toHaveBeenCalled();
+
+      // When both model and reference pack are ready, redundant ready buttons are hidden.
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'ஓதல் அமைப்புகள்' }),
+      );
+      expect(
+        screen.queryByRole('button', { name: 'மாதிரி தயாராக உள்ளது' }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: 'குறிப்புத் தொகுப்பு உள்ளது' }),
+      ).toBeNull();
+    } finally {
+      tajweedMock.getStatus.mockImplementation(
+        origGetStatus ??
+          (() =>
+            Promise.resolve({
+              state: 'ready',
+              keyConfigured: true,
+              modelReady: true,
+              isListening: false,
+              referenceDownloaded: true,
+              referenceFetchInProgress: false,
+              activeTakeId: null,
+            })),
+      );
+      tajweedMock.getReferenceInfo.mockImplementation(
+        origGetRefInfo ??
+          (() => Promise.resolve({ available: true, isDownloaded: true })),
+      );
+      if (origPrepare) {
+        tajweedMock.prepareModel.mockImplementation(origPrepare);
+      } else {
+        tajweedMock.prepareModel.mockReset();
+      }
+    }
+  });
+
+  test('does not loop on auto-prepare failure and keeps manual retry and reference download buttons visible when needed', async () => {
+    const tajweedMock = jest.requireMock(
+      '../../../../modules/tajweed-engine/src',
+    ) as {
+      getStatus: jest.Mock;
+      getReferenceInfo: jest.Mock;
+      prepareModel: jest.Mock;
+      fetchReferencePack: jest.Mock;
+    };
+    const origGetStatus = tajweedMock.getStatus.getMockImplementation();
+    const origGetRefInfo = tajweedMock.getReferenceInfo.getMockImplementation();
+    tajweedMock.prepareModel.mockClear();
+    tajweedMock.fetchReferencePack.mockClear();
+
+    try {
+      tajweedMock.getStatus.mockResolvedValue({
+        state: 'notInitialized',
+        keyConfigured: true,
+        modelReady: false,
+        isListening: false,
+        referenceDownloaded: false,
+        referenceFetchInProgress: false,
+        activeTakeId: null,
+      });
+      tajweedMock.getReferenceInfo.mockResolvedValue({
+        available: true,
+        isDownloaded: false,
+      });
+      tajweedMock.prepareModel.mockRejectedValue(new Error('offline'));
+      setMockAyahRows([
+        ayahRow(112, 1, 'قُلْ هُوَ ٱللَّهُ أَحَدٌ', 't1'),
+      ]);
+
+      await renderExperience(112, 1);
+      expect(
+        await screen.findByRole('button', {
+          name: 'மாதிரியை மீண்டும் தயார் செய்',
+        }),
+      ).toBeOnTheScreen();
+      expect(tajweedMock.prepareModel).toHaveBeenCalledTimes(1);
+      expect(tajweedMock.fetchReferencePack).not.toHaveBeenCalled();
+
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'ஓதல் அமைப்புகள்' }),
+      );
+      expect(
+        screen.getByRole('button', { name: 'மாதிரி தயார் செய்' }),
+      ).toBeOnTheScreen();
+      expect(
+        screen.getByRole('button', { name: 'குறிப்புத் தொகுப்பு பதிவிறக்கு' }),
+      ).toBeOnTheScreen();
+    } finally {
+      tajweedMock.getStatus.mockImplementation(
+        origGetStatus ??
+          (() =>
+            Promise.resolve({
+              state: 'ready',
+              keyConfigured: true,
+              modelReady: true,
+              isListening: false,
+              referenceDownloaded: true,
+              referenceFetchInProgress: false,
+              activeTakeId: null,
+            })),
+      );
+      tajweedMock.getReferenceInfo.mockImplementation(
+        origGetRefInfo ??
+          (() => Promise.resolve({ available: true, isDownloaded: true })),
+      );
+      tajweedMock.prepareModel.mockReset();
+    }
   });
 });

@@ -33,8 +33,6 @@ interface RecitationMushafViewProps {
   /** Set of ayahNumbers manually revealed in full while hideVerses is enabled. */
   revealedAyahNumbers: ReadonlySet<number>;
   arabicFontSize: number;
-  tamilFontSize: number;
-  showTamilTranslation: boolean;
   mistakes: readonly RecitationMistakeItem[];
   onSelectAyah: (index: number) => void;
   onPeekWord: () => void;
@@ -62,8 +60,6 @@ export function RecitationMushafView({
   peekedWordCount,
   revealedAyahNumbers,
   arabicFontSize,
-  tamilFontSize,
-  showTamilTranslation,
   mistakes,
   onSelectAyah,
   onPeekWord,
@@ -132,57 +128,12 @@ export function RecitationMushafView({
   const showBismillah = surah.id !== 1 && surah.id !== 9;
   const isPlaceholder = currentAyah?.isPlaceholder === true;
 
-  const listHeader = useMemo(
-    () => (
+  const listHeader = useMemo(() => {
+    if (!showBismillah && !isPlaceholder) {
+      return undefined;
+    }
+    return (
       <View style={{ marginBottom: theme.spacing.md }}>
-        <View
-          style={[
-            styles.surahBanner,
-            {
-              borderColor: theme.colors.gold,
-              backgroundColor: theme.colors.surface,
-              borderRadius: theme.radii.md,
-              paddingVertical: theme.spacing.sm,
-              paddingHorizontal: theme.spacing.lg,
-              marginBottom: showBismillah ? theme.spacing.md : 0,
-            },
-          ]}
-        >
-          <View
-            style={[
-              styles.bannerOrnament,
-              { backgroundColor: theme.colors.goldSoft },
-            ]}
-          />
-          <View style={styles.bannerTextWrap}>
-            <AppText
-              variant="arabicSmall"
-              color={theme.colors.text}
-              align="center"
-              style={{
-                fontFamily: theme.fonts.arabicBold,
-                fontSize: theme.fontSize.title,
-                lineHeight: theme.lineHeight.title,
-              }}
-            >
-              {`سُورَةُ ${surah.nameArabic}`}
-            </AppText>
-            <AppText
-              variant="label"
-              color={theme.colors.textMuted}
-              align="center"
-            >
-              {surah.nameTamil}
-            </AppText>
-          </View>
-          <View
-            style={[
-              styles.bannerOrnament,
-              { backgroundColor: theme.colors.goldSoft },
-            ]}
-          />
-        </View>
-
         {showBismillah ? (
           <AppText
             variant="arabic"
@@ -198,14 +149,18 @@ export function RecitationMushafView({
         ) : null}
 
         {isPlaceholder ? (
-          <View style={{ marginTop: theme.spacing.sm, alignSelf: 'flex-start' }}>
+          <View
+            style={{
+              marginTop: showBismillah ? theme.spacing.sm : 0,
+              alignSelf: 'flex-start',
+            }}
+          >
             <SampleBadge />
           </View>
         ) : null}
       </View>
-    ),
-    [arabicFontSize, isPlaceholder, showBismillah, surah.nameArabic, surah.nameTamil, theme],
-  );
+    );
+  }, [arabicFontSize, isPlaceholder, showBismillah, theme]);
 
   const renderItem = useCallback(
     ({ item: ayah, index: absoluteIndex }: ListRenderItemInfo<Ayah>) => {
@@ -240,7 +195,9 @@ export function RecitationMushafView({
           style={[
             styles.cardSlice,
             {
-              backgroundColor: theme.colors.surface,
+              backgroundColor: isCurrent
+                ? theme.colors.surfaceMuted
+                : theme.colors.surface,
               borderColor: theme.colors.border,
               borderTopWidth: isFirst ? 1 : 0,
               borderBottomWidth: isLast ? 1 : 0,
@@ -248,7 +205,7 @@ export function RecitationMushafView({
               borderTopRightRadius: isFirst ? theme.radii.xl : 0,
               borderBottomLeftRadius: isLast ? theme.radii.xl : 0,
               borderBottomRightRadius: isLast ? theme.radii.xl : 0,
-              paddingHorizontal: theme.spacing.md,
+              overflow: 'hidden',
             },
           ]}
         >
@@ -272,13 +229,11 @@ export function RecitationMushafView({
                 borderBottomColor: theme.colors.divider,
                 borderBottomWidth: isLast ? 0 : StyleSheet.hairlineWidth,
                 paddingVertical: theme.spacing.md,
-                paddingHorizontal: theme.spacing.sm,
-                backgroundColor: isCurrent
-                  ? theme.colors.surfaceMuted
-                  : pressed
+                paddingHorizontal: theme.spacing.md + theme.spacing.sm,
+                backgroundColor:
+                  !isCurrent && pressed
                     ? theme.colors.primarySoft
                     : 'transparent',
-                borderRadius: isCurrent || pressed ? theme.radii.md : 0,
               },
             ]}
           >
@@ -404,10 +359,10 @@ export function RecitationMushafView({
                           : `வசனம் ${ayah.ayahNumber} சொல் ${wordIdx + 1}`
                     }
                     onPress={() => {
-                      if (wordMistake && onMistakePress) {
-                        onMistakePress(wordMistake);
-                      } else if (!isCurrent) {
+                      if (!isCurrent) {
                         onSelectAyah(absoluteIndex);
+                      } else if (wordMistake && onMistakePress) {
+                        onMistakePress(wordMistake);
                       }
                     }}
                     style={[
@@ -499,41 +454,14 @@ export function RecitationMushafView({
               </Pressable>
             </View>
 
-            {isCurrent && showTamilTranslation ? (
-              <View
-                style={[
-                  styles.inlineTranslation,
-                  {
-                    borderTopColor: theme.colors.divider,
-                    marginTop: theme.spacing.sm,
-                    paddingTop: theme.spacing.sm,
-                  },
-                ]}
+            {isCurrent && ayah.isPlaceholder ? (
+              <AppText
+                variant="caption"
+                color={theme.colors.goldText}
+                style={{ marginTop: theme.spacing.sm }}
               >
-                <AppText variant="label" color={theme.colors.textMuted}>
-                  தமிழ் விளக்கம் · வசனம் {ayah.ayahNumber}
-                </AppText>
-                <AppText
-                  variant="readerTamil"
-                  color={theme.colors.textSecondary}
-                  style={{
-                    marginTop: theme.spacing.xs,
-                    fontSize: tamilFontSize,
-                    lineHeight: tamilFontSize * 1.72,
-                  }}
-                >
-                  {ayah.tamil}
-                </AppText>
-                {ayah.isPlaceholder ? (
-                  <AppText
-                    variant="caption"
-                    color={theme.colors.goldText}
-                    style={{ marginTop: theme.spacing.sm }}
-                  >
-                    இந்த உரை பாட வடிவமைப்புக்கான மாதிரி; குர்ஆன் வசனம் அல்ல.
-                  </AppText>
-                ) : null}
-              </View>
+                இந்த உரை பாட வடிவமைப்புக்கான மாதிரி; குர்ஆன் வசனம் அல்ல.
+              </AppText>
             ) : null}
           </Pressable>
         </View>
@@ -563,8 +491,6 @@ export function RecitationMushafView({
       phase,
       revealedAyahNumbers,
       safeIndex,
-      showTamilTranslation,
-      tamilFontSize,
       theme,
     ],
   );
@@ -597,21 +523,6 @@ export function RecitationMushafView({
 }
 
 const styles = StyleSheet.create({
-  surahBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderWidth: 1,
-  },
-  bannerOrnament: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-  },
-  bannerTextWrap: {
-    flex: 1,
-    paddingHorizontal: 8,
-  },
   cardSlice: {
     borderLeftWidth: 1,
     borderRightWidth: 1,
@@ -647,8 +558,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginHorizontal: 2,
-  },
-  inlineTranslation: {
-    borderTopWidth: StyleSheet.hairlineWidth,
   },
 });

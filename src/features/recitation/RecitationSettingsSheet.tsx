@@ -122,7 +122,7 @@ export function RecitationSettingsSheet({
             <View style={{ flex: 1 }}>
               <AppText variant="heading">ஓதல் அமைப்புகள்</AppText>
               <AppText variant="caption" color={theme.colors.textMuted}>
-                இந்த அமர்வுக்கு மட்டும் (தற்காலிகம்)
+                சாதனத்தில் சேமிக்கப்படும்
               </AppText>
             </View>
             <IconButton
@@ -211,20 +211,6 @@ export function RecitationSettingsSheet({
                 ]}
               />
 
-              <ToggleRow
-                label="தமிழ் விளக்கம் காட்டு"
-                description="முஸ்ஹஃப் பகுதிக்குக் கீழே தமிழ் பொருளைக் காட்டும்."
-                value={settings.showTamilTranslation}
-                onValueChange={(v) => update('showTamilTranslation', v)}
-              />
-
-              <View
-                style={[
-                  styles.divider,
-                  { backgroundColor: theme.colors.divider },
-                ]}
-              />
-
               <View style={styles.fontSizeRow}>
                 <View style={{ flex: 1, marginRight: theme.spacing.md }}>
                   <AppText variant="bodySmall" color={theme.colors.text}>
@@ -290,43 +276,52 @@ export function RecitationSettingsSheet({
                   color={theme.colors.textSecondary}
                   style={{ marginTop: theme.spacing.xs }}
                 >
-                  மாதிரி: {modelReady ? 'தயார்' : 'தயாராகவில்லை'} · குறிப்புத்
-                  தொகுப்பு: {referenceDownloaded ? 'உள்ளது' : 'இல்லை'}
+                  மாதிரி:{' '}
+                  {preparingModel
+                    ? 'தயாராகிறது…'
+                    : modelReady
+                      ? 'தயார்'
+                      : 'தயாராகவில்லை'}{' '}
+                  · குறிப்புத் தொகுப்பு:{' '}
+                  {fetchingReference
+                    ? 'பதிவிறக்குகிறது…'
+                    : referenceDownloaded
+                      ? 'உள்ளது'
+                      : 'இல்லை'}
                 </AppText>
 
-                <View style={{ gap: theme.spacing.sm, marginTop: theme.spacing.md }}>
-                  {onPrepareModel ? (
-                    <PrimaryButton
-                      label={
-                        preparingModel
-                          ? 'தயாராகிறது…'
-                          : modelReady
-                            ? 'மாதிரி தயாராக உள்ளது'
+                {(!modelReady && onPrepareModel) ||
+                (!referenceDownloaded && onFetchReferencePack) ? (
+                  <View style={{ gap: theme.spacing.sm, marginTop: theme.spacing.md }}>
+                    {!modelReady && onPrepareModel ? (
+                      <PrimaryButton
+                        label={
+                          preparingModel
+                            ? 'தயாராகிறது…'
                             : 'மாதிரி தயார் செய்'
-                      }
-                      icon="cube-outline"
-                      variant={modelReady ? 'soft' : 'solid'}
-                      disabled={preparingModel || isListening}
-                      onPress={onPrepareModel}
-                    />
-                  ) : null}
+                        }
+                        icon="cube-outline"
+                        variant="solid"
+                        disabled={preparingModel || isListening}
+                        onPress={onPrepareModel}
+                      />
+                    ) : null}
 
-                  {onFetchReferencePack ? (
-                    <PrimaryButton
-                      label={
-                        fetchingReference
-                          ? 'பதிவிறக்குகிறது…'
-                          : referenceDownloaded
-                            ? 'குறிப்புத் தொகுப்பு உள்ளது'
+                    {!referenceDownloaded && onFetchReferencePack ? (
+                      <PrimaryButton
+                        label={
+                          fetchingReference
+                            ? 'பதிவிறக்குகிறது…'
                             : 'குறிப்புத் தொகுப்பு பதிவிறக்கு'
-                      }
-                      icon="cloud-download-outline"
-                      variant="soft"
-                      disabled={fetchingReference || isListening}
-                      onPress={onFetchReferencePack}
-                    />
-                  ) : null}
-                </View>
+                        }
+                        icon="cloud-download-outline"
+                        variant="soft"
+                        disabled={fetchingReference || isListening}
+                        onPress={onFetchReferencePack}
+                      />
+                    ) : null}
+                  </View>
+                ) : null}
 
                 <AppText
                   variant="caption"
@@ -406,7 +401,7 @@ function ToggleRow({
       </View>
       <Switch
         accessibilityLabel={label}
-        accessibilityState={{ disabled }}
+        accessibilityState={{ checked: value, disabled }}
         value={value}
         disabled={disabled}
         onValueChange={onValueChange}

@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import {
@@ -25,7 +25,6 @@ import { RecitationDock } from './RecitationDock';
 import {
   buildDemoMistakePreview,
   decoderHypothesisToMistakeCards,
-  DEFAULT_RECITATION_SETTINGS,
   demoWordDurationMs,
   formatSessionTimestamp,
   matchContinuousAyahStream,
@@ -35,7 +34,6 @@ import {
   type RecitationMode,
   type RecitationPhase,
   type RecitationSessionRecord,
-  type RecitationSettings,
   type ReferenceWordUnits,
 } from './recitationLogic';
 import { RecitationMushafView } from './RecitationMushafView';
@@ -62,7 +60,12 @@ export function RecitationExperience({
   const theme = useAppTheme();
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { arabicFontSize, tamilFontSize, setArabicFontSize } = usePreferences();
+  const {
+    arabicFontSize,
+    setArabicFontSize,
+    recitationSettings: settings,
+    setRecitationSettings: setSettings,
+  } = usePreferences();
 
   const routeKey = `${surahId}:${initialAyahNumber ?? 'none'}`;
   const [overrideSelection, setOverrideSelection] = useState<{
@@ -111,12 +114,7 @@ export function RecitationExperience({
   const [mode, setMode] = useState<RecitationMode>(
     isDevMicCaptureAvailable ? 'mic' : 'demo',
   );
-  const [settings, setSettings] = useState<RecitationSettings>(
-    DEFAULT_RECITATION_SETTINGS,
-  );
-  const [hideVerses, setHideVerses] = useState(
-    DEFAULT_RECITATION_SETTINGS.hideVersesOnStart,
-  );
+  const [hideVerses, setHideVerses] = useState(settings.hideVersesOnStart);
   const [peekedWordCount, setPeekedWordCount] = useState(0);
   const [revealedAyahNumbers, setRevealedAyahNumbers] = useState<Set<number>>(
     () => new Set(),
@@ -137,6 +135,49 @@ export function RecitationExperience({
 
   const session = useRecitationSession();
   const micAvailable = isDevMicCaptureAvailable && session.available;
+  const autoPrepareAttemptedRef = useRef(false);
+  const {
+    engineStatus: sessionEngineStatus,
+    handlePrepareModel: sessionPrepareModel,
+    isListening: sessionIsListening,
+    modelReady: sessionModelReady,
+    preparingModel: sessionPreparingModel,
+    referenceDownloaded: sessionReferenceDownloaded,
+    loadReferenceRange,
+  } = session;
+
+  const isModelPreparing =
+    sessionPreparingModel ||
+    sessionEngineStatus?.state === 'initializing' ||
+    sessionEngineStatus?.state === 'downloading';
+
+  // Lazily auto-prepare the on-device model ONCE per entry into Recitation mode
+  // (never at app startup, never looping on failure, and never auto-fetching the
+  // reference pack which remains explicit user consent).
+  useEffect(() => {
+    if (
+      mode !== 'mic' ||
+      !micAvailable ||
+      sessionEngineStatus == null ||
+      !sessionEngineStatus.keyConfigured ||
+      sessionModelReady ||
+      isModelPreparing ||
+      sessionIsListening ||
+      autoPrepareAttemptedRef.current
+    ) {
+      return;
+    }
+    autoPrepareAttemptedRef.current = true;
+    void sessionPrepareModel();
+  }, [
+    isModelPreparing,
+    micAvailable,
+    mode,
+    sessionEngineStatus,
+    sessionIsListening,
+    sessionModelReady,
+    sessionPrepareModel,
+  ]);
 
   const ayah = ayahs[safeAyahIndex];
   const words = useMemo(
@@ -241,12 +282,6 @@ export function RecitationExperience({
     refWindowState?.anchorKey === anchorKey
       ? refWindowState.loadedEndIndex
       : -1;
-
-  const {
-    loadReferenceRange,
-    modelReady: sessionModelReady,
-    referenceDownloaded: sessionReferenceDownloaded,
-  } = session;
 
   // Initial window load for the anchored ayah (up to REFERENCE_BATCH_SIZE ayahs).
   useEffect(() => {
@@ -464,8 +499,12 @@ export function RecitationExperience({
 
   const selectAyahIndex = useCallback(
     (nextIndex: number) => {
-      if (nextIndex < 0 || nextIndex >= ayahs.length || session.isListening) {
+      if (nextIndex < 0 || nextIndex >= ayahs.length) {
         return;
+      }
+      // Allow touch-to-switch even while listening or mid-demo (cleanly cancels old take).
+      if (session.isListening) {
+        void session.handleCancelMic();
       }
       session.clearTakeState();
       setUserAyahChoice({ routeKey, index: nextIndex });
@@ -497,14 +536,22 @@ export function RecitationExperience({
     if (mode === 'mic') {
       if (session.isListening) {
         void session.handleStopMic();
+      } else if (isModelPreparing) {
+        return;
       } else if (session.modelReady) {
+        // Resume from the verse where recitation actually stopped (`displayedAyahIndex`),
+        // not the earlier starting anchor (`safeAyahIndex`).
+        const resumeIndex = displayedAyahIndex;
         setMistakes([]);
-        setTakeAnchorAyahIndex(safeAyahIndex);
+        setUserAyahChoice({ routeKey, index: resumeIndex });
+        setTakeAnchorAyahIndex(resumeIndex);
         void session.handleStartMic(
           settings.autoStopOnSilence ? 2000 : undefined,
         );
-      } else {
+      } else if (sessionEngineStatus?.keyConfigured === false) {
         setSettingsOpen(true);
+      } else {
+        void session.handlePrepareModel();
       }
       return;
     }
@@ -521,7 +568,7 @@ export function RecitationExperience({
     setDemoElapsedSec(0);
     setMistakes([]);
     setDemoPhase(words.length === 0 ? 'completed' : 'listening');
-  }, [demoPhase, mode, safeAyahIndex, session, settings.autoStopOnSilence, words.length]);
+  }, [demoPhase, displayedAyahIndex, isModelPreparing, mode, routeKey, session, sessionEngineStatus?.keyConfigured, settings.autoStopOnSilence, words.length]);
 
   const handleCancel = useCallback(() => {
     if (mode === 'mic') {
@@ -624,6 +671,21 @@ export function RecitationExperience({
     );
   }
 
+  const downloadPercent =
+    sessionEngineStatus?.state === 'downloading' &&
+    sessionEngineStatus.progressTotalBytes != null &&
+    sessionEngineStatus.progressTotalBytes > 0 &&
+    sessionEngineStatus.progressDoneBytes != null
+      ? Math.min(
+          100,
+          Math.round(
+            (sessionEngineStatus.progressDoneBytes /
+              sessionEngineStatus.progressTotalBytes) *
+              100,
+          ),
+        )
+      : null;
+
   const statusText =
     mode === 'mic'
       ? session.analyzing
@@ -632,13 +694,19 @@ export function RecitationExperience({
           ? session.speechActive
             ? `குரல் உணரப்படுகிறது · ${session.settledCount} அலகுகள்`
             : `கேட்கிறது… · ${session.settledCount} அலகுகள்`
-          : session.error
-            ? `பிழை (${session.error.code}): ${session.error.message}`
-            : !session.modelReady
-              ? 'மைக் இயக்க ⚙ அமைப்பில் மாதிரியைத் தயார் செய்க'
-              : session.lastCompletedTake
-                ? `பதிவு முடிந்தது (takeId=${session.lastCompletedTake.takeId}) · பகுப்பாய்வுக்குத் தயார்`
-                : 'மைக் (R&D) தயார் · ஓதத் தொடங்கு'
+          : isModelPreparing
+            ? downloadPercent != null
+              ? `மாதிரி பதிவிறக்குகிறது… (${downloadPercent}%)`
+              : 'மாதிரி தயாராகிறது…'
+            : session.error
+              ? `பிழை (${session.error.code}): ${session.error.message}`
+              : sessionEngineStatus?.keyConfigured === false
+                ? 'QURANLAB_KEY கட்டமைக்கப்படவில்லை'
+                : !session.modelReady
+                  ? 'மாதிரி தயாராகவில்லை · மீண்டும் முயற்சிக்க மைக்கைத் தொடவும்'
+                  : session.lastCompletedTake
+                    ? `பதிவு முடிந்தது (takeId=${session.lastCompletedTake.takeId}) · பகுப்பாய்வுக்குத் தயார்`
+                    : 'மைக் (R&D) தயார் · ஓதத் தொடங்கு'
       : demoPhase === 'idle'
         ? 'மாதிரி முன்னோட்டம்: தொடங்க மைக்கைத் தொடவும்'
         : demoPhase === 'listening'
@@ -651,9 +719,13 @@ export function RecitationExperience({
     mode === 'mic'
       ? session.isListening
         ? 'பதிவை நிறுத்து'
-        : session.modelReady
-          ? 'மைக் பதிவைத் தொடங்கு'
-          : 'மாதிரி அமைப்புகளைத் திற'
+        : isModelPreparing
+          ? 'மாதிரி தயாராகிறது…'
+          : session.modelReady
+            ? 'மைக் பதிவைத் தொடங்கு'
+            : sessionEngineStatus?.keyConfigured === false
+              ? 'மாதிரி அமைப்புகளைத் திற'
+              : 'மாதிரியை மீண்டும் தயார் செய்'
       : demoPhase === 'listening'
         ? 'இடைநிறுத்து'
         : demoPhase === 'paused'
@@ -773,8 +845,6 @@ export function RecitationExperience({
           peekedWordCount={peekedWordCount}
           revealedAyahNumbers={revealedAyahNumbers}
           arabicFontSize={arabicFontSize}
-          tamilFontSize={tamilFontSize}
-          showTamilTranslation={settings.showTamilTranslation}
           mistakes={mistakes}
           onSelectAyah={selectAyahIndex}
           onPeekWord={handlePeekWord}
@@ -1017,7 +1087,10 @@ export function RecitationExperience({
         hideVerses={hideVerses}
         statusText={statusText}
         micLabel={micLabel}
-        micDisabled={mode === 'mic' && session.referenceFetchInProgress}
+        micDisabled={
+          mode === 'mic' &&
+          (session.referenceFetchInProgress || isModelPreparing)
+        }
         canPeek={displayedWords.length > 0 && (!hideVerses || peekedWordCount < displayedWords.length)}
         canRevealAyah={hideVerses && !revealedAyahNumbers.has(displayedAyah?.ayahNumber ?? ayah.ayahNumber)}
         canCancel={effectivePhase === 'listening'}
@@ -1071,7 +1144,7 @@ export function RecitationExperience({
         devEngineAvailable={micAvailable}
         modelReady={session.modelReady}
         referenceDownloaded={session.referenceDownloaded}
-        preparingModel={session.preparingModel}
+        preparingModel={isModelPreparing}
         fetchingReference={session.fetchingReference}
         isListening={session.isListening}
         onClose={() => setSettingsOpen(false)}
