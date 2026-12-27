@@ -69,11 +69,15 @@ function ayahRow(
   };
 }
 
+// Cold-start mount of FlatList + PreferencesProvider + async engine hooks on
+// parallel 2-vCPU CI runners can exceed Jest's default 5s limit on test 1.
+jest.setTimeout(15_000);
+
 async function renderExperience(
   surahId: number,
   initialAyahNumber?: number,
 ) {
-  return render(
+  const result = await render(
     <PreferencesProvider>
       <RecitationExperience
         surahId={surahId}
@@ -81,6 +85,10 @@ async function renderExperience(
       />
     </PreferencesProvider>,
   );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  return result;
 }
 
 beforeEach(() => {
