@@ -27,6 +27,21 @@ export const ARABIC_FONT_SIZE_KEY = 'arabic_font_size';
 export const TAMIL_FONT_SIZE_KEY = 'tamil_font_size';
 export const READING_MODE_KEY = 'reading_mode';
 export const RECITER_ID_KEY = 'reciter_id';
+export const RECITATION_SETTINGS_KEY = 'recitation_settings';
+
+export interface StoredRecitationSettings {
+  detectMistakes: boolean;
+  detectTashkeel: boolean;
+  hideVersesOnStart: boolean;
+  autoStopOnSilence: boolean;
+}
+
+export const DEFAULT_STORED_RECITATION_SETTINGS: StoredRecitationSettings = {
+  detectMistakes: true,
+  detectTashkeel: false,
+  hideVersesOnStart: false,
+  autoStopOnSilence: true,
+};
 
 const THEME_PREFERENCES: readonly ThemePreference[] = [
   'system',
@@ -46,6 +61,7 @@ export interface StoredPreferences {
    * validate it against the reciter catalogue with `resolveReciterId`.
    */
   reciterId: string | null;
+  recitationSettings: StoredRecitationSettings;
 }
 
 export interface ReciterCatalogueEntry {
@@ -89,6 +105,45 @@ export function parseReadingMode(raw: string | undefined): ReadingMode {
 
 export function parseReciterId(raw: string | undefined): string | null {
   return typeof raw === 'string' && raw.trim() !== '' ? raw : null;
+}
+
+export function parseRecitationSettings(
+  raw: string | undefined,
+): StoredRecitationSettings {
+  if (raw == null || raw.trim() === '') {
+    return { ...DEFAULT_STORED_RECITATION_SETTINGS };
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null) {
+      return { ...DEFAULT_STORED_RECITATION_SETTINGS };
+    }
+    const obj = parsed as Record<string, unknown>;
+    const detectMistakes =
+      typeof obj.detectMistakes === 'boolean'
+        ? obj.detectMistakes
+        : DEFAULT_STORED_RECITATION_SETTINGS.detectMistakes;
+    const detectTashkeel =
+      detectMistakes && typeof obj.detectTashkeel === 'boolean'
+        ? obj.detectTashkeel
+        : false;
+    const hideVersesOnStart =
+      typeof obj.hideVersesOnStart === 'boolean'
+        ? obj.hideVersesOnStart
+        : DEFAULT_STORED_RECITATION_SETTINGS.hideVersesOnStart;
+    const autoStopOnSilence =
+      typeof obj.autoStopOnSilence === 'boolean'
+        ? obj.autoStopOnSilence
+        : DEFAULT_STORED_RECITATION_SETTINGS.autoStopOnSilence;
+    return {
+      detectMistakes,
+      detectTashkeel,
+      hideVersesOnStart,
+      autoStopOnSilence,
+    };
+  } catch {
+    return { ...DEFAULT_STORED_RECITATION_SETTINGS };
+  }
 }
 
 export function clampFontSize(value: number, min: number, max: number): number {
@@ -141,5 +196,8 @@ export function parseStoredPreferences(
     ),
     readingMode: parseReadingMode(values.get(READING_MODE_KEY)),
     reciterId: parseReciterId(values.get(RECITER_ID_KEY)),
+    recitationSettings: parseRecitationSettings(
+      values.get(RECITATION_SETTINGS_KEY),
+    ),
   };
 }

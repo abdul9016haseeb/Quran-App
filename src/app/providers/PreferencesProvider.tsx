@@ -14,11 +14,13 @@ import {
   ARABIC_FONT_SIZE_MIN,
   DEFAULT_ARABIC_FONT_SIZE,
   DEFAULT_READING_MODE,
+  DEFAULT_STORED_RECITATION_SETTINGS,
   DEFAULT_TAMIL_FONT_SIZE,
   TAMIL_FONT_SIZE_MAX,
   TAMIL_FONT_SIZE_MIN,
   clampFontSize,
   resolveReciterId,
+  type StoredRecitationSettings,
   type ThemePreference,
 } from '../../services/storage/preferenceSchema';
 import {
@@ -26,6 +28,7 @@ import {
   loadStoredPreferences,
   saveStoredArabicFontSize,
   saveStoredReadingMode,
+  saveStoredRecitationSettings,
   saveStoredReciterId,
   saveStoredTamilFontSize,
   saveStoredThemePreference,
@@ -47,12 +50,14 @@ interface Preferences {
   tamilFontSize: number;
   readingMode: ReadingMode;
   reciterId: string;
+  recitationSettings: StoredRecitationSettings;
   bookmarks: Bookmark[];
   setThemePreference: (value: ThemePreference) => void;
   setArabicFontSize: (value: number) => void;
   setTamilFontSize: (value: number) => void;
   setReadingMode: (value: ReadingMode) => void;
   setReciterId: (value: string) => void;
+  setRecitationSettings: (value: StoredRecitationSettings) => void;
   isBookmarked: (surahId: number, ayahNumber: number) => boolean;
   toggleBookmark: (bookmark: Bookmark) => void;
   removeBookmark: (id: string) => void;
@@ -91,6 +96,8 @@ export function PreferencesProvider({
       DEFAULT_RECITER_ID,
     ),
   );
+  const [recitationSettings, setRecitationSettingsState] =
+    useState<StoredRecitationSettings>(storedPreferences.recitationSettings);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>(INITIAL_BOOKMARKS);
 
   const resolvedMode: ResolvedThemeMode =
@@ -130,6 +137,20 @@ export function PreferencesProvider({
     saveStoredReciterId(next);
   }, []);
 
+  const setRecitationSettings = useCallback(
+    (value: StoredRecitationSettings) => {
+      const normalized: StoredRecitationSettings = {
+        detectMistakes: value.detectMistakes,
+        detectTashkeel: value.detectMistakes && value.detectTashkeel,
+        hideVersesOnStart: value.hideVersesOnStart,
+        autoStopOnSilence: value.autoStopOnSilence,
+      };
+      setRecitationSettingsState(normalized);
+      saveStoredRecitationSettings(normalized);
+    },
+    [],
+  );
+
   const isBookmarked = useCallback(
     (surahId: number, ayahNumber: number) =>
       bookmarks.some(
@@ -158,6 +179,7 @@ export function PreferencesProvider({
     setTamilFontSizeState(DEFAULT_TAMIL_FONT_SIZE);
     setReadingModeState(DEFAULT_READING_MODE);
     setReciterIdState(DEFAULT_RECITER_ID);
+    setRecitationSettingsState({ ...DEFAULT_STORED_RECITATION_SETTINGS });
     setBookmarks(INITIAL_BOOKMARKS);
     clearStoredPreferences();
   }, []);
@@ -171,12 +193,14 @@ export function PreferencesProvider({
       tamilFontSize,
       readingMode,
       reciterId,
+      recitationSettings,
       bookmarks,
       setThemePreference,
       setArabicFontSize,
       setTamilFontSize,
       setReadingMode,
       setReciterId,
+      setRecitationSettings,
       isBookmarked,
       toggleBookmark,
       removeBookmark,
@@ -190,12 +214,14 @@ export function PreferencesProvider({
       tamilFontSize,
       readingMode,
       reciterId,
+      recitationSettings,
       bookmarks,
       setThemePreference,
       setArabicFontSize,
       setTamilFontSize,
       setReadingMode,
       setReciterId,
+      setRecitationSettings,
       isBookmarked,
       toggleBookmark,
       removeBookmark,

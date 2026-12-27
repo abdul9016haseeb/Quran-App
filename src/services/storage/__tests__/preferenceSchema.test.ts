@@ -4,14 +4,17 @@ import {
   ARABIC_FONT_SIZE_MIN,
   DEFAULT_ARABIC_FONT_SIZE,
   DEFAULT_READING_MODE,
+  DEFAULT_STORED_RECITATION_SETTINGS,
   DEFAULT_TAMIL_FONT_SIZE,
   READING_MODE_KEY,
+  RECITATION_SETTINGS_KEY,
   RECITER_ID_KEY,
   TAMIL_FONT_SIZE_KEY,
   THEME_PREFERENCE_KEY,
   clampFontSize,
   parseFontSize,
   parseReadingMode,
+  parseRecitationSettings,
   parseReciterId,
   parseStoredPreferences,
   parseThemePreference,
@@ -79,6 +82,7 @@ describe('preferenceSchema', () => {
       tamilFontSize: DEFAULT_TAMIL_FONT_SIZE,
       readingMode: DEFAULT_READING_MODE,
       reciterId: null,
+      recitationSettings: DEFAULT_STORED_RECITATION_SETTINGS,
     });
 
     const stored = new Map<string, string>([
@@ -87,6 +91,15 @@ describe('preferenceSchema', () => {
       [TAMIL_FONT_SIZE_KEY, '1'],
       [READING_MODE_KEY, 'tamil'],
       [RECITER_ID_KEY, 'husary'],
+      [
+        RECITATION_SETTINGS_KEY,
+        JSON.stringify({
+          detectMistakes: false,
+          detectTashkeel: true,
+          hideVersesOnStart: true,
+          autoStopOnSilence: false,
+        }),
+      ],
     ]);
 
     expect(parseStoredPreferences(stored)).toEqual({
@@ -95,6 +108,12 @@ describe('preferenceSchema', () => {
       tamilFontSize: 13,
       readingMode: 'tamil',
       reciterId: 'husary',
+      recitationSettings: {
+        detectMistakes: false,
+        detectTashkeel: false, // coerced off when detectMistakes is false
+        hideVersesOnStart: true,
+        autoStopOnSilence: false,
+      },
     });
 
     const corrupt = new Map<string, string>([
@@ -103,6 +122,7 @@ describe('preferenceSchema', () => {
       [TAMIL_FONT_SIZE_KEY, '42'],
       [READING_MODE_KEY, 'invalid'],
       [RECITER_ID_KEY, '  '],
+      [RECITATION_SETTINGS_KEY, '{not-json'],
     ]);
 
     expect(parseStoredPreferences(corrupt)).toEqual({
@@ -111,7 +131,12 @@ describe('preferenceSchema', () => {
       tamilFontSize: 26,
       readingMode: DEFAULT_READING_MODE,
       reciterId: null,
+      recitationSettings: DEFAULT_STORED_RECITATION_SETTINGS,
     });
+
+    expect(parseRecitationSettings(undefined)).toEqual(
+      DEFAULT_STORED_RECITATION_SETTINGS,
+    );
 
     expect(ARABIC_FONT_SIZE_MIN).toBe(22);
   });
