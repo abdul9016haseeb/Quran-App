@@ -12,15 +12,15 @@ const { withGradleProperties } = require('@expo/config-plugins');
  *
  *   TAMIL_QURAN_ARCHS="arm64-v8a" npx expo prebuild --platform android
  *
- * Do not ship a release with only x86_64 or arm64-v8a: `npm run apk:release`
- * passes all four ABIs explicitly.
+ * Do not ship a release with only x86_64: `npm run apk:release` passes
+ * `arm64-v8a,armeabi-v7a` explicitly.
  */
 const ARCHS = process.env.TAMIL_QURAN_ARCHS || 'x86_64,arm64-v8a';
 
 const PROPERTIES = {
   'org.gradle.jvmargs': '-Xmx3072m -XX:MaxMetaspaceSize=1024m',
-  'org.gradle.parallel': 'true',
-  'org.gradle.workers.max': '6',
+  'org.gradle.parallel': 'false',
+  'org.gradle.workers.max': '4',
   'org.gradle.caching': 'true',
   'android.enablePngCrunchInReleaseBuilds': 'false',
   'android.enableMinifyInReleaseBuilds': 'false',

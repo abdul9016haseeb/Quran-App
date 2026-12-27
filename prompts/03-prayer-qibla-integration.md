@@ -1,112 +1,56 @@
-# Prompt 03 — Prayer Times and Qibla Integration
+# Task: Prayer times and Qibla integration
 
-Use this prompt when the owner has approved the prayer calculation method, Asr
-madhab, location strategy and sensor permission approach (decision P-07).
+**Status:** blocked — `P-07` (calculation method, Asr madhab, location strategy)
+is unresolved, and `expo-location` / `expo-sensors` need owner approval.
+**Premise checked:** 14 December 2026 — Prayer Times and Qibla are labelled mock
+UI.
+**Read:** `AGENTS.md`; `P-07` in `docs/architecture/DECISIONS.md`;
+`docs/development/SCREEN_SPEC.md` §6–§7.
 
----
-
-## Required reading before you start
-
-1. `AGENTS.md`
-2. `requirements.md`
-3. `PROJECT_STATE.md`
-4. `docs/architecture/DECISIONS.md` — confirm P-07 and platform scope
-5. `docs/architecture/TECHNOLOGY_EVALUATION.md` §9
-6. `docs/development/SCREEN_SPEC.md` §6–§7
-
----
-
-## Your task
+## Goal
 
 Replace the illustrative prayer data and the static compass with real,
-configurable behaviour, while keeping Prayer Times and Qibla as **separate
-screens**.
+configurable behaviour. Prayer Times and Qibla stay separate screens.
 
-### Part A — Prayer times
+### Prayer times
 
-1. Choose the engine:
-   - **preferred:** local calculation (`adhan-js` or a verified equivalent) so
-     the app works offline,
-   - AlAdhan may be used only for cross-checking unless the owner approved it as
-     a runtime dependency.
-2. Implement settings for:
-   - calculation method,
-   - Asr madhab (Shafi/Hanafi),
-   - high-latitude rule,
-   - manual per-prayer offsets,
-   - timezone handling (never rely on device timezone alone if the user selects
-     another city).
-3. Location strategy:
-   - manual city selection must always work,
-   - GPS is optional, permission-gated, and explained before requesting,
-   - cache the last known location locally.
-4. Cache monthly timings; define refresh rules and offline fallback.
-5. Replace the monthly table's mock rows with calculated/cached data.
-6. Present the active method and madhab in the UI, with a link to change them.
-7. Validate against a local mosque timetable for at least one month and against
-   a second source; record discrepancies.
+- Engine: local calculation preferred so the app works offline; AlAdhan only for
+  cross-checking unless the owner approves it as a runtime dependency.
+- Settings: calculation method, Asr madhab, high-latitude rule, per-prayer
+  offsets, and an explicit timezone (never the device timezone alone once a city
+  is selected).
+- Location: manual city selection always works; GPS is optional, contextual and
+  explained before the prompt; the last location is cached locally.
+- Cache monthly timings with defined refresh and offline fallback; show the
+  active method and madhab with a link to change them.
 
-### Part B — Qibla
+### Qibla
 
-1. Use `expo-location` for coordinates and `expo-sensors` (magnetometer) for
-   heading; install with `npx expo install`.
-2. Compute bearing to the Kaaba (21.4225°N, 39.8262°E) from the user's position.
-3. Smooth heading updates and handle:
-   - sensor unavailable,
-   - permission denied,
-   - low accuracy / calibration needed,
-   - device flat vs upright.
-4. Provide a fallback: numeric bearing + map/static direction when sensors fail.
-5. Make the caveat copy accurate: it must no longer say "sensors are not
-   connected" once they are.
+- `expo-location` for coordinates and the `expo-sensors` magnetometer for
+  heading; compute the bearing to the Kaaba (21.4225°N, 39.8262°E).
+- Handle sensor unavailable, permission denied, low accuracy/calibration and
+  flat-versus-upright device; keep a numeric-bearing fallback.
+- Caveat copy must stop claiming sensors are absent once they work.
 
-### Out of scope
+## Task constraints
 
-Notifications (requires a separate approval), audio, AI, accounts, sync.
+- No permission request on launch; request in context.
+- Never present cached timings as live without a timestamp.
+- No background location, analytics or notifications (notifications need a
+  separate approval).
 
----
+## Verify
 
-## Hard constraints
+- `npm run verify`; `npm run doctor` if dependencies changed; `git diff --check`.
+- Permission allowed, denied and revoked; sensors unavailable (emulator).
+- A full month compared against a reference timetable, with differences listed;
+  one non-local city for timezone/DST.
+- Device or emulator checks only when the owner requests them; record what was
+  actually run.
 
-- Do not request location or motion permission on launch; request in context.
-- Do not claim a calculation method is "correct for everyone"; expose settings.
-- Do not present cached data as live without a timestamp.
-- Keep a manual location path so the app is usable without GPS.
-- Do not merge the two screens.
-- Do not add analytics or background location.
+## Done when
 
----
-
-## Verification
-
-1. `npm run typecheck`, `npm run lint`, `npx expo-doctor`.
-2. Test with location permission allowed, denied, and revoked.
-3. Test with sensors unavailable (emulator) and on a physical device if
-   available.
-4. Compare a full month of timings against a reference; list differences.
-5. Verify timezone and DST behaviour with a non-local city.
-6. Verify the compass north reference and calibration guidance.
-7. Confirm no permission prompt appears during unrelated flows.
-
----
-
-## Deliverables
-
-- Prayer engine abstraction + settings UI.
-- Location provider with manual fallback.
-- Sensor-based Qibla with graceful degradation.
-- Documentation handoff prepared per `docs/development/WORKFLOW.md` §9; do not
-  edit the four doc-sync-owned files directly. `CHANGELOG.md` only at
-  milestone/release (`AGENTS.md` §6).
-- A validation table of compared timings and known deviations.
-- Explicit statement of what remains unverified.
-
----
-
-## Definition of done
-
-- Timings are correct for the configured method within an agreed tolerance.
-- The app works offline with cached data and manually chosen locations.
-- Qibla responds to the device or clearly explains why it cannot.
-- Permissions are contextual, revocable, and explained.
+- Timings match the configured method within an agreed tolerance, and the app
+  works offline with cached, manually chosen locations.
+- Qibla responds or clearly explains why it cannot.
 - Prayer Times and Qibla remain separate.

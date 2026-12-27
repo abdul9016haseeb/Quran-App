@@ -4,8 +4,11 @@
 **Auditor:** OpenCode (AI agent), at the owner's request
 **Scope:** documentation, prompts, changelog/state, visual references, testing and
 agent collaboration. No application code was changed.
-**Status:** one-off investigation. This file is not part of the per-change
-workflow and can be archived once its recommendations are accepted or rejected.
+**Status:** **Superseded (14 December 2026).** Most P0 recommendations were
+adopted; the remaining harness work is now defined by `AGENTS.md` and
+`.opencode/skills/`. Retained as historical evidence only — do not route to it
+for current guidance, and do not cite its measurements (they predate the native
+module, audio streaming and the current documentation split).
 
 ---
 

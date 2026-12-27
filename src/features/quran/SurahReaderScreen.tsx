@@ -4,6 +4,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useCallback, useMemo } from 'react';
 import {
   FlatList,
+  Pressable,
   type ListRenderItemInfo,
   StyleSheet,
   View,
@@ -61,6 +62,13 @@ export function SurahReaderScreen() {
   } = usePreferences();
 
   const surah = findSurah(route.params.surahId) ?? MOCK_SURAHS[0]!;
+  const requestedAyah = route.params.ayahNumber;
+  const targetAyah =
+    typeof requestedAyah === 'number' &&
+    Number.isInteger(requestedAyah) &&
+    requestedAyah > 0
+      ? requestedAyah
+      : null;
   const { ayahs: dbAyahs } = useSurahAyahs(surah.id);
   const placeholderAyahs = useMemo(() => getPlaceholderAyahs(surah), [surah]);
   const ayahs = dbAyahs.length > 0 ? dbAyahs : placeholderAyahs;
@@ -96,6 +104,7 @@ export function SurahReaderScreen() {
     ayahNumbers,
     activeAyah,
     isPlaying: isAyahPlaying,
+    targetAyah,
   });
 
   const handleAudioDockToggle = useCallback(() => {
@@ -103,6 +112,16 @@ export function SurahReaderScreen() {
       toggleAyahAudio(activeAyah);
     }
   }, [activeAyah, toggleAyahAudio]);
+
+  const handleReciteAyah = useCallback(
+    (ayahNumber: number) => {
+      navigation.navigate('Recitation', {
+        surahId: surah.id,
+        ayahNumber,
+      });
+    },
+    [navigation, surah.id],
+  );
 
   const handleOpenReciters = useCallback(() => {
     navigation.navigate('ReciterPicker');
@@ -122,20 +141,21 @@ export function SurahReaderScreen() {
     [surah.id, surah.nameTamil, toggleBookmark],
   );
 
+  const focusedAyah = activeAyah ?? targetAyah;
   const activeBookmarked =
-    activeAyah != null ? isBookmarked(surah.id, activeAyah) : false;
+    focusedAyah != null ? isBookmarked(surah.id, focusedAyah) : false;
 
   const handleHeaderBookmark = useCallback(() => {
-    const targetAyah = activeAyah ?? 1;
+    const bookmarkAyah = focusedAyah ?? 1;
     toggleBookmark({
-      id: `bookmark-${surah.id}-${targetAyah}`,
+      id: `bookmark-${surah.id}-${bookmarkAyah}`,
       surahId: surah.id,
-      ayahNumber: targetAyah,
+      ayahNumber: bookmarkAyah,
       surahName: surah.nameTamil,
       note: '',
       addedLabel: 'இன்று',
     });
-  }, [surah.id, surah.nameTamil, activeAyah, toggleBookmark]);
+  }, [surah.id, surah.nameTamil, focusedAyah, toggleBookmark]);
 
   const renderHeader = useMemo(
     () => (
@@ -170,6 +190,48 @@ export function SurahReaderScreen() {
           value={readingMode}
           onChange={setReadingMode}
         />
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="இந்த வசனத்தை ஒலியுடன் ஓது"
+          onPress={() =>
+            navigation.navigate('Recitation', {
+              surahId: surah.id,
+              ayahNumber: focusedAyah ?? 1,
+            })
+          }
+          style={({ pressed }) => [
+            styles.reciteLink,
+            {
+              marginTop: theme.spacing.md,
+              backgroundColor: theme.colors.primarySoft,
+              borderRadius: theme.radii.pill,
+              paddingHorizontal: theme.spacing.lg,
+              opacity: pressed ? 0.75 : 1,
+            },
+          ]}
+        >
+          <Ionicons
+            name="mic-outline"
+            size={16}
+            color={theme.colors.onPrimarySoft}
+          />
+          <AppText
+            variant="label"
+            color={theme.colors.onPrimarySoft}
+            style={{
+              fontSize: theme.fontSize.caption,
+              marginHorizontal: theme.spacing.sm,
+            }}
+          >
+            ஒலியுடன் ஓது
+          </AppText>
+          <Ionicons
+            name="chevron-forward"
+            size={14}
+            color={theme.colors.onPrimarySoft}
+          />
+        </Pressable>
 
         <View
           style={{
@@ -320,7 +382,15 @@ export function SurahReaderScreen() {
         )}
       </View>
     ),
-    [theme, surah, isPlaceholder, readingMode, setReadingMode]
+    [
+      theme,
+      surah,
+      isPlaceholder,
+      readingMode,
+      setReadingMode,
+      focusedAyah,
+      navigation,
+    ]
   );
 
   const renderFooter = useMemo(
@@ -388,6 +458,7 @@ export function SurahReaderScreen() {
         bookmarkedAyahs={bookmarkedAyahs}
         onToggleBookmark={handleToggleAyahBookmark}
         onTogglePlay={toggleAyahAudio}
+        onRecite={handleReciteAyah}
         setFlatListRef={setFlatListRef}
         onScrollToIndexFailed={onScrollToIndexFailed}
         listHeader={renderHeader}
@@ -430,6 +501,7 @@ interface SurahAyahListProps {
   bookmarkedAyahs: ReadonlySet<number>;
   onToggleBookmark: (ayah: Ayah) => void;
   onTogglePlay: (ayahNumber: number) => void;
+  onRecite: (ayahNumber: number) => void;
   setFlatListRef: (node: FlatList<Ayah> | null) => void;
   onScrollToIndexFailed: (info: {
     index: number;
@@ -457,6 +529,7 @@ const SurahAyahList = React.memo(function SurahAyahList({
   bookmarkedAyahs,
   onToggleBookmark,
   onTogglePlay,
+  onRecite,
   setFlatListRef,
   onScrollToIndexFailed,
   listHeader,
@@ -479,6 +552,7 @@ const SurahAyahList = React.memo(function SurahAyahList({
         playDisabled={!isAyahAudioAvailable}
         onToggleBookmark={onToggleBookmark}
         onTogglePlay={onTogglePlay}
+        onRecite={onRecite}
       />
     ),
     [
@@ -492,6 +566,7 @@ const SurahAyahList = React.memo(function SurahAyahList({
       isAyahAudioAvailable,
       onToggleBookmark,
       onTogglePlay,
+      onRecite,
     ],
   );
 
@@ -548,5 +623,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  reciteLink: {
+    minHeight: 44,
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
   },
 });

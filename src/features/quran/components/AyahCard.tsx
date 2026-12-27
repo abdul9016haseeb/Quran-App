@@ -18,6 +18,7 @@ interface AyahCardProps {
   playDisabled: boolean;
   onToggleBookmark: (ayah: Ayah) => void;
   onTogglePlay: (ayahNumber: number) => void;
+  onRecite?: (ayahNumber: number) => void;
 }
 
 function AyahCardComponent({
@@ -32,6 +33,7 @@ function AyahCardComponent({
   playDisabled,
   onToggleBookmark,
   onTogglePlay,
+  onRecite,
 }: AyahCardProps) {
   const theme = useAppTheme();
 
@@ -45,6 +47,10 @@ function AyahCardComponent({
   const handleTogglePlay = useCallback(() => {
     onTogglePlay(ayah.ayahNumber);
   }, [ayah.ayahNumber, onTogglePlay]);
+
+  const handleRecite = useCallback(() => {
+    onRecite?.(ayah.ayahNumber);
+  }, [ayah.ayahNumber, onRecite]);
 
   return (
     <View>
@@ -79,6 +85,15 @@ function AyahCardComponent({
         <View style={styles.spacer} />
 
         <View style={[styles.actions, { gap: theme.spacing.sm }]}>
+          {onRecite ? (
+            <IconButton
+              name="mic-outline"
+              label="இந்த வசனத்திலிருந்து ஓது"
+              onPress={handleRecite}
+              variant="plain"
+              size={20}
+            />
+          ) : null}
           <IconButton
             name={bookmarked ? 'bookmark' : 'bookmark-outline'}
             label={bookmarked ? 'குறிப்பை நீக்கு' : 'குறிப்பில் சேர்'}

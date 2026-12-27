@@ -59,6 +59,7 @@ export function BookmarksScreen() {
                 onPress={() =>
                   navigation.navigate('SurahReader', {
                     surahId: bookmark.surahId,
+                    ayahNumber: bookmark.ayahNumber,
                   })
                 }
                 style={({ pressed }) => [

@@ -3,11 +3,13 @@ import { openDatabaseSync } from 'expo-sqlite';
 import {
   ARABIC_FONT_SIZE_KEY,
   READING_MODE_KEY,
+  RECITATION_SETTINGS_KEY,
   RECITER_ID_KEY,
   TAMIL_FONT_SIZE_KEY,
   THEME_PREFERENCE_KEY,
   parseStoredPreferences,
   type StoredPreferences,
+  type StoredRecitationSettings,
   type ThemePreference,
 } from './preferenceSchema';
 import type { ReadingMode } from '../../types/content';
@@ -19,7 +21,8 @@ type PreferenceKey =
   | typeof ARABIC_FONT_SIZE_KEY
   | typeof TAMIL_FONT_SIZE_KEY
   | typeof READING_MODE_KEY
-  | typeof RECITER_ID_KEY;
+  | typeof RECITER_ID_KEY
+  | typeof RECITATION_SETTINGS_KEY;
 
 let cachedDb: ReturnType<typeof openDatabaseSync> | null = null;
 
@@ -109,6 +112,13 @@ export function saveStoredReadingMode(mode: ReadingMode): void {
 /** Persists the selected reciter id. */
 export function saveStoredReciterId(reciterId: string): void {
   writeStoredValue(RECITER_ID_KEY, reciterId);
+}
+
+/** Persists recitation & Hifz settings as a validated JSON payload. */
+export function saveStoredRecitationSettings(
+  settings: StoredRecitationSettings
+): void {
+  writeStoredValue(RECITATION_SETTINGS_KEY, JSON.stringify(settings));
 }
 
 /**

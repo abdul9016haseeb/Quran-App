@@ -1,6 +1,6 @@
 # Architecture Decision Record — Tamil Quran App
 
-**Last updated:** 19 November 2026
+**Last updated:** 14 December 2026
 **Format:** lightweight ADR. Each decision records status, whether the owner has
 approved it, the context, the choice, and what would reverse it.
 
@@ -177,8 +177,10 @@ areas is an explicit pending decision below.
 
 **Partially superseded.** The "no audio engine / non-functional audio dock"
 clause is superseded by ADR-017 (2 Dec 2026), which adds online per-verse
-recitation. No backend, auth, sensor, notification or on-device AI scope is
-reopened by that change.
+recitation. The "no on-device AI" clause is limited — for the Android-only
+recitation-verification R&D carve-out only — by ADR-018 (14 Dec 2026). No
+backend, auth, sensor, notification or user-facing AI scope is reopened by
+either change.
 
 ---
 
@@ -349,6 +351,122 @@ Reciter → edition map (bitrates verified with ranged `206` responses):
 - Licence position: AlQuran.cloud/islamic.network permits streaming for personal
   and educational use; redistribution and commercial terms are not settled.
   `P-03` stays open for commercial distribution and is tracked with `P-12`.
+
+---
+
+## ADR-018 — Android-only TajweedFormer 4.1.1 recitation-verification R&D
+
+- **Status:** Accepted for R&D only; no user-facing recitation feature. Production
+  remains gated by P-10 (AI execution model), P-11 (platform scope) and P-12
+  (commercial intent)
+- **user-approved:** yes (owner authorised the Android-only recitation-verification
+  R&D and its infrastructure, `requirements.md` §2.3; infrastructure committed
+  `e828f79`)
+- **Date:** 14 December 2026
+
+**Context.** ADR-008 recorded "no backend, database, auth, audio engine, sensors
+or AI in this phase"; ADR-017 later allowed streamed recitation. The owner then
+approved a narrow Android-only step towards on-device recitation verification,
+but no ADR records that decision, so the decision log still reads as if on-device
+AI were forbidden. This ADR closes that gap without reopening the excluded scope.
+
+**Decision.** The app wraps the third-party Maven SDK
+`ai.quranlab:tajweedformer:4.1.1` in a local Expo module
+(`modules/tajweed-engine/`, Kotlin `TajweedEngineModule.kt` + `TakeSnapshot.kt`,
+typed TypeScript facade in `modules/tajweed-engine/src/`) and configures it with
+`plugins/withTajweedFormer.js`.
+
+- **Minimum Android version:** API 26 (Android 8.0). The plugin raises
+  `android.minSdkVersion` to 26 and the module clamps its own `minSdkVersion` to
+  `max(rootProject minSdk, 26)`; the SDK cannot run below API 26.
+- **API key:** supplied at build time only, from `QURANLAB_KEY` in
+  `android/local.properties` (or a `-P` Gradle property) into
+  `BuildConfig.QURANLAB_KEY`. The key is never committed, never bundled in JS and
+  never logged. A development key is in use; a production key, Play
+  signing-certificate registration and iOS are unresolved.
+- **Native packaging:** `keepDebugSymbols += ['**/libqlcore.so']` is required so
+  the SDK's own integrity check passes; the plugin and the module both apply it.
+- **Manifest and privacy:** the SDK's manifest contributes `RECORD_AUDIO` to the
+  merged app manifest. Only the `__DEV__` harness exercises it, through the
+  standard Android runtime prompt; no shipping screen requests a permission or
+  captures audio. The approved privacy posture is NFR-06 and `requirements.md`
+  §2.3: offline reading and search stay analytics-free, and the owner accepted
+  the vendor's anonymous SDK telemetry and SDK-managed opt-in audio sharing.
+  Neither the permission nor that telemetry grants any audio, content or model
+  licence.
+- **Approved scope:** the bridge, a `__DEV__`-only sample-clip/live-microphone
+  harness, M0 diagnostics, bounded single-slot take snapshots, and the model
+  cache the SDK creates on device. Model download and SDK service registration
+  require network on first use; offline reading and search (NFR-05) are
+  unaffected; inference runs on device (NFR-06).
+- **Out of scope:** any production/user-facing recitation screen, microphone
+  capture outside the `__DEV__` harness, Quran reference alignment (M1),
+  calibrated decisions (M2), Tajweed scoring or accuracy claims, production SDK
+  key, iOS, and playback/download of recitation audio by this SDK.
+
+**Relation to ADR-008.** This ADR supersedes ADR-008's "no … audio engine … or
+AI" restriction **only** for the Android-only recitation-verification R&D
+carve-out described above. Regional scope, backend, auth, sync, sensors,
+notifications and store release remain excluded, and ADR-008 is not reversed
+beyond this carve-out.
+
+**Consequences.**
+
+- `minSdkVersion` 26 permanently excludes Android 7.0/7.1 devices.
+- Adding or changing the SDK, its key handling, `libqlcore` packaging or
+  `minSdk` requires a native rebuild and owner approval; a JS-only change never
+  does.
+- The TakeSnapshot surface exposes head *shape and size* only. Matrices and
+  token arrays stay in native memory; thresholds are applied natively and are
+  never presented as Tajweed correctness.
+- `requirements.md` §2.3 remains the scope statement; device evidence stays in
+  `docs/development/TESTING.md` §16–§22. This ADR grants no content, audio or
+  model licence.
+
+**Addendum (15 December 2026) — SDK 4.1.2, reference pack, offline aligner.**
+M1.1a, M1.1b and M1.2a are committed in `0765abb`. The decision above is
+preserved as recorded; this addendum records the changes it now covers.
+
+- The pinned SDK is `ai.quranlab:tajweedformer:4.1.2`. Minimum API 26, build-time
+  key handling and the `libqlcore.so` `keepDebugSymbols` requirement are
+  unchanged; the 4.1.2 runtime was device-validated on the physical Oppo A15s.
+- M1.1b allows explicit, user-triggered acquisition of the SDK's Quran reference
+  pack (`model.reference.fetch()`), cached-reference reuse and read-only ayah
+  inspection with opt-in unit ids. Fetching is never automatic, is mutually
+  exclusive with an active microphone session, transmits no learner audio, and
+  covers Arabic recitation data only.
+- M1.2a adds `AyahTimingAligner`, a pure-Kotlin CTC/Viterbi aligner with no SDK,
+  Android, Expo or React Native runtime dependency, plus 15 JVM tests. It
+  implements the Step-10 state graph for an expected Arabic reference and returns
+  unit and word frame spans. It is not connected to `TakeSnapshot` data, and its
+  path scores are diagnostics, not Tajweed correctness.
+- Privacy boundary (NFR-06): the SDK's anonymous daily telemetry is accepted and
+  cannot be disabled per app; the SDK carries a learner-consented
+  recording-sharing capability that the app neither exposes nor invokes. The
+  bridge and harness add no learner-audio upload, no cloud-based learner-audio
+  processing and no contribution UI, and the reference-pack fetch sends no
+  learner audio.
+- Still out of scope: snapshot-driven alignment integration (M1.2b), calibrated
+  decisions (M2), Tajweed scoring or feedback, any user-facing recitation screen,
+  a production SDK key, and iOS.
+
+---
+
+## ADR-019 — Enable R&D-labelled live recitation screen in Android release APKs
+
+- **Date:** 26 December 2026
+- **Status:** Owner-approved (`user-approved: yes`)
+- **Decision:** Allow the Tarteel-inspired `Recitation` screen (`src/features/recitation/`)
+  to use the on-device `TajweedEngine` microphone session on Android `release`
+  APKs as well as `__DEV__` builds (`isTajweedEngineAvailable`, removing the
+  `__DEV__` gate in `useRecitationSession.ts`). The `TF4 DEV` smoke harness
+  (`TajweedSmokeHarness`) remains strictly `__DEV__`-only.
+- **Constraints retained:** All UI copy keeps honest R&D disclaimers
+  (`தஜ்வீத் மதிப்பீடு அல்ல` — acoustic unit matching only, never a certified
+  Tajweed grade or accuracy score). No raw audio upload, no new persisted
+  databases/keys, no production SDK key decision, and no iOS expansion.
+- **Context:** Owner requested testing the all-surah live recitation flow in a
+  standalone `release` APK on the physical Oppo A15s without Metro.
 
 ---
 
