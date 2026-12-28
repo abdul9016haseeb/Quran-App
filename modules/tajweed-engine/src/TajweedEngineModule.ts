@@ -8,6 +8,7 @@ import type {
   RotateSessionResult,
   StartListeningOptions,
   StartListeningResult,
+  SurahSessionLogSaveResult,
   TajweedEngineModuleEvents,
   TajweedEngineStatus,
   TajweedReferenceAyahInfo,
@@ -47,6 +48,9 @@ export declare class NativeTajweedEngineModule extends NativeModule<TajweedEngin
   exportWholeTakeResultsAsync(): Promise<WholeTakeExportResult>;
   shareWholeTakeResultsAsync(): Promise<WholeTakeShareResult>;
   saveWholeTakeResultsToDownloadsAsync(): Promise<WholeTakeSaveResult>;
+  saveSurahSessionLogAsync(options: {
+    lines: string[];
+  }): Promise<SurahSessionLogSaveResult>;
   clearWholeTakeResultsAsync(): Promise<WholeTakeClearResult>;
   startListeningAsync(
     options?: StartListeningOptions | null,

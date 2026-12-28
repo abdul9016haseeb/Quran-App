@@ -298,6 +298,7 @@ export function RecitationExperience({
   });
   const rotateInFlightRef = useRef(false);
   const lastRotatedAyahRef = useRef<number | null>(null);
+  const surahLogEntriesRef = useRef<string[]>([]);
   const [refWindowState, setRefWindowState] = useState<{
     anchorKey: string;
     loadedEndIndex: number;
@@ -466,10 +467,50 @@ export function RecitationExperience({
     const snapshotMismatches = continuousMatch.mismatchedWordsByAyah;
     const snapshotSeverities = continuousMatch.mismatchSeveritiesByAyah;
     const endedWithTanween = continuousMatch.lastCompletedEndedWithTanweenIwad;
+    const segmentTokens = session.settledTokenIds.slice();
+    const segmentText = session.lastText;
+    const segmentIdx = session.segmentIndex;
+    const activeTake = session.activeTakeId;
 
     void session.handleRotateSession(cutMs).then((rotated) => {
       rotateInFlightRef.current = false;
       if (!rotated) return;
+      const recordedAt = new Date().toISOString();
+      for (const ayahNum of snapshotSkipped) {
+        surahLogEntriesRef.current.push(
+          JSON.stringify({
+            surah: resolvedSurahId,
+            ayah: ayahNum,
+            status: 'skipped',
+            mismatchedWords: snapshotMismatches[ayahNum] ?? [],
+            severities: snapshotSeverities[ayahNum] ?? {},
+            decodedTokenIds: segmentTokens,
+            decodedText: segmentText,
+            segmentIndex: segmentIdx,
+            cutMs,
+            takeId: activeTake,
+            recordedAt,
+          }),
+        );
+      }
+      for (const ayahNum of snapshotDone) {
+        const flagged = snapshotMismatches[ayahNum] ?? [];
+        surahLogEntriesRef.current.push(
+          JSON.stringify({
+            surah: resolvedSurahId,
+            ayah: ayahNum,
+            status: flagged.length > 0 ? 'completed_with_mismatch' : 'completed',
+            mismatchedWords: flagged,
+            severities: snapshotSeverities[ayahNum] ?? {},
+            decodedTokenIds: segmentTokens,
+            decodedText: segmentText,
+            segmentIndex: segmentIdx,
+            cutMs,
+            takeId: activeTake,
+            recordedAt,
+          }),
+        );
+      }
       setCompletedLedger((prev) => ({
         completedAyahNumbers: Array.from(
           new Set([...prev.completedAyahNumbers, ...snapshotDone]),
@@ -490,7 +531,15 @@ export function RecitationExperience({
       setTakeAnchorAyahIndex(nextAnchorIdx);
       setUserAyahChoice({ routeKey, index: nextAnchorIdx });
     });
-  }, [anchorAyahIndex, ayahs.length, continuousMatch, mode, routeKey, session]);
+  }, [
+    anchorAyahIndex,
+    ayahs.length,
+    continuousMatch,
+    mode,
+    resolvedSurahId,
+    routeKey,
+    session,
+  ]);
 
   const mergedMismatchedWordsByAyah = useMemo(
     () => ({
@@ -633,10 +682,47 @@ export function RecitationExperience({
     }
   }, [settings.hideVersesOnStart]);
 
+  const snapshotLiveMatchesToLedger = useCallback(() => {
+    if (continuousMatch == null) return;
+    if (
+      continuousMatch.completedAyahNumbers.length === 0 &&
+      continuousMatch.skippedAyahNumbers.length === 0 &&
+      Object.keys(continuousMatch.mismatchedWordsByAyah).length === 0
+    ) {
+      return;
+    }
+    setCompletedLedger((prev) => ({
+      completedAyahNumbers: Array.from(
+        new Set([
+          ...prev.completedAyahNumbers,
+          ...continuousMatch.completedAyahNumbers,
+        ]),
+      ),
+      skippedAyahNumbers: Array.from(
+        new Set([
+          ...prev.skippedAyahNumbers,
+          ...continuousMatch.skippedAyahNumbers,
+        ]),
+      ),
+      mismatchedWordsByAyah: {
+        ...prev.mismatchedWordsByAyah,
+        ...continuousMatch.mismatchedWordsByAyah,
+      },
+      mismatchSeveritiesByAyah: {
+        ...prev.mismatchSeveritiesByAyah,
+        ...continuousMatch.mismatchSeveritiesByAyah,
+      },
+      prevAyahEndsWithTanweenIwad: prev.prevAyahEndsWithTanweenIwad,
+    }));
+  }, [continuousMatch]);
+
   const goToSurahAndAyah = useCallback(
     (nextSurahId: number, nextAyahNumber: number) => {
+      const switchingSurah = nextSurahId !== resolvedSurahId;
       if (session.isListening) {
         void session.handleCancelMic();
+      } else if (!switchingSurah) {
+        snapshotLiveMatchesToLedger();
       }
       session.clearTakeState();
       setOverrideSelection({
@@ -644,15 +730,33 @@ export function RecitationExperience({
         surahId: nextSurahId,
         ayahNumber: nextAyahNumber,
       });
-      if (nextSurahId === resolvedSurahId) {
+      if (!switchingSurah) {
         const idx = ayahs.findIndex((item) => item.ayahNumber === nextAyahNumber);
         setUserAyahChoice(idx >= 0 ? { routeKey, index: idx } : null);
       } else {
         setUserAyahChoice(null);
       }
-      resetAyahTransientState();
+      if (switchingSurah || session.isListening) {
+        surahLogEntriesRef.current = [];
+        resetAyahTransientState();
+      } else {
+        setDemoWordCount(0);
+        setDemoPhase('idle');
+        setDemoElapsedSec(0);
+        setPeekedWordCount(0);
+        setTakeAnchorAyahIndex(null);
+        rotateInFlightRef.current = false;
+        lastRotatedAyahRef.current = null;
+      }
     },
-    [ayahs, resetAyahTransientState, resolvedSurahId, routeKey, session],
+    [
+      ayahs,
+      resetAyahTransientState,
+      resolvedSurahId,
+      routeKey,
+      session,
+      snapshotLiveMatchesToLedger,
+    ],
   );
 
   const selectAyahIndex = useCallback(
@@ -660,15 +764,33 @@ export function RecitationExperience({
       if (nextIndex < 0 || nextIndex >= ayahs.length) {
         return;
       }
-      // Allow touch-to-switch even while listening or mid-demo (cleanly cancels old take).
       if (session.isListening) {
         void session.handleCancelMic();
+        session.clearTakeState();
+        setUserAyahChoice({ routeKey, index: nextIndex });
+        resetAyahTransientState();
+        return;
       }
+      // Preserve previous take's red/amber markers when tapping a verse while stopped;
+      // they clear only when starting a new recording or switching surahs.
+      snapshotLiveMatchesToLedger();
       session.clearTakeState();
       setUserAyahChoice({ routeKey, index: nextIndex });
-      resetAyahTransientState();
+      setDemoWordCount(0);
+      setDemoPhase('idle');
+      setDemoElapsedSec(0);
+      setPeekedWordCount(0);
+      setTakeAnchorAyahIndex(null);
+      rotateInFlightRef.current = false;
+      lastRotatedAyahRef.current = null;
     },
-    [ayahs.length, resetAyahTransientState, routeKey, session],
+    [
+      ayahs.length,
+      resetAyahTransientState,
+      routeKey,
+      session,
+      snapshotLiveMatchesToLedger,
+    ],
   );
 
   const handleModeChange = useCallback(
@@ -712,6 +834,7 @@ export function RecitationExperience({
         });
         rotateInFlightRef.current = false;
         lastRotatedAyahRef.current = null;
+        surahLogEntriesRef.current = [];
         void session.handleStartMic(
           settings.autoStopOnSilence ? 2000 : undefined,
           { useManagedMic: true },
@@ -757,6 +880,71 @@ export function RecitationExperience({
       setDemoElapsedSec(0);
     }
   }, [mode, session]);
+
+  const handleSaveCopyWithSessionLog = useCallback(() => {
+    const lines = [...surahLogEntriesRef.current];
+    if (continuousMatch != null && (session.settledTokenIds.length > 0 || session.lastText.length > 0)) {
+      const recordedAt = new Date().toISOString();
+      const activeAyahNum = displayedAyah?.ayahNumber ?? anchorAyah?.ayahNumber ?? null;
+      const doneSet = new Set(continuousMatch.completedAyahNumbers);
+      const skippedSet = new Set(continuousMatch.skippedAyahNumbers);
+      for (const ayahNum of continuousMatch.skippedAyahNumbers) {
+        lines.push(
+          JSON.stringify({
+            surah: resolvedSurahId,
+            ayah: ayahNum,
+            status: 'skipped',
+            mismatchedWords: continuousMatch.mismatchedWordsByAyah[ayahNum] ?? [],
+            severities: continuousMatch.mismatchSeveritiesByAyah[ayahNum] ?? {},
+            decodedTokenIds: session.settledTokenIds,
+            decodedText: session.lastText,
+            segmentIndex: session.segmentIndex,
+            takeId: session.lastCompletedTakeId ?? session.activeTakeId,
+            recordedAt,
+          }),
+        );
+      }
+      for (const ayahNum of continuousMatch.completedAyahNumbers) {
+        const flagged = continuousMatch.mismatchedWordsByAyah[ayahNum] ?? [];
+        lines.push(
+          JSON.stringify({
+            surah: resolvedSurahId,
+            ayah: ayahNum,
+            status: flagged.length > 0 ? 'completed_with_mismatch' : 'completed',
+            mismatchedWords: flagged,
+            severities: continuousMatch.mismatchSeveritiesByAyah[ayahNum] ?? {},
+            decodedTokenIds: session.settledTokenIds,
+            decodedText: session.lastText,
+            segmentIndex: session.segmentIndex,
+            takeId: session.lastCompletedTakeId ?? session.activeTakeId,
+            recordedAt,
+          }),
+        );
+      }
+      if (
+        activeAyahNum != null &&
+        !doneSet.has(activeAyahNum) &&
+        !skippedSet.has(activeAyahNum)
+      ) {
+        const flagged = continuousMatch.mismatchedWordsByAyah[activeAyahNum] ?? [];
+        lines.push(
+          JSON.stringify({
+            surah: resolvedSurahId,
+            ayah: activeAyahNum,
+            status: flagged.length > 0 ? 'partial_with_mismatch' : 'partial',
+            mismatchedWords: flagged,
+            severities: continuousMatch.mismatchSeveritiesByAyah[activeAyahNum] ?? {},
+            decodedTokenIds: session.settledTokenIds,
+            decodedText: session.lastText,
+            segmentIndex: session.segmentIndex,
+            takeId: session.lastCompletedTakeId ?? session.activeTakeId,
+            recordedAt,
+          }),
+        );
+      }
+    }
+    void session.handleSaveCopy(lines);
+  }, [anchorAyah?.ayahNumber, continuousMatch, displayedAyah?.ayahNumber, resolvedSurahId, session]);
 
   const handleAnalyze = useCallback(async () => {
     const targetAyah = anchorAyah ?? ayah;
@@ -1229,10 +1417,21 @@ export function RecitationExperience({
               icon="download-outline"
               variant="soft"
               disabled={session.savingCopy}
-              onPress={() => void session.handleSaveCopy()}
+              onPress={handleSaveCopyWithSessionLog}
               style={{ flex: 1 }}
             />
           </View>
+
+          {session.lastSessionLogSaveResult ? (
+            <AppText
+              variant="caption"
+              color={theme.colors.success}
+              style={{ marginTop: theme.spacing.xxs }}
+            >
+              அத்தியாயப் பதிவு சேமிக்கப்பட்டது: {session.lastSessionLogSaveResult.fileName} (
+              {session.lastSessionLogSaveResult.lineCount} வசனங்கள்)
+            </AppText>
+          ) : null}
 
           {session.analysisResult ? (
             <View style={{ marginTop: theme.spacing.xs, gap: 2 }}>

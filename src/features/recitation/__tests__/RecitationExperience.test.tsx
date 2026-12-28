@@ -46,6 +46,15 @@ jest.mock('../../../../modules/tajweed-engine/src', () => ({
   cancelListening: jest.fn().mockResolvedValue(undefined),
   analyzeWholeTake: jest.fn(),
   saveWholeTakeResultsToDownloads: jest.fn(),
+  saveSurahSessionLog: jest.fn().mockResolvedValue({
+    saved: true,
+    fileName: 'surah_session_test.jsonl',
+    relativePath: 'Download/TamilQuranExperiments/surah_session_test.jsonl',
+    uri: 'content://test',
+    lineCount: 1,
+    bytes: 64,
+    sha256: 'abc12345',
+  }),
   parseTajweedAlignmentError: (err: unknown) => ({
     code: 'alignment_failed',
     message: String(err),
@@ -822,6 +831,95 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
     } finally {
       tajweedMock.addTakeCompletedListener = origCompleted;
       tajweedMock.analyzeWholeTake = origAnalyze;
+    }
+  });
+
+  test('preserves previous take mismatch markers when tapping another verse while stopped, and clears them on new recording', async () => {
+    const tajweedMock = jest.requireMock(
+      '../../../../modules/tajweed-engine/src',
+    ) as {
+      addRecognitionChunkListener: jest.Mock;
+      addTakeCompletedListener: jest.Mock;
+      inspectReferenceAyah: jest.Mock;
+    };
+    let onChunk: ((ev: unknown) => void) | null = null;
+    let onCompleted: ((ev: unknown) => void) | null = null;
+    const origChunk = tajweedMock.addRecognitionChunkListener;
+    const origCompleted = tajweedMock.addTakeCompletedListener;
+    const origInspect = tajweedMock.inspectReferenceAyah;
+
+    tajweedMock.addRecognitionChunkListener = jest.fn((cb: (ev: unknown) => void) => {
+      onChunk = cb;
+      return { remove: jest.fn() };
+    });
+    tajweedMock.addTakeCompletedListener = jest.fn((cb: (ev: unknown) => void) => {
+      onCompleted = cb;
+      return { remove: jest.fn() };
+    });
+    tajweedMock.inspectReferenceAyah = jest.fn().mockImplementation(
+      ({ ayah }: { surah: number; ayah: number }) =>
+        Promise.resolve({
+          surah: 88,
+          ayah,
+          words:
+            ayah === 1
+              ? [
+                  { index: 0, units: [2, 3] },
+                  { index: 1, units: [4, 5] },
+                ]
+              : [{ index: 0, units: [6, 7] }],
+        }),
+    );
+
+    try {
+      setMockAyahRows([
+        ayahRow(88, 1, 'كَلِمَة1 كَلِمَة2', 't1'),
+        ayahRow(88, 2, 'كَلِمَة3', 't2'),
+      ]);
+      await renderExperience(88, 1);
+
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'மைக் பதிவைத் தொடங்கு' }),
+      );
+      await act(async () => {
+        onChunk?.({
+          takeId: 1,
+          segmentIndex: 0,
+          index: 0,
+          speech: true,
+          settledCount: 1,
+          newlySettledTokens: [{ id: 9, lastMs: 120 }], // mismatch on ayah 1 word 0!
+          tentativeTokens: [],
+          text: 'x',
+        });
+      });
+      await act(async () => {
+        onCompleted?.({
+          takeId: 1,
+          reason: 'STOP',
+          finalText: 'x',
+          settledCount: 1,
+          durationMs: 1000,
+        });
+      });
+
+      // Tapping verse 2 while stopped MUST preserve verse 1's red mismatch marker.
+      await fireEvent.press(screen.getByTestId('recitation-ayah-row-2'));
+      expect(
+        screen.getByLabelText('பிழை குறிக்கப்பட்ட சொல் 1'),
+      ).toBeOnTheScreen();
+
+      // Starting a new recording clears the preserved marker.
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'மைக் பதிவைத் தொடங்கு' }),
+      );
+      expect(
+        screen.queryByLabelText('பிழை குறிக்கப்பட்ட சொல் 1'),
+      ).toBeNull();
+    } finally {
+      tajweedMock.addRecognitionChunkListener = origChunk;
+      tajweedMock.addTakeCompletedListener = origCompleted;
+      tajweedMock.inspectReferenceAyah = origInspect;
     }
   });
 });

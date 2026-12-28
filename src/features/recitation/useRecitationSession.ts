@@ -26,6 +26,7 @@ import {
   parseTajweedAlignmentError,
   prepareModel,
   rotateSession,
+  saveSurahSessionLog,
   saveWholeTakeResultsToDownloads,
   startListening,
   stopListening,
@@ -34,6 +35,7 @@ import {
   type TajweedTakeCompletedEvent,
   type WholeTakeAnalysisResult,
   type WholeTakeSaveResult,
+  type SurahSessionLogSaveResult,
 } from '../../../modules/tajweed-engine/src';
 import type { ReferenceWordUnits } from './recitationLogic';
 
@@ -76,6 +78,7 @@ export interface UseRecitationSessionResult {
   elapsedSec: number;
   analysisResult: WholeTakeAnalysisResult | null;
   lastSaveResult: WholeTakeSaveResult | null;
+  lastSessionLogSaveResult: SurahSessionLogSaveResult | null;
   error: RecitationSessionError | null;
   refreshStatus: () => Promise<void>;
   loadReferenceWords: (
@@ -100,7 +103,9 @@ export interface UseRecitationSessionResult {
     surah: number,
     ayah: number,
   ) => Promise<WholeTakeAnalysisResult | null>;
-  handleSaveCopy: () => Promise<WholeTakeSaveResult | null>;
+  handleSaveCopy: (
+    sessionLogLines?: string[],
+  ) => Promise<WholeTakeSaveResult | null>;
   clearTakeState: () => void;
   clearError: () => void;
 }
@@ -142,6 +147,8 @@ export function useRecitationSession(): UseRecitationSessionResult {
     useState<WholeTakeAnalysisResult | null>(null);
   const [lastSaveResult, setLastSaveResult] =
     useState<WholeTakeSaveResult | null>(null);
+  const [lastSessionLogSaveResult, setLastSessionLogSaveResult] =
+    useState<SurahSessionLogSaveResult | null>(null);
   const [error, setError] = useState<RecitationSessionError | null>(null);
 
   useEffect(() => {
@@ -602,25 +609,48 @@ export function useRecitationSession(): UseRecitationSessionResult {
     [available, lastCompletedTake, referenceDownloaded],
   );
 
-  const handleSaveCopy = useCallback(async (): Promise<WholeTakeSaveResult | null> => {
-    if (!available || savingCopy) return null;
-    setSavingCopy(true);
-    setError(null);
-    try {
-      const saved = await saveWholeTakeResultsToDownloads();
-      if (!mountedRef.current) return null;
-      setLastSaveResult(saved);
-      return saved;
-    } catch (err: unknown) {
-      if (!mountedRef.current) return null;
-      setError(parseTajweedAlignmentError(err));
-      return null;
-    } finally {
-      if (mountedRef.current) {
-        setSavingCopy(false);
+  const handleSaveCopy = useCallback(
+    async (sessionLogLines?: string[]): Promise<WholeTakeSaveResult | null> => {
+      if (!available || savingCopy) return null;
+      setSavingCopy(true);
+      setError(null);
+      try {
+        let saved: WholeTakeSaveResult | null = null;
+        if (sessionLogLines && sessionLogLines.length > 0) {
+          try {
+            const logSaved = await saveSurahSessionLog(sessionLogLines);
+            if (mountedRef.current) {
+              setLastSessionLogSaveResult(logSaved);
+            }
+          } catch {
+            // Keep whole-take export independent if session log write fails.
+          }
+        }
+        try {
+          saved = await saveWholeTakeResultsToDownloads();
+          if (mountedRef.current) {
+            setLastSaveResult(saved);
+          }
+        } catch (err: unknown) {
+          // If only the per-ayah session log succeeded, don't surface export_empty as an error.
+          const parsed = parseTajweedAlignmentError(err);
+          if (!(sessionLogLines && sessionLogLines.length > 0 && parsed.code === 'export_empty')) {
+            throw err;
+          }
+        }
+        return saved;
+      } catch (err: unknown) {
+        if (!mountedRef.current) return null;
+        setError(parseTajweedAlignmentError(err));
+        return null;
+      } finally {
+        if (mountedRef.current) {
+          setSavingCopy(false);
+        }
       }
-    }
-  }, [available, savingCopy]);
+    },
+    [available, savingCopy],
+  );
 
   const clearTakeState = useCallback(() => {
     setSpeechActive(false);
@@ -668,6 +698,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
     elapsedSec,
     analysisResult,
     lastSaveResult,
+    lastSessionLogSaveResult,
     error,
     refreshStatus,
     loadReferenceWords,

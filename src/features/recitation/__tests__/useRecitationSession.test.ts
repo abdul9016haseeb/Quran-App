@@ -18,6 +18,7 @@ const mockRotateSession = jest.fn();
 const mockStopListening = jest.fn();
 const mockCancelListening = jest.fn();
 const mockAnalyzeWholeTake = jest.fn();
+const mockSaveSurahSessionLog = jest.fn();
 const mockSaveWholeTakeResultsToDownloads = jest.fn();
 
 jest.mock('../../../../modules/tajweed-engine/src', () => ({
@@ -32,6 +33,7 @@ jest.mock('../../../../modules/tajweed-engine/src', () => ({
   stopListening: (...args: unknown[]) => mockStopListening(...args),
   cancelListening: (...args: unknown[]) => mockCancelListening(...args),
   analyzeWholeTake: (...args: unknown[]) => mockAnalyzeWholeTake(...args),
+  saveSurahSessionLog: (...args: unknown[]) => mockSaveSurahSessionLog(...args),
   saveWholeTakeResultsToDownloads: (...args: unknown[]) =>
     mockSaveWholeTakeResultsToDownloads(...args),
   parseTajweedAlignmentError: (err: unknown) => {
@@ -137,6 +139,15 @@ beforeEach(() => {
       ],
       edits: [],
     },
+  });
+  mockSaveSurahSessionLog.mockResolvedValue({
+    saved: true,
+    fileName: 'surah_session_test.jsonl',
+    relativePath: 'Download/TamilQuranExperiments/surah_session_test.jsonl',
+    uri: 'content://test/surah_session',
+    lineCount: 2,
+    bytes: 256,
+    sha256: 'cafebabe',
   });
   mockSaveWholeTakeResultsToDownloads.mockResolvedValue({
     relativePath: 'Download/TamilQuranExperiments/test.jsonl',
@@ -542,5 +553,29 @@ describe('useRecitationSession', () => {
     });
     expect(hook.result.current.settledTokenIds).toEqual([2, 32]);
     expect(hook.result.current.settledAcousticLastMs).toEqual([80, 160]);
+  });
+
+  test('saves per-ayah session JSONL alongside Save Copy and succeeds even when whole-take export is empty', async () => {
+    mockSaveWholeTakeResultsToDownloads.mockRejectedValueOnce({
+      code: 'export_empty',
+      message: 'No experiment JSONL records exist to save yet.',
+    });
+    const hook = await renderHook(() => useRecitationSession());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const lines = [
+      JSON.stringify({ surah: 77, ayah: 1, status: 'completed' }),
+      JSON.stringify({ surah: 77, ayah: 5, status: 'completed_with_mismatch', mismatchedWords: [0] }),
+    ];
+    await act(async () => {
+      await hook.result.current.handleSaveCopy(lines);
+    });
+    expect(mockSaveSurahSessionLog).toHaveBeenCalledWith(lines);
+    expect(hook.result.current.lastSessionLogSaveResult?.fileName).toBe(
+      'surah_session_test.jsonl',
+    );
+    expect(hook.result.current.error).toBeNull();
   });
 });

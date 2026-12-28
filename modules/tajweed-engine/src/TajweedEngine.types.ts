@@ -474,6 +474,16 @@ export interface WholeTakeSaveResult {
   sourcePath: string;
 }
 
+export interface SurahSessionLogSaveResult {
+  saved: boolean;
+  fileName: string;
+  relativePath: string;
+  uri: string;
+  lineCount: number;
+  bytes: number;
+  sha256: string;
+}
+
 export interface WholeTakeClearResult extends WholeTakeLogSummary {
   cleared: boolean;
 }

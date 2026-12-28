@@ -10,6 +10,7 @@ import type {
   RotateSessionResult,
   StartListeningOptions,
   StartListeningResult,
+  SurahSessionLogSaveResult,
   TajweedAlignmentError,
   TajweedEngineErrorEvent,
   TajweedEngineStatus,
@@ -122,6 +123,12 @@ export async function shareWholeTakeResults(): Promise<WholeTakeShareResult> {
 
 export async function saveWholeTakeResultsToDownloads(): Promise<WholeTakeSaveResult> {
   return assertAndroidModule().saveWholeTakeResultsToDownloadsAsync();
+}
+
+export async function saveSurahSessionLog(
+  lines: string[],
+): Promise<SurahSessionLogSaveResult> {
+  return assertAndroidModule().saveSurahSessionLogAsync({ lines });
 }
 
 export async function clearWholeTakeResults(): Promise<WholeTakeClearResult> {

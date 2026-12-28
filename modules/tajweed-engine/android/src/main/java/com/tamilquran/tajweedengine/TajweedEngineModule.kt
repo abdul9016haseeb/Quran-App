@@ -576,6 +576,76 @@ class TajweedEngineModule : Module() {
       }
     }
 
+    AsyncFunction("saveSurahSessionLogAsync") { options: Map<String, Any?>?, promise: Promise ->
+      moduleScope.launch {
+        try {
+          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            promise.reject(
+              "save_unsupported",
+              "Saving directly to Downloads without storage permission requires Android 10 (API 29) or newer.",
+              null,
+            )
+            return@launch
+          }
+          val rawLines = (options?.get("lines") as? List<*>)
+            ?.mapNotNull { it as? String }
+            ?.filter { it.isNotBlank() }
+            ?: emptyList()
+          if (rawLines.isEmpty()) {
+            promise.reject("export_empty", "No surah session records exist to save yet.", null)
+            return@launch
+          }
+          val payload = rawLines.joinToString(separator = "\n", postfix = "\n")
+          val rawBytes = payload.toByteArray(Charsets.UTF_8)
+          val actualSha = WholeTakeExperimentStore.sha256Hex(rawBytes)
+          val formatter = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+          }
+          val shortSha = actualSha.take(8)
+          val exportFileName = "surah_session_${formatter.format(Date())}_${shortSha}.jsonl"
+          val relativeDir = "${Environment.DIRECTORY_DOWNLOADS}/TamilQuranExperiments"
+          val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, exportFileName)
+            put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+            put(MediaStore.Downloads.RELATIVE_PATH, relativeDir)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+          }
+          val resolver = appContextSafe.contentResolver
+          val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+          val itemUri = resolver.insert(collection, values)
+            ?: throw IllegalStateException("MediaStore failed to allocate a Downloads entry.")
+          try {
+            resolver.openOutputStream(itemUri, "w")?.use { output ->
+              output.write(rawBytes)
+              output.flush()
+            } ?: throw IllegalStateException("MediaStore returned a null output stream.")
+            val finalized = ContentValues().apply {
+              put(MediaStore.Downloads.IS_PENDING, 0)
+            }
+            resolver.update(itemUri, finalized, null, null)
+          } catch (err: Throwable) {
+            resolver.delete(itemUri, null, null)
+            throw err
+          }
+          promise.resolve(
+            mapOf(
+              "saved" to true,
+              "fileName" to exportFileName,
+              "relativePath" to "$relativeDir/$exportFileName",
+              "uri" to itemUri.toString(),
+              "lineCount" to rawLines.size,
+              "bytes" to rawBytes.size.toLong(),
+              "sha256" to actualSha,
+            ),
+          )
+        } catch (err: CancellationException) {
+          throw err
+        } catch (err: Throwable) {
+          promise.reject("save_failed", err.message ?: "Failed to save surah session JSONL", err)
+        }
+      }
+    }
+
     AsyncFunction("clearWholeTakeResultsAsync") { promise: Promise ->
       moduleScope.launch {
         try {
