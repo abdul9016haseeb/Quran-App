@@ -590,3 +590,46 @@ Not a route and not part of the shipped UI.
   M0 results are recorded in `TESTING.md` §17, M1.2b snapshot alignment results
   (including the `c16_l64` lookahead-tail and `audio=unknown(mic)` timing
   caveats) in `TESTING.md` §23, and Stage 2 sample-clip results in §16.
+
+---
+
+## Recitation Experience (`RecitationExperience`, Android R&D Mushaf Mode)
+
+Current implemented behaviour on `feature/quran-audio-ai-transcription` through
+`7fb868c` (still Android-only R&D, not a production Tajweed verdict):
+
+- **Model preparation:** Prepares the `TajweedFormer 4.1.2` model automatically
+  on screen entry when unready (single attempt, no retry loop on failure), while
+  never auto-downloading the Quran reference pack. Settings shows manual retry
+  or reference-download actions only when needed.
+- **Persistence:** Arabic font size and recitation settings persist in
+  `user_preferences.db` (see `PROJECT_STATE.md` §1).
+- **Controls (`RecitationDock`):**
+  - Real mic mode (`mode === 'mic'`) shows **`mic`** (idle), **`stop`**
+    (listening — SDK 4.1.2 has no native pause/resume API), and **`refresh`**
+    after a completed take (`effectivePhase === 'completed'`). Both idle restart
+    and `refresh` resume from `displayedAyahIndex` (where recitation stopped),
+    not the original start anchor.
+  - **`pause` / `play`** exist only in Demo mode (`mode === 'demo'`).
+  - Tap-to-select any ayah row works while stopped.
+- **Session lifecycle recovery (`useRecitationSession.ts`):** `handleStartMic`
+  guards against double-tap/in-flight starts; on `session_open`, state resyncs
+  via `refreshStatus()` instead of forcing `isListening=false`; orphan active
+  chunks re-attach listening state while late chunks from already-closed takes
+  are ignored.
+- **Live matching & honesty (`recitationLogic.ts`):**
+  - Two-tier mismatch highlighting: isolated short-vowel diffs are amber/minor;
+    consonants, long vowels, and multi-unit/repeated diffs stay red/major.
+  - Inter-ayah lookahead resync (`MAX_AYAH_LOOKAHEAD = 3`) uses opening anchors
+    (Pass A) and unique interior anchors for `offset + 1` (Pass B) while
+    guarding shared openings (e.g., `77:29 → 77:30`, `77:47 → 77:49`) and
+    preserving already-matched green words on auto-advance.
+  - Clean current-ayah replay recovery only fires when the replay slice does
+    not match `offset + 1` better than `offset`.
+- **Multi-ayah post-take analysis:** When
+  `decodedUnitCount > Math.max(20, referenceUnitCount * 1.5)`, the analysis card
+  displays `பல வசனப் பதிவு (ஒரு வசன மதிப்பீடு பொருந்தாது)` and `handleAnalyze`
+  skips `decoderHypothesisToMistakeCards(...)` so trailing ayahs never create
+  bogus single-ayah mistake cards or red medallions.
+- **Release visibility:** `TF4 DEV` and Demo-mode entry remain `__DEV__`-only;
+  Release APKs emit no `[TajweedSmoke]` phoneme logs.
