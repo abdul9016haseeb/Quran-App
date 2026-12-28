@@ -635,4 +635,96 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
       tajweedMock.prepareModel.mockReset();
     }
   });
+
+  test('does not turn a clean ayah medallion red with bogus mistake cards on multi-ayah analyze', async () => {
+    const tajweedMock = jest.requireMock(
+      '../../../../modules/tajweed-engine/src',
+    ) as {
+      addTakeCompletedListener: jest.Mock;
+      analyzeWholeTake: jest.Mock;
+    };
+    let onCompleted: ((ev: unknown) => void) | null = null;
+    const origCompleted = tajweedMock.addTakeCompletedListener;
+    const origAnalyze = tajweedMock.analyzeWholeTake;
+
+    tajweedMock.addTakeCompletedListener = jest.fn((cb: (ev: unknown) => void) => {
+      onCompleted = cb;
+      return { remove: jest.fn() };
+    });
+    tajweedMock.analyzeWholeTake = jest.fn().mockResolvedValue({
+      recordId: 'rec-multi',
+      sessionId: 'sess-multi',
+      takeKey: 'sess-multi:1',
+      takeId: 1,
+      surah: 77,
+      ayah: 47,
+      frameCount: 914,
+      frameMs: 20,
+      decoderHypothesis: {
+        version: 'decoder-hyp-v1',
+        recordId: 'rec-multi',
+        surah: 77,
+        ayah: 47,
+        exactMatch: false,
+        ambiguousAlignment: false,
+        tiedStepCount: 0,
+        editDistance: 87,
+        referenceUnitCount: 26,
+        decodedUnitCount: 113,
+        substitutions: 0,
+        omissions: 0,
+        insertions: 87,
+        filteredNonAcousticCount: 0,
+        leadingInsertions: 0,
+        changedWords: [
+          {
+            sdkWordIndex: 2,
+            referenceUnits: [24],
+            decodedUnits: [24, 28, 31],
+            substitutions: 0,
+            omissions: 0,
+            insertions: 30,
+            firstMs: 0,
+            lastMs: 1000,
+            minConfidence: 0.9,
+          },
+        ],
+        edits: [],
+      },
+    });
+
+    try {
+      setMockAyahRows([
+        ayahRow(77, 47, 'وَيْلٌ يَوْمَئِذٍ لِّلْمُكَذِّبِينَ', 't47'),
+      ]);
+
+      await renderExperience(77, 47);
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'மைக் பதிவைத் தொடங்கு' }),
+      );
+      await act(async () => {
+        onCompleted?.({
+          takeId: 1,
+          reason: 'STOP',
+          finalText: 'و a ي ل u',
+          settledCount: 113,
+          durationMs: 19000,
+        });
+      });
+
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'பகுப்பாய்வு செய்' }),
+      );
+
+      expect(
+        await screen.findByText(
+          'பகுப்பாய்வு (77:47) · பல வசனப் பதிவு (ஒரு வசன மதிப்பீடு பொருந்தாது)',
+        ),
+      ).toBeOnTheScreen();
+      expect(screen.queryByText(/பிழை/)).toBeNull();
+    } finally {
+      tajweedMock.addTakeCompletedListener = origCompleted;
+      tajweedMock.analyzeWholeTake = origAnalyze;
+    }
+  });
 });
