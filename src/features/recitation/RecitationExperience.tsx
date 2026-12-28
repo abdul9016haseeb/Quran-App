@@ -378,6 +378,10 @@ export function RecitationExperience({
     () => new Set(continuousMatch?.completedAyahNumbers ?? []),
     [continuousMatch?.completedAyahNumbers],
   );
+  const skippedAyahNumberSet = useMemo(
+    () => new Set(continuousMatch?.skippedAyahNumbers ?? []),
+    [continuousMatch?.skippedAyahNumbers],
+  );
   const liveMatchedWordSet = useMemo(
     () => new Set(liveMatch?.matchedWordIndices ?? []),
     [liveMatch?.matchedWordIndices],
@@ -859,6 +863,7 @@ export function RecitationExperience({
           liveMismatchWordIndex={liveMatch?.mismatchWordIndex ?? null}
           liveWordCountAligned={liveMatch?.wordCountAligned ?? false}
           liveCompletedAyahNumbers={completedAyahNumberSet}
+          liveSkippedAyahNumbers={skippedAyahNumberSet}
         />
       </View>
 
@@ -1051,14 +1056,21 @@ export function RecitationExperience({
                     : theme.colors.text
                 }
               >
-                {`பகுப்பாய்வு (${session.analysisResult.surah}:${session.analysisResult.ayah})`}
-                {session.analysisResult.decoderHypothesis
-                  ? ` · ${
-                      session.analysisResult.decoderHypothesis.exactMatch
-                        ? 'முழுப் பொருத்தம்'
-                        : `${session.analysisResult.decoderHypothesis.decodedUnitCount}/${session.analysisResult.decoderHypothesis.referenceUnitCount} அலகுகள்`
-                    } · dist=${session.analysisResult.decoderHypothesis.editDistance} (S=${session.analysisResult.decoderHypothesis.substitutions}/O=${session.analysisResult.decoderHypothesis.omissions}/I=${session.analysisResult.decoderHypothesis.insertions})`
-                  : ''}
+                {(() => {
+                  const hyp = session.analysisResult.decoderHypothesis;
+                  const label = `பகுப்பாய்வு (${session.analysisResult.surah}:${session.analysisResult.ayah})`;
+                  if (!hyp) return label;
+                  const isMultiAyahTake =
+                    hyp.decodedUnitCount >
+                    Math.max(20, hyp.referenceUnitCount * 1.5);
+                  if (isMultiAyahTake) {
+                    return `${label} · பல வசனப் பதிவு (ஒரு வசன மதிப்பீடு பொருந்தாது)`;
+                  }
+                  const matchSummary = hyp.exactMatch
+                    ? 'முழுப் பொருத்தம்'
+                    : `${hyp.decodedUnitCount}/${hyp.referenceUnitCount} அலகுகள்`;
+                  return `${label} · ${matchSummary} · dist=${hyp.editDistance} (S=${hyp.substitutions}/O=${hyp.omissions}/I=${hyp.insertions})`;
+                })()}
               </AppText>
               <AppText variant="caption" color={theme.colors.textMuted}>
                 recordId={session.analysisResult.recordId} · takeKey=

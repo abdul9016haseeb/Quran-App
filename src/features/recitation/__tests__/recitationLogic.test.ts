@@ -413,7 +413,7 @@ describe('recitationLogic', () => {
     expect(wrong.activeMatch.matchedUnits / wrong.activeMatch.totalRefUnits).toBeLessThan(0.75);
   });
 
-  test('blocks auto-advance when matched ratio falls below 75% despite reaching ayah end', () => {
+  test('blocks auto-advance when matched ratio falls below 75% without a valid next-ayah anchor', () => {
     const ayahs = [
       {
         ayahNumber: 1,
@@ -427,17 +427,102 @@ describe('recitationLogic', () => {
       {
         ayahNumber: 2,
         mushafWordCount: 1,
-        referenceWords: [{ index: 0, units: [20, 21, 22, 23] }],
+        referenceWords: [{ index: 0, units: [20, 21, 22, 23, 24, 25] }],
       },
     ];
-    // Only w2 (4/16 = 25%) matches — reaches ayah end but MUST NOT advance!
+    // Only w2 (4/16 = 25%) matches and no ayah-2 anchor follows -> MUST NOT advance!
     const lowCoverage = matchContinuousAyahStream(ayahs, [
-      99, 98, 97, 96, 14, 15, 16, 17, 20, 21, 22, 23,
+      99, 98, 97, 96, 14, 15, 16, 17,
     ]);
     expect(lowCoverage.completedAyahNumbers).toEqual([]);
+    expect(lowCoverage.skippedAyahNumbers).toEqual([]);
     expect(lowCoverage.activeOffset).toBe(0);
     expect(lowCoverage.activeMatch.status).toBe('ayah_complete_with_mismatch');
     expect(lowCoverage.activeMatch.mismatchedWordIndices).toEqual([0, 1]);
+  });
+
+  test('recovers across a collapsed ayah (Surah 77:16 -> 77:17) via inter-ayah lookahead while flagging skipped ayah red', () => {
+    const surah77 = [
+      {
+        ayahNumber: 15,
+        mushafWordCount: 3,
+        referenceWords: [
+          { index: 0, units: [28, 31, 29, 24, 33] },
+          { index: 1, units: [29, 31, 28, 25, 31, 2, 32, 10, 32] },
+          { index: 2, units: [24, 32, 24, 25, 33, 23, 31, 10, 32, 3, 35, 26] },
+        ],
+      },
+      {
+        ayahNumber: 16,
+        mushafWordCount: 3,
+        referenceWords: [
+          { index: 0, units: [2, 31, 24, 31, 25] }, // أَلَمْ
+          { index: 1, units: [26, 33, 27, 24, 32, 23, 32] }, // نُهْلِكِ
+          { index: 2, units: [24, 2, 31, 28, 31, 24, 35, 26] }, // الْأَوَّلِينَ
+        ],
+      },
+      {
+        ayahNumber: 17,
+        mushafWordCount: 3,
+        referenceWords: [
+          { index: 0, units: [5, 33, 25, 31] }, // ثُمَّ
+          { index: 1, units: [26, 33, 4, 3, 32, 19, 33, 27, 33, 25, 33] }, // نُتْبِعُهُمُ
+          { index: 2, units: [24, 2, 34, 8, 32, 11, 35, 26] }, // الْآخِرِينَ
+        ],
+      },
+    ];
+
+    // Real Row 26 pattern: 77:15 clean, 77:16 collapses to `a ل ك i ء a ل ii ن`,
+    // then 77:17 starts cleanly (mirrors fresh Row 27).
+    const stream = [
+      ...surah77[0]!.referenceWords.flatMap((w) => w.units),
+      31, 24, 23, 32, 2, 31, 24, 35, 26, // collapsed 77:16
+      ...surah77[2]!.referenceWords.slice(0, 2).flatMap((w) => w.units), // clean 77:17 start
+    ];
+
+    const res = matchContinuousAyahStream(surah77, stream);
+    expect(res.completedAyahNumbers).toEqual([15]); // 77:16 NEVER marked completed!
+    expect(res.skippedAyahNumbers).toEqual([16]);
+    expect(res.mismatchedWordsByAyah[16]).toEqual([0, 1, 2]);
+    expect(res.mismatchSeveritiesByAyah[16]).toEqual({
+      0: 'major',
+      1: 'major',
+      2: 'major',
+    });
+    expect(res.activeOffset).toBe(2); // smoothly tracking 77:17!
+    expect(res.activeMatch.status).toBe('tracking');
+    expect(res.activeMatch.matchedWordIndices).toEqual([0, 1]);
+
+    // Wrong-ayah guard: reciting 112:1 against 1:1..1:3 must NOT jump ahead.
+    const fatiha = [
+      {
+        ayahNumber: 1,
+        mushafWordCount: 2,
+        referenceWords: [
+          { index: 0, units: [3, 32, 13, 25, 32] },
+          { index: 1, units: [24, 24, 34, 27, 32] },
+        ],
+      },
+      {
+        ayahNumber: 2,
+        mushafWordCount: 2,
+        referenceWords: [
+          { index: 0, units: [2, 31, 24, 7, 31, 25, 9, 33] },
+          { index: 1, units: [24, 32, 24, 34, 27, 32] },
+        ],
+      },
+      {
+        ayahNumber: 3,
+        mushafWordCount: 1,
+        referenceWords: [{ index: 0, units: [24, 11, 11, 31, 7, 25, 34, 26, 32] }],
+      },
+    ];
+    const wrong = matchContinuousAyahStream(fatiha, [
+      22, 33, 24, 27, 33, 28, 31, 24, 24, 34, 27, 33, 2, 31, 7, 31, 9,
+    ]);
+    expect(wrong.skippedAyahNumbers).toEqual([]);
+    expect(wrong.activeOffset).toBe(0);
+    expect(wrong.activeMatch.status).toBe('mismatch');
   });
 
   test('classifies single short-vowel diffs as minor (amber) while keeping consonants, long vowels, and multi-unit diffs major (red)', () => {
@@ -504,5 +589,134 @@ describe('recitationLogic', () => {
       2,
     );
     expect(twoVowelsInOneWord.wordMismatchSeverities).toEqual({ 0: 'major' });
+  });
+
+  test('prevents a short ayah from swallowing the next ayah via a repeated closing word (Row 28 77:13 -> 77:14)', () => {
+    const surah77Pair = [
+      {
+        ayahNumber: 13,
+        mushafWordCount: 2,
+        referenceWords: [
+          { index: 0, units: [24, 32, 29, 31, 28, 25, 32] }, // ل i ي a و م i
+          { index: 1, units: [24, 21, 31, 15, 24] }, // ل ف a ص ل
+        ],
+      },
+      {
+        ayahNumber: 14,
+        mushafWordCount: 5,
+        referenceWords: [
+          { index: 0, units: [28, 31, 25, 34] }, // و a م aa
+          { index: 1, units: [2, 31, 9, 11, 34, 23, 31] }, // ء a د ر aa ك a
+          { index: 2, units: [25, 34] }, // م aa
+          { index: 3, units: [29, 31, 28, 25, 33] }, // ي a و م u
+          { index: 4, units: [24, 21, 31, 15, 24] }, // ل ف a ص ل
+        ],
+      },
+      {
+        ayahNumber: 15,
+        mushafWordCount: 3,
+        referenceWords: [
+          { index: 0, units: [28, 31, 29, 24, 33] }, // و a ي ل u
+          { index: 1, units: [29, 31, 28, 25, 31, 2, 32, 10, 32] },
+          { index: 2, units: [24, 32, 24, 25, 33, 23, 31, 10, 32, 3, 35, 26] },
+        ],
+      },
+    ];
+
+    // Exact Row 28 pattern: 77:13 misreads `ف ص` as `ت`, 77:14 drops `aa` in `وَمَآ`,
+    // then 77:14 finishes cleanly and 77:15 starts with `و a ل u`.
+    const stream = [
+      24, 32, 29, 31, 28, 25, 32, 24, 4, 31, 24, // 77:13 with `ف ص` -> `ت`
+      28, 31, 25, 2, 31, 9, 11, 34, 23, 31, 25, 34, 29, 31, 28, 25, 33, 24, 21, 31, 15, 24, // 77:14 missing `aa`
+      28, 31, 24, 33, // 77:15 start `و a ل u`
+    ];
+
+    const res = matchContinuousAyahStream(surah77Pair, stream);
+    expect(res.skippedAyahNumbers).toEqual([13]);
+    expect(res.completedAyahNumbers).toEqual([14]);
+    expect(res.mismatchedWordsByAyah[14]).toEqual([0]);
+    expect(res.activeOffset).toBe(2); // 77:15
+    expect(res.activeMatch.matchedUnits).toBe(2); // `و a` matched, stops at `ل` != `ي`
+  });
+
+  test('recovers on Row 29 77:19 -> 77:20 collapsed start via unique interior anchor AND handles clean current-ayah replay', () => {
+    const ayah19 = {
+      ayahNumber: 19,
+      mushafWordCount: 3,
+      referenceWords: [
+        { index: 0, units: [28, 31, 29, 24, 33] }, // و a ي ل u
+        { index: 1, units: [29, 31, 28, 25, 31, 2, 32, 10, 32] }, // ي a و م a ء i ذ i
+        { index: 2, units: [24, 32, 24, 25, 33, 23, 31, 10, 32, 3, 35, 26] }, // ل i ل م u ك a ذ i ب ii ن
+      ],
+    };
+    const ayah20 = {
+      ayahNumber: 20,
+      mushafWordCount: 4,
+      referenceWords: [
+        { index: 0, units: [2, 31, 24, 31, 25] }, // أَلَمْ
+        { index: 1, units: [26, 31, 8, 24, 33, 22, 23, 33, 25] }, // نَخْلُقكُّم
+        { index: 2, units: [25, 32, 25, 34, 2, 32] }, // مِّن مَّآءٍ
+        { index: 3, units: [25, 31, 27, 35, 26] }, // مَّهِينٍ
+      ],
+    };
+    const ayah21 = {
+      ayahNumber: 21,
+      mushafWordCount: 4,
+      referenceWords: [
+        { index: 0, units: [21, 31, 6, 19, 31, 24, 26, 34, 27, 33] },
+        { index: 1, units: [21, 35] },
+        { index: 2, units: [22, 31, 11, 34, 11, 32] },
+        { index: 3, units: [25, 31, 23, 35, 26] },
+      ],
+    };
+
+    // Case 1: 77:19 mangled (14/26), 77:20 opening collapsed, BUT `مِّن مَّآءٍ مَّهِينٍ`
+    // matches cleanly (11 unique units) -> jumps onto 77:20 instead of freezing on 77:19!
+    const collapsed20 = matchContinuousAyahStream(
+      [ayah19, ayah20, ayah21],
+      [
+        28, 31, 32, 10, 32, ...ayah19.referenceWords[2]!.units, // 77:19 missing يَوْمَ
+        31, 31, 25, 26, 31, 24, 33, 23, 33, // 77:20 collapsed start
+        25, 32, 25, 34, 2, 32, 25, 31, 27, 35, 26, // 77:20 clean `مِّن مَّآءٍ مَّهِينٍ`
+      ],
+    );
+    expect(collapsed20.completedAyahNumbers).toEqual([]);
+    expect(collapsed20.skippedAyahNumbers).toEqual([19]);
+    expect(collapsed20.activeOffset).toBe(1); // 77:20!
+    expect(collapsed20.activeMatch.status).toBe('ayah_complete_with_mismatch');
+    expect(collapsed20.activeMatch.matchedWordIndices).toEqual([2, 3]);
+
+    // Case 2: Reader pauses and replays 77:19 cleanly (26/26) while mic stays ON!
+    const replayed19 = matchContinuousAyahStream(
+      [ayah19, ayah20, ayah21],
+      [
+        28, 31, 32, 10, 32, ...ayah19.referenceWords[2]!.units, // mangled 77:19
+        ...ayah19.referenceWords.flatMap((w) => w.units), // clean 77:19 retry!
+        ...ayah20.referenceWords[0]!.units, // entering 77:20!
+      ],
+    );
+    expect(replayed19.skippedAyahNumbers).toEqual([]);
+    expect(replayed19.completedAyahNumbers).toEqual([19]);
+    expect(replayed19.activeOffset).toBe(1); // smoothly tracking 77:20!
+    expect(replayed19.activeMatch.matchedWordIndices).toEqual([0]);
+
+    // Case 3: Repeated chorus (`لِّلْمُكَذِّبِينَ`) shared between current and next ayah
+    // MUST NOT trigger a false Pass B interior jump!
+    const chorusAyahNext = {
+      ayahNumber: 20,
+      mushafWordCount: 2,
+      referenceWords: [
+        { index: 0, units: [99, 98, 97, 96, 95, 94, 93] },
+        { index: 1, units: [...ayah19.referenceWords[2]!.units] }, // repeated chorus!
+      ],
+    };
+    const noChorusJump = matchContinuousAyahStream(
+      [ayah19, chorusAyahNext],
+      [
+        28, 31, 32, 10, 32, ...ayah19.referenceWords[2]!.units, // partial 77:19
+        1, 88, 87, 86, ...ayah19.referenceWords[2]!.units, // repeated chorus only, NOT 77:20 opening
+      ],
+    );
+    expect(noChorusJump.skippedAyahNumbers).toEqual([]);
   });
 });

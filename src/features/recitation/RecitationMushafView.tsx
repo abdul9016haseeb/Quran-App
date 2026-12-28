@@ -47,6 +47,7 @@ interface RecitationMushafViewProps {
   liveMismatchWordIndex?: number | null;
   liveWordCountAligned?: boolean;
   liveCompletedAyahNumbers?: ReadonlySet<number>;
+  liveSkippedAyahNumbers?: ReadonlySet<number>;
 }
 
 export function RecitationMushafView({
@@ -74,6 +75,7 @@ export function RecitationMushafView({
   liveMismatchWordIndex = null,
   liveWordCountAligned = false,
   liveCompletedAyahNumbers,
+  liveSkippedAyahNumbers,
 }: RecitationMushafViewProps) {
   const theme = useAppTheme();
   const listRef = useRef<FlatList<Ayah> | null>(null);
@@ -181,6 +183,7 @@ export function RecitationMushafView({
       const pastLiveSeverities = liveMismatchSeveritiesByAyah?.[ayah.ayahNumber];
       const ayahHasMajorMismatch =
         ayahMistakes.length > 0 ||
+        (liveSkippedAyahNumbers?.has(ayah.ayahNumber) ?? false) ||
         (pastLiveMismatches?.some(
           (w) => (pastLiveSeverities?.[w] ?? 'major') === 'major',
         ) ??
@@ -481,6 +484,7 @@ export function RecitationMushafView({
       liveMismatchSeveritiesByAyah,
       liveMismatchedWordIndices,
       liveMismatchedWordsByAyah,
+      liveSkippedAyahNumbers,
       liveWordCountAligned,
       mistakesByAyah,
       mode,
