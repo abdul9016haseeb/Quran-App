@@ -59,6 +59,7 @@ export function BookmarksScreen() {
                 onPress={() =>
                   navigation.navigate('SurahReader', {
                     surahId: bookmark.surahId,
+                    ayahNumber: bookmark.ayahNumber,
                   })
                 }
                 style={({ pressed }) => [
@@ -165,8 +166,8 @@ export function BookmarksScreen() {
                 variant="caption"
                 style={{ flex: 1, fontSize: 10, lineHeight: 16 }}
               >
-                குறிப்புகள் இந்த அமர்வில் மட்டுமே நிலைத்திருக்கும். SQLite
-                சேமிப்பு அடுக்கு அடுத்த கட்டத்தில் இணைக்கப்படும்.
+                குறிப்புகள் இந்த அமர்வில் மட்டுமே நிலைத்திருக்கும்; குறிப்புகளுக்கான
+                சாதனச் சேமிப்பு இன்னும் இணைக்கப்படவில்லை.
               </AppText>
             </Card>
           </>

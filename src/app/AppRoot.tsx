@@ -1,3 +1,4 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Amiri_400Regular } from '@expo-google-fonts/amiri/400Regular';
 import { Amiri_700Bold } from '@expo-google-fonts/amiri/700Bold';
 import { NotoSansTamil_400Regular } from '@expo-google-fonts/noto-sans-tamil/400Regular';
@@ -8,15 +9,60 @@ import { NotoSerifTamil_400Regular } from '@expo-google-fonts/noto-serif-tamil/4
 import { NotoSerifTamil_600SemiBold } from '@expo-google-fonts/noto-serif-tamil/600SemiBold';
 import { NotoSerifTamil_700Bold } from '@expo-google-fonts/noto-serif-tamil/700Bold';
 import { useFonts } from 'expo-font';
-import React from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { SQLiteProvider } from 'expo-sqlite';
+import { StatusBar } from 'expo-status-bar';
+import React, { Component, Suspense, useCallback, useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { RootNavigator } from '../navigation/RootNavigator';
+import { TajweedSmokeHarness } from '../features/dev/TajweedSmokeHarness';
+import {
+  ensureQuranDatabaseReady,
+  QURAN_DB_NAME,
+} from '../services/storage/quranDatabaseBootstrap';
+import { hideBrandSplash } from './brandSplash';
 import { PreferencesProvider } from './providers/PreferencesProvider';
+import { StartupReadyContext } from './startupReadiness';
+
+const QURAN_DB_ASSET_ID: number = require('../../assets/quran.db');
+
+interface StartupErrorBoundaryState {
+  errorMessage: string | null;
+}
+
+class StartupErrorBoundary extends Component<
+  { children: React.ReactNode; onError: (message: string) => void },
+  StartupErrorBoundaryState
+> {
+  state: StartupErrorBoundaryState = { errorMessage: null };
+
+  static getDerivedStateFromError(error: unknown): StartupErrorBoundaryState {
+    const message =
+      error instanceof Error && error.message
+        ? error.message
+        : 'தரவுத்தளத்தைத் திறக்க முடியவில்லை.';
+    return { errorMessage: message };
+  }
+
+  componentDidCatch(error: unknown) {
+    const message =
+      error instanceof Error && error.message
+        ? error.message
+        : 'தரவுத்தளத்தைத் திறக்க முடியவில்லை.';
+    this.props.onError(message);
+  }
+
+  render() {
+    if (this.state.errorMessage) {
+      return null;
+    }
+    return this.props.children;
+  }
+}
 
 export function AppRoot() {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     Amiri_400Regular,
     Amiri_700Bold,
     NotoSansTamil_400Regular,
@@ -26,57 +72,162 @@ export function AppRoot() {
     NotoSerifTamil_400Regular,
     NotoSerifTamil_600SemiBold,
     NotoSerifTamil_700Bold,
+    ...Ionicons.font,
   });
+  const [dbReady, setDbReady] = useState(false);
+  const [dbError, setDbError] = useState<string | null>(null);
+  const [homeReady, setHomeReady] = useState(false);
+  const [bootstrapAttempt, setBootstrapAttempt] = useState(0);
 
-  if (!fontsLoaded) {
+  useEffect(() => {
+    let cancelled = false;
+
+    ensureQuranDatabaseReady(QURAN_DB_ASSET_ID)
+      .then(() => {
+        if (!cancelled) {
+          setDbReady(true);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          const message =
+            err instanceof Error
+              ? errorTextOrDefault(err)
+              : 'குர்ஆன் தரவுத்தளத்தைத் தயார் செய்ய முடியவில்லை.';
+          setDbError(message);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [bootstrapAttempt]);
+
+  const retryBootstrap = useCallback(() => {
+    setDbReady(false);
+    setDbError(null);
+    setHomeReady(false);
+    setBootstrapAttempt((attempt) => attempt + 1);
+  }, []);
+
+  const handleHomeReady = useCallback(() => {
+    setHomeReady(true);
+  }, []);
+
+  const handleSqliteError = useCallback((message: string) => {
+    setDbError(message);
+  }, []);
+
+  const activeError =
+    dbError ??
+    (fontError
+      ? fontError.message || 'எழுத்துருக்களை ஏற்ற முடியவில்லை.'
+      : null);
+
+  useEffect(() => {
+    if (homeReady || activeError) {
+      hideBrandSplash();
+    }
+  }, [homeReady, activeError]);
+
+  if (activeError) {
+    const errorTitle = dbError
+      ? 'தரவுத்தளப் புதுப்பிப்பில் பிழை ஏற்பட்டது. மீண்டும் முயலவும்.'
+      : 'செயலியின் எழுத்துருக்களை ஏற்ற முடியவில்லை. மீண்டும் முயலவும்.';
     return (
-      <View style={styles.loading}>
-        <View style={styles.loadingMark}>
-          <Text style={styles.loadingArabic}>القرآن</Text>
-        </View>
-        <Text style={styles.loadingTitle}>அல் குர்ஆன்</Text>
-        <ActivityIndicator
-          color="#C5A059"
-          size="small"
-          style={{ marginTop: 18 }}
-        />
+      <View accessibilityLabel={errorTitle} style={styles.errorContainer}>
+        <StatusBar style="light" />
+        <Text style={styles.errorText}>{errorTitle}</Text>
+        <Text style={styles.errorDetail} numberOfLines={3}>
+          {activeError}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="தயாரிப்பை மீண்டும் முயல்க"
+          onPress={retryBootstrap}
+          style={({ pressed }) => [
+            styles.retryButton,
+            { opacity: pressed ? 0.8 : 1 },
+          ]}
+        >
+          <Text style={styles.retryText}>மீண்டும் முயல்க</Text>
+        </Pressable>
       </View>
     );
   }
 
+  if (!fontsLoaded || !dbReady) {
+    return <View style={styles.root} />;
+  }
+
   return (
-    <SafeAreaProvider>
-      <PreferencesProvider>
-        <RootNavigator />
-      </PreferencesProvider>
-    </SafeAreaProvider>
+    <View style={styles.root}>
+      <SafeAreaProvider>
+        <PreferencesProvider>
+          <StartupReadyContext.Provider value={handleHomeReady}>
+            <StartupErrorBoundary
+              key={bootstrapAttempt}
+              onError={handleSqliteError}
+            >
+              <Suspense fallback={null}>
+                <SQLiteProvider
+                  databaseName={QURAN_DB_NAME}
+                  assetSource={{ assetId: QURAN_DB_ASSET_ID }}
+                >
+                  <RootNavigator />
+                </SQLiteProvider>
+              </Suspense>
+            </StartupErrorBoundary>
+          </StartupReadyContext.Provider>
+          {__DEV__ && homeReady ? <TajweedSmokeHarness /> : null}
+        </PreferencesProvider>
+      </SafeAreaProvider>
+    </View>
   );
 }
 
+function errorTextOrDefault(err: Error): string {
+  return err.message || 'குர்ஆன் தரவுத்தளத்தைத் தயார் செய்ய முடியவில்லை.';
+}
+
 const styles = StyleSheet.create({
-  loading: {
+  root: {
+    flex: 1,
+    backgroundColor: '#0B5D3B',
+  },
+  errorContainer: {
     flex: 1,
     backgroundColor: '#0B5D3B',
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 28,
   },
-  loadingMark: {
-    width: 84,
-    height: 84,
-    borderRadius: 42,
-    borderWidth: 1,
-    borderColor: '#C5A059',
+  errorText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    textAlign: 'center',
+    lineHeight: 21,
+  },
+  errorDetail: {
+    color: 'rgba(255,255,255,0.75)',
+    fontSize: 12,
+    textAlign: 'center',
+    marginTop: 8,
+  },
+  retryButton: {
+    marginTop: 18,
+    minHeight: 44,
+    minWidth: 140,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 22,
+    backgroundColor: '#C5A059',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 14,
   },
-  loadingArabic: {
-    color: '#C5A059',
-    fontSize: 24,
-  },
-  loadingTitle: {
-    color: '#FFFFFF',
-    fontSize: 20,
-    letterSpacing: 0.3,
+  retryText: {
+    color: '#0B5D3B',
+    fontSize: 14,
+    fontWeight: '600',
   },
 });

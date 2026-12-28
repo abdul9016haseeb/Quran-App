@@ -7,7 +7,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#F6F9F5",
+    "backgroundColor": "#0B5D3B",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.tamilquran.app"
@@ -28,7 +28,18 @@
     "plugins": [
       "expo-font",
       "expo-system-ui",
-      "./plugins/withBuildPerformance"
+      "./plugins/withBuildPerformance",
+      "./plugins/withBrandedSplash",
+      "./plugins/withTajweedFormer",
+      "expo-sqlite",
+      [
+        "expo-audio",
+        {
+          "recordAudioAndroid": false,
+          "microphonePermission": false,
+          "enableBackgroundPlayback": false
+        }
+      ]
     ]
   }
 }

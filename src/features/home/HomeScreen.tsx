@@ -12,6 +12,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAppTheme, usePreferences } from '../../app/providers/PreferencesProvider';
+import { useNotifyHomeReady } from '../../app/startupReadiness';
 import { AppText } from '../../components/ui/AppText';
 import { Card } from '../../components/ui/Card';
 import { IconButton, type IoniconName } from '../../components/ui/IconButton';
@@ -40,6 +41,7 @@ export function HomeScreen() {
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { resolvedMode, setThemePreference } = usePreferences();
   const [refreshed, setRefreshed] = useState(false);
+  const handleRootLayout = useNotifyHomeReady();
 
   const openSettingsTab = () =>
     navigation.navigate('MainTabs', { screen: 'Settings' });
@@ -49,7 +51,10 @@ export function HomeScreen() {
     navigation.navigate('MainTabs', { screen: 'Quran' });
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    <View
+      onLayout={handleRootLayout}
+      style={{ flex: 1, backgroundColor: theme.colors.background }}
+    >
       <StatusBar style="light" />
       <ScrollView
         contentContainerStyle={{ paddingBottom: theme.spacing.xxxl }}
@@ -253,7 +258,7 @@ export function HomeScreen() {
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`கடைசியாகப் படித்தது: அல்பகரா, வசனம் ${continueTarget.ayah}`}
+            accessibilityLabel={`மாதிரித் தொடர் வாசிப்பு: அல்பகரா, வசனம் ${continueTarget.ayah}`}
             onPress={() =>
               navigation.navigate('SurahReader', {
                 surahId: continueTarget.surahId,
@@ -292,13 +297,13 @@ export function HomeScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <AppText variant="caption" color={theme.colors.textMuted}>
-                கடைசியாகப் படித்தது
+                தொடர் வாசிப்பு · மாதிரி
               </AppText>
               <AppText variant="subheading" style={{ marginTop: 1 }}>
                 அல்பகரா · வசனம் {continueTarget.ayah}
               </AppText>
               <AppText variant="caption" style={{ fontSize: 10 }}>
-                பாகம் 30 · தமிழ் மொழிபெயர்ப்புடன்
+                பாகம் 3 · தமிழ் மொழிபெயர்ப்புடன்
               </AppText>
             </View>
             <View style={{ alignItems: 'flex-end' }}>
@@ -307,7 +312,7 @@ export function HomeScreen() {
                 color={theme.colors.primary}
                 style={{ fontSize: 11 }}
               >
-                42%
+                தொடர்
               </AppText>
               <Ionicons
                 name="chevron-forward"
@@ -499,10 +504,12 @@ export function HomeScreen() {
               onPress={openPrayerTab}
             />
             <ExploreCard
-              icon="information-circle-outline"
-              title="செயலி பற்றி"
-              caption="தரவு, உரிமங்கள், நிலை"
-              onPress={() => navigation.navigate('About')}
+              icon="mic-circle-outline"
+              title="ஒலியுடன் ஓது"
+              caption="ஓதும்போது அரபு சொற்கள் தோன்றும்"
+              badge="மாதிரி"
+              tone="recitation"
+              onPress={() => navigation.navigate('Recitation')}
             />
           </View>
 
@@ -519,8 +526,9 @@ export function HomeScreen() {
               align="center"
               style={{ fontSize: 10, lineHeight: 16 }}
             >
-              UI மாதிரி · குர்ஆன் உரை, மொழிபெயர்ப்பு மற்றும் ஒலி இன்னும்
-              இணைக்கப்படவில்லை.
+              குர்ஆன் உரையும் தமிழாக்கமும் ஆஃப்லைனில் தயார் · வசன ஒலி
+              AlQuran.cloud-இலிருந்து இணையத்தில் ஓடுகிறது · தொழுகை நேரங்கள்
+              மாதிரித் தரவு.
             </AppText>
           </View>
         </View>
@@ -570,42 +578,67 @@ function ExploreCard({
   icon,
   title,
   caption,
+  badge,
+  tone = 'default',
   onPress,
 }: {
   icon: IoniconName;
   title: string;
   caption: string;
-  onPress: () => void;
+  badge?: string;
+  tone?: 'default' | 'recitation';
+  onPress?: () => void;
 }) {
   const theme = useAppTheme();
+  const isRecitation = tone === 'recitation';
+  const iconContainerColor = isRecitation
+    ? theme.colors.primarySoft
+    : theme.colors.goldSoft;
+  const iconColor = isRecitation ? theme.colors.primary : theme.colors.goldText;
+  const borderColor = isRecitation
+    ? theme.colors.borderStrong
+    : theme.colors.border;
 
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={title}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        width: '48.4%',
-        backgroundColor: theme.colors.surface,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        borderRadius: theme.radii.lg,
-        padding: theme.spacing.lg,
-        opacity: pressed ? 0.75 : 1,
-      })}
-    >
+  const content = (
+    <>
       <View
         style={{
-          width: 36,
-          height: 36,
-          borderRadius: theme.radii.sm,
-          backgroundColor: theme.colors.goldSoft,
+          flexDirection: 'row',
           alignItems: 'center',
-          justifyContent: 'center',
+          justifyContent: 'space-between',
           marginBottom: theme.spacing.md,
         }}
       >
-        <Ionicons name={icon} size={18} color={theme.colors.goldText} />
+        <View
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: theme.radii.sm,
+            backgroundColor: iconContainerColor,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Ionicons name={icon} size={19} color={iconColor} />
+        </View>
+        {badge ? (
+          <View
+            style={{
+              paddingHorizontal: 7,
+              paddingVertical: 3,
+              borderRadius: theme.radii.xs,
+              backgroundColor: theme.colors.goldSoft,
+            }}
+          >
+            <AppText
+              variant="label"
+              color={theme.colors.goldText}
+              style={{ fontSize: 9, letterSpacing: 0.2 }}
+            >
+              {badge}
+            </AppText>
+          </View>
+        ) : null}
       </View>
       <AppText variant="subheading" style={{ fontSize: 15 }}>
         {title}
@@ -613,6 +646,37 @@ function ExploreCard({
       <AppText variant="caption" style={{ fontSize: 10, marginTop: 2 }}>
         {caption}
       </AppText>
+    </>
+  );
+
+  const cardStyle = {
+    width: '48.4%' as const,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor,
+    borderRadius: theme.radii.lg,
+    padding: theme.spacing.lg,
+  };
+
+  if (!onPress) {
+    return (
+      <View
+        accessibilityLabel={badge ? `${title}, ${badge}` : title}
+        style={cardStyle}
+      >
+        {content}
+      </View>
+    );
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      onPress={onPress}
+      style={({ pressed }) => [cardStyle, { opacity: pressed ? 0.75 : 1 }]}
+    >
+      {content}
     </Pressable>
   );
 }

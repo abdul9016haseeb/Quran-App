@@ -1,191 +1,135 @@
 # AGENTS.md — Tamil Quran App
 
-Operating instructions for human and AI contributors.
+Authoritative operating router for human and AI contributors. Load only what the
+task needs (§7); do not pre-read the whole documentation tree for routine work.
 
-**Read these first, in order:**
+## 1. Project & Stack
 
-1. `AGENTS.md` (this file)
-2. `requirements.md` — scope, non-goals, hard constraints
-3. `PROJECT_STATE.md` — what actually exists right now
-4. `docs/architecture/DECISIONS.md` — what is approved vs undecided
-5. `docs/development/WORKFLOW.md` — how to change the project safely
+A Tamil-first React Native Quran app: verified offline reading and FTS5 search
+for 114 surahs (6,236 ayahs) from bundled `assets/quran.db` (Tanzil Uthmani
+Arabic + QuranEnc `tamil_omar` Tamil), plus per-ayah recitation streamed from
+AlQuran.cloud. Prayer times and the Qibla compass stay labelled mock UI (`P-07`);
+audio is real but online-only, never bundled or cached. `src/data/mock/sampleAyahs.ts`
+is an emergency DB fallback only.
 
-If a request conflicts with `requirements.md` or an owner decision in
-`DECISIONS.md`, stop and ask. Do not silently widen scope.
-
----
-
-## 1. Project in one paragraph
-
-A Tamil-first Quran mobile app. The current milestone is a **UI foundation only**:
-a complete, polished, typed React Native interface with realistic navigation and
-interaction. There is no backend, no database, no auth, no audio engine, no
-sensor integration and no AI. All Quran/translation content on screen is
-**explicitly labelled placeholder** and is deliberately non-Quranic sample text.
-
-**Never invent Quranic verses, Tamil translations, hadith, or scholarly claims.**
-Never present mock data as if a service produced it.
-
----
-
-## 2. Stack (as installed, not aspirational)
-
-| Layer | Choice | Version |
+| Layer | Choice | Notes |
 |---|---|---|
-| Runtime | Expo SDK | 58.0.26 |
-| UI | React Native | 0.88.1 |
-| Language | TypeScript (strict) | 6.0.3 |
-| UI library | React | 19.3.0 |
-| Navigation | React Navigation: `native`, `native-stack`, `bottom-tabs` | v7 |
-| Fonts | `expo-font` + `@expo-google-fonts/*` | bundled |
-| Icons | `@expo/vector-icons` (Ionicons) | bundled |
+| Runtime / UI | Expo SDK `58.0.26`, RN `0.88.1` (New Arch only), React `19.3.0` | Strict TS `~6.0.3`, ESLint `^9.0.0` |
+| Navigation | React Navigation v7 | **Not** Expo Router; `src/app/` is root composition only |
+| Fonts / Icons | `expo-font` (Noto Sans/Serif Tamil, Amiri), Ionicons | Import package sub-paths only |
+| Offline data | `expo-sqlite ~58.0.18` + `assets/quran.db` | Settings in `user_preferences.db` |
+| Native | Local Expo module `modules/tajweed-engine/` (Kotlin + TS bridge), config plugins in `plugins/` | `ai.quranlab:tajweedformer:4.1.2`, **minSdk 26**, key from `android/local.properties` (ADR-018) |
 
-Rationale and alternatives: `docs/architecture/TECHNOLOGY_EVALUATION.md`.
-This is a **React Navigation** project, not Expo Router. `src/app/` is an
-application-layer folder (providers, root composition), **not** a file-router
-directory. Do not add `_layout.tsx` or `expo-router` imports.
+## 2. Critical Safety Restrictions
 
-### SDK discipline
+### Content & licensing integrity
+- **Never invent, paraphrase, or "fix" Quranic Arabic, Tamil translations, hadith or scholarly claims.**
+- `assets/quran.db` is the single scriptural source (rebuild only via `scripts/`; never hand-edit binary). Never remove or weaken `SampleBadge` / `SAMPLE_DATA_LONG` disclosures or pretend mock data is live.
+- `src/data/canonicalSurahs.ts` must not be edited from memory; corrections need a cited source and DB validation.
+- **Licences:** app source is MIT. Tanzil Arabic is CC BY 3.0; QuranEnc `tamil_omar` keeps QuranEnc's terms. **TNTJ translation is all rights reserved — never scrape, bundle, or temporarily include it.** Commercial audio, prayer APIs and the Quran Lab SDK's production terms remain unresolved (`P-03`, `P-07`, `P-10`–`P-12`).
 
-Expo breaks APIs between SDK releases. Before using an Expo or React Native API:
+### Scope lock
+`requirements.md` §2.2 lists what is out of scope. The only AI/audio/microphone
+exception is §2.3 (Android-only recitation-verification R&D, ADR-018); it does
+not extend to production screens, scoring claims or iOS. Anything not already in
+§2.1/§2.3 needs an owner decision in `DECISIONS.md` first: backend, auth, sync,
+new databases or persisted keys, `expo-location`/`expo-sensors`, notifications,
+new permissions, new dependencies or additional ML models.
 
-1. Confirm the SDK major in `package.json`.
-2. Check `https://docs.expo.dev/versions/v58.0.0/` or the relevant RN docs.
-3. Prefer an installed module over a new dependency.
+### Native build safety
+- **Never run `npx expo prebuild --clean` without owner approval.** It deletes the generated `android/` folder; `plugins/withBrandedSplash.js` regenerates the splash theme, `MainActivity.kt`, `BrandSplashModule.kt` and its package registration.
+- `android/` and `ios/` are generated and gitignored. Never treat them as source; change the config plugin or local Expo module instead.
+- Never run `npm install` to fix a Gradle error: it deletes `node_modules/expo-modules-core/android/build` and forces a cold rebuild.
 
-Install packages with `npx expo install <package>` so versions stay SDK-compatible.
-Do not run plain `npm install` for Expo/RN packages.
+## 3. Scoped Authorisation & Git Policy
 
----
+Once the owner authorises a task and its scope, read/search the repo, edit files
+**within that scope**, and run the §5 ladder without repeated confirmation.
 
-## 3. Commands
+**Always STOP and ask before:** expanding scope; installing/removing dependencies
+or editing `package.json`/`app.json`/`opencode.json`; modifying `assets/quran.db`,
+SQLite schemas, navigation architecture or `minSdk`; touching archival folders
+(`mockup/original/`, `mockup/stitch_redesign/`, `mockup/legacy_reference/`,
+`docs/architecture/sources/`); running `expo prebuild --clean`; any Git
+write/ref-mutating command (`commit`, `push`, `merge`, `rebase`, `checkout -b`,
+`branch -d`, `reset`, `stash`, `tag`, `clean`) or destructive shell operation.
+Report changes; the owner decides when to commit.
 
-```bash
-npm run typecheck     # tsc --noEmit  (must pass)
-npm run lint          # eslint .      (must pass with 0 warnings)
-npm run doctor        # npx expo-doctor
-npm start             # Metro dev server
-npm run android       # open on Android emulator/device
-npx expo run:android  # native build (generates android/, currently git-ignored)
-npx expo export --platform android   # bundle smoke test
-```
+## 4. Coding & UI Conventions
 
-`npx expo lint` is broken in this environment (it demands an older ESLint).
-Use `npm run lint` instead. Do not "fix" this by downgrading ESLint.
+- **Structure:** feature-first under `src/features/<feature>/`; shared primitives in `src/components/ui/`.
+- **Exports & types:** named exports for screens; routes in `src/navigation/types.ts` before `RootNavigator`; `type` imports, no `any`, no non-null assertions to silence `tsc`.
+- **Theme & fonts:** `src/theme/tokens.ts` via `useAppTheme()`; zero raw hex or ad-hoc font sizes in screens; Tamil and RTL Arabic in separate text nodes.
+- **Accessibility:** every interactive control needs a Tamil label/role and ≥44×44 dp target. Prayer Times and Qibla stay separate screens. Disclosures live in `src/constants/app.ts`.
+- **Kotlin → JS bridge (ADR-018):** operations resolve a typed error map `{ code, message, fix, docs, cause?: { stage, reason, httpStatus, errorName, errorCode, needs } }`; never throw raw exceptions across the bridge, never log the SDK key, and never emit `onEngineError` for a cancellation — cancellation is classified as `CANCELLED` and emits one take-completed event.
 
-**Definition of done for any code change:** `npm run typecheck` passes,
-`npm run lint` passes with zero warnings, and any affected screen has been
-launched and inspected on a device or emulator (or the limitation is stated
-explicitly).
+## 5. Verification Ladder
 
----
+Run only the rung that matches the change; report which rung you reached.
 
-## 4. Hard rules
+| Change | Verify |
+|---|---|
+| Docs only | `git diff --check`; no build |
+| `src/**` TS/UI | `npm run verify` (typecheck + lint + Jest tests, 0 warnings); Metro reload for JS |
+| `modules/*/src/**` bridge | `npm run verify` **+** `cd android && ./gradlew :tajweed-engine:compileDebugKotlin` |
+| `modules/*/android/**` Kotlin | module compile → `cd android && ./gradlew :app:compileDebugKotlin` |
+| `plugins/**`, `app.json`, deps, manifest | compile → `cd android && ./gradlew :app:assembleDebug` |
+| ABI/APK requested | `npm run apk:debug` (two ABIs) or `TAMIL_QURAN_ARCHS=<abi>` |
+| Optional pre-release JS bundle smoke test | `npx expo export --platform android` |
+| Device behaviour (owner-requested) | `device:list` → `device:install` → `device:logcat` |
 
-### 4.1 Content integrity
+Never build an APK for docs, skill or JS-only changes, and never take device
+evidence without an explicit request. The export bundle check is optional and
+pre-release only, not routine UI verification. `npm run doctor` needs network and
+applies to dependency/Expo-config changes only; `npx expo lint` is broken here —
+use `npm run lint`.
 
-- All displayed Quran text and Tamil translation currently comes from
-  `src/data/mock/sampleAyahs.ts` and is **non-Quranic placeholder copy**.
-- Every placeholder ayah carries `isPlaceholder: true` and must render the
-  `SampleBadge` / `SAMPLE_DATA_LONG` disclosure.
-- Never extend `MOCK_SURAHS` from memory. It contains factual metadata for the
-  first 12 surahs only; the full verified 114-surah dataset is pending.
-- Never remove or weaken a placeholder badge to make a screen look "finished".
-- Do not add real scripture, translation text, or audio URLs without an owner
-  decision recorded in `docs/architecture/DECISIONS.md`.
+## 6. Minimal Documentation Policy
 
-### 4.2 Licensing
+Git commits record individual changes; documentation records stable contracts,
+evidence and current blockers only.
 
-- No licence has been chosen for this repository. Do not add a `LICENSE` file,
-  SPDX identifier, or open-source claim.
-- TNTJ Tamil translation is treated as **all rights reserved** until written
-  permission exists. Do not scrape, bundle, or "temporarily" include it.
-- Arabic text source, audio rights, and prayer API terms are unresolved. Do not
-  imply otherwise in UI copy, README, or commit messages.
-- Do not invent a repository URL, maintainer identity, pricing, or API limits.
+| Change | Documentation |
+|---|---|
+| Small visual or bug fix | Usually none; context in the commit body |
+| Visible behaviour change | Handoff for `docs/development/SCREEN_SPEC.md` |
+| Architecture decision | Append an ADR in `docs/architecture/DECISIONS.md` |
+| Requirement / scope change | Handoff for `requirements.md` |
+| Verification evidence or test strategy | Handoff for `docs/development/TESTING.md` |
+| Status, blocker or active-work shift | Handoff for `PROJECT_STATE.md` (summarise, link evidence) |
+| Major milestone or release | `CHANGELOG.md` |
 
-### 4.3 Scope
+The build agent does not edit the four doc-sync-owned files (`PROJECT_STATE.md`,
+`requirements.md`, `docs/development/SCREEN_SPEC.md`,
+`docs/development/TESTING.md`) during feature work; it prepares a handoff. If an
+older prompt's finish checklist conflicts, this table and `WORKFLOW.md` §9 win.
 
-Do not add, without an explicit owner request:
+## 7. Skills & Document Router
 
-- backend services, databases, auth, cloud sync
-- SQLite/AsyncStorage persistence (preferences are intentionally in memory)
-- audio playback, downloads, or reciter audio
-- `expo-location`, `expo-sensors`, notifications, or permissions
-- AI/ML libraries, models, or microphone access
+Load a skill when its row matches; do not load all three.
 
-If a task seems to need one of these, write the proposal in
-`docs/development/IMPLEMENTATION_PLAN.md` and ask first.
+| Task | Load |
+|---|---|
+| Screens, UI, theme, fonts, SQLite reads, Expo config | `expo-rn-ui` |
+| `modules/**`, `plugins/**`, Gradle, ABI, APK, adb, Waydroid | `android-native-build` |
+| TajweedFormer bridge, lifecycle, snapshots, diagnostics | `tajweed-engine-native` |
 
-### 4.4 UI and design
+| Need | Read |
+|---|---|
+| What works / mocked / blocked (`P-xx`, `K-xx`) | `PROJECT_STATE.md` |
+| Screen behaviour and copy constraints | `docs/development/SCREEN_SPEC.md` |
+| Product scope, FR/NFR IDs | `requirements.md` §2–§4 |
+| ADRs and pending owner decisions | `docs/architecture/DECISIONS.md` |
+| Build/device recipes; doc ownership, status vocabulary, handoff | `docs/development/WORKFLOW.md` |
+| QA matrix, device evidence, test plan | `docs/development/TESTING.md` |
+| Visual reference mapping and screenshot rules | `mockup/README.md` |
+| Milestone roadmap | `docs/development/IMPLEMENTATION_PLAN.md` |
 
-- Colours, spacing, radii, typography come from `src/theme/tokens.ts` via
-  `useAppTheme()`. No raw hex values or ad-hoc font sizes in screens.
-- Keep the green/white identity and gold accent. The TNTJ-style mockups in
-  `mockup/original/` are the **primary** reference; `mockup/stitch_redesign/`
-  is secondary.
-- Prayer Times and Qibla are **separate screens**. Do not merge them.
-- Support light and dark modes through the existing provider; check both.
-- Tamil and Arabic must render with the bundled fonts (`Noto Sans Tamil`,
-  `Noto Serif Tamil`, `Amiri`). Do not rely on system fallback.
-- Every interactive element needs an accessibility label/role and a touch
-  target of at least 44×44 dp where practical.
+## 8. AI Development Workflow
 
-### 4.5 Code conventions
-
-- Feature-first folders: `src/features/<feature>/`, shared primitives in
-  `src/components/ui/`.
-- Screens are named exports (`export function HomeScreen()`), not default exports.
-- Route params are typed in `src/navigation/types.ts`; add new routes there
-  first, then to `RootNavigator`.
-- Use `type` imports for types. No `any`. No non-null assertions to silence
-  the compiler.
-- Relative imports use the depth of the file. Components inside
-  `src/features/*/components/` import shared code via `../../../`.
-- Keep user-facing copy in Tamil where the mockups do; status/disclosure copy
-  lives in `src/constants/app.ts`.
-- Prefer small, focused components. Avoid premature abstraction.
-
----
-
-## 5. Repository map
-
-```text
-App.tsx                     entry → AppRoot
-index.ts                    Expo registerRootComponent
-src/app/                    root composition + global providers
-src/navigation/             typed routes, tabs, theme bridge
-src/theme/tokens.ts         colours, spacing, type scale
-src/components/ui/          reusable primitives (AppText, Card, …)
-src/features/<feature>/     screens and feature components
-src/data/mock/              labelled mock data
-src/types/content.ts        shared domain types
-mockup/                     preserved visual references (do not edit)
-docs/architecture/          evaluation, decisions, source material
-docs/development/           workflow, plan, testing, screen spec
-prompts/                    task prompts for AI agents
-```
-
-`mockup/` and `docs/architecture/sources/` are archival. Never modify or delete
-them; copy if you need to annotate.
-
----
-
-## 6. Git
-
-- The repository currently has **no commits**. Do not create the initial commit
-  unless the owner explicitly asks.
-- `android/` and `ios/` are generated by prebuild and are git-ignored. Never
-  hand-edit them; change `app.json` or config plugins instead.
-- Commit messages, when eventually used, must be accurate about what works.
-  Do not claim "audio added" when only UI exists.
-
----
-
-## 7. When you finish a task
-
-1. Run typecheck and lint.
-2. Launch the affected screens and check light/dark plus a small-screen layout.
-3. Update `PROJECT_STATE.md` if capabilities changed.
-4. Update `CHANGELOG.md` under `[Unreleased]`.
-5. Report what is real, what is mocked, and what is still blocked.
+Roles, status vocabulary, approval rules, handoff template and review procedure
+live in **`docs/development/WORKFLOW.md` §9**; do not re-derive them here. Short
+form: implement → verify (§5) → review your own diff → report what is real,
+verified and missing → owner accepts or rejects → then prepare a handoff. Never
+commit or invoke `doc-sync` automatically, and never claim documentation was
+updated without a reviewed diff.

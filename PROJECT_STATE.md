@@ -1,251 +1,86 @@
 # Project State — Tamil Quran App
 
-**Last updated:** 18 November 2026
-**Milestone:** 0 — UI foundation
-**Version:** 0.1.0
-**Repository state:** no commits, no remote, no licence chosen
-
-This is the canonical handover document. If it disagrees with the code, the code
-is right — fix this file. Do not describe intentions as if they were features.
+**Updated:** 28 December 2026 · **Branch:** `feature/quran-audio-ai-transcription` (HEAD `7fb868c`) · **Version:** `0.1.0` (MIT)
+**Milestone:** Phase 0 UI + Phase 1 offline Quran reading & settings persistence; Android-only recitation-verification R&D — M0–M1.3a, live Mushaf recitation tracking/hardening (`8aae007`, `e727e7f`, `7fb868c`), Jest test suite (`15/15` suites, `95/95` tests) and GitHub Actions CI active; release APK built & installed on Oppo A15s `CPH2179` (`TESTING.md` §24)
 
 ---
 
-## 1. One-line status
+## 1. Works Today
 
-A complete, typed, interactive React Native UI for a Tamil-first Quran app, with
-all Quranic/translation content and every live capability explicitly and visibly
-mocked. No backend, storage, audio, sensors or AI.
+- **Offline Quran Reading & Search:** All 114 surahs (6,236 ayahs) from bundled `assets/quran.db` (Tanzil Uthmani Arabic + QuranEnc `tamil_omar` Tamil) with FTS5 search (`src/data/quranRepository.ts`). Arabic queries match vocalised and unvocalised spelling through search-only normalisation (displayed Arabic/Tamil stay verbatim) and Tamil queries match the stored translation. Existing installations whose database predates the search columns are upgraded before `SQLiteProvider` mounts (`src/services/storage/quranDatabaseBootstrap.ts`), leaving `user_preferences.db` intact.
+- **App Shell & Screens (11 screens):** Home, Quran index (`SurahIndexScreen`), continuous-column Surah reader (`SurahReaderScreen` with Both/Arabic/Tamil modes & font sliders), Search, Bookmarks, Prayer Times, Qibla, Reciter picker, Settings, Appearance, About. The Android build ships the branded launcher/adaptive/favicon icon set and a single continuous native startup splash that hands off directly onto the laid-out Home; Ionicons is preloaded with the Tamil/Arabic fonts. The Quran tab mounts eagerly (`lazy: false`) and the static 114-surah index is a memoised list inside a `ScrollView` (no `FlatList`), so the first tab switch is ready without a cold list mount.
+- **Settings Persistence & Typography:** Theme (system/light/dark), Arabic font size, Tamil font size, reading mode and selected reciter persist across restarts as key/value rows in the existing SQLite `user_preferences.db`. Values are validated and clamped on load (`src/services/storage/preferenceSchema.ts`, `preferencesStorage.ts`) and hydrated synchronously before the first screen render. Bundled Noto Sans Tamil, Noto Serif Tamil, and Amiri fonts.
+- **Per-Verse Recitation (online):** Tap any verse to stream that ayah from AlQuran.cloud (`src/features/audio/audioSource.ts`, `useAyahAudio.ts`); the dock shows real progress, play/pause, previous/next, Repeat One, auto-advance through the surah and inline playback failures. Seven reciters are wired; Saad Al-Ghamdi stays disabled (no verified ayah-level edition). Nothing is downloaded or cached. Repeat One repeats the active ayah across completion cycles; switching it off mid-ayah lets that ayah finish and then advances normally. Top-aligned autoscroll aligns each newly playing or resumed ayah to the top of the reading area below the header (`useAyahAutoscroll.ts`); manual scrolling works between ayah transitions and paused playback leaves scrolling unrestricted.
+- **Measured performance (CPH2179, dev mode):** Reader/list scrolling improved. Raw measurements, evidence, and unverified release-APK checks are recorded in `docs/development/TESTING.md` §7 and §13; this state file summarises rather than duplicating them.
+- **Android platform floor:** `minSdkVersion` is now 26 (Android 8.0) because the `tajweedformer:4.1.2` native SDK requires it (`plugins/withTajweedFormer.js`); Android 7.0/7.1 (API 24–25) devices are no longer supported. `npm run apk:release` now targets `arm64-v8a,armeabi-v7a`.
 
----
+## 2. Mocked UI (Visibly Labelled)
 
-## 2. What actually works
+- **Prayer Times & Qibla:** Illustrative timings (`Colachel` sample) and static `294.4°` compass (`P-07` blocked).
+- **Recitation needs a network connection:** Audio is streamed per verse, never bundled or cached; offline the dock reports the failure and text reading is unaffected. Saad Al-Ghamdi has no verified ayah-level edition, so his row stays disabled.
+- **Session-Only Content:** Bookmarks reset on restart and reading position is not tracked yet (`P-08` open); these are content data, not settings. Theme, font sizes, reading mode and reciter choice now persist (see §1). Repeat One resets when the surah changes or the audio dock is closed.
 
-| Capability | Status | Notes |
-|---|---|---|
-| App launch + font loading | Working | Branded splash, then Home |
-| Tab navigation | Working | Home / Quran / Prayer / Settings |
-| Stack navigation | Working | Reader, Qibla, Search, Bookmarks, Appearance, Reciter, About |
-| Theme switching | Working | system / light / dark, instant |
-| Light + dark palettes | Working | Token-driven; dark needs design review |
-| Tamil/Arabic typography | Working | Bundled Noto Sans/Serif Tamil + Amiri |
-| Reader font sizing | Working | Arabic 22–46, Tamil 13–26 |
-| Reading modes | Working | Both / Arabic / Tamil |
-| Surah metadata | Working (partial) | First 12 surahs only, factual |
-| Surah index filtering | Working | Local, by name/number |
-| Search | Working (partial) | Surah metadata only |
-| Bookmarks | Working (session) | In-memory; resets on restart |
-| Reader audio dock UI | Working (visual) | Controls update state; no sound |
-| Prayer times layout | Working (visual) | Illustrative timings only |
-| Qibla compass | Working (visual) | Static needle, sample bearing |
-| Reciter selection | Working (session) | Persists only in memory |
-| Settings reset | Working | Restores in-memory defaults |
-| About/status disclosure | Working | Licence and scope stated |
-| Native Android build | Working | Built and installed on the emulator; see §6 |
-| Offline operation | Working | No network code exists |
+## 3. Known Blockers & Open Defects
 
----
+- **Pending Owner Decisions (`docs/architecture/DECISIONS.md`):** `P-03` audio: provider settled by ADR-017 (AlQuran.cloud streaming) but commercial/redistribution terms still open; `P-04`/`P-05` backend/sync, `P-07` prayer method/location, `P-08` bookmarks/reading-position persistence scope, `P-10`–`P-13` AI/platform/commercial/branding.
+- **Recitation verification is partial (Android only, Arabic recitation only):** the native SDK 4.1.2 bridge, a `__DEV__` sample-clip/live-microphone harness, M0 metadata diagnostics and bounded take snapshots, M1.1a runtime validation, M1.1b explicit Quran reference-pack fetching/ayah inspection, M1.2a's offline pure-Kotlin CTC/Viterbi aligner and M1.2b's snapshot-to-ayah alignment integration (`aa4a0a9`) exist. M0, M1.1a, M1.1b and M1.2b have physical-device validation on an Oppo A15s (`CPH2179`), and M1.2b is owner accepted for private R&D (`TESTING.md` §23). M1.2b aligns retained `timing_log_probs` from a completed take against an explicitly selected ayah in the dev harness only; it is diagnostic word-timing alignment, not a Tajweed correctness score, automatic Surah/Ayah detection or calibrated verdict. M1.3a Stage 1 (`568f809`, accepted 16 December 2026) adds generic pure-Kotlin CTC forward/Viterbi scoring and independent family-threshold classification, but it is not wired into the harness and establishes no recitation accuracy. On live microphone takes, SDK 4.1.2 does not expose the exact captured sample count (`audioDurationMs: null`, `inAudio: n/a`), and `session.finish()` flushes chunk-boundary padding and `c16_l64` lookahead frames past recorded speech, so live word timestamps must not be presented as exact speech timings. The M1.3a detection experiment, Stage 2 harness integration, calibrated feedback and any user-facing recitation screen are not started, and no recitation-accuracy benchmark exists. Stage 1 received no physical-device verification; frame-matrix normalization and SDK token conventions have not yet been checked on actual experiment captures. Voice analysis is Arabic Quran recitation only: there is no Tamil voice recognition, transcription or audio alignment. A development SDK key is in use (production key, Play signing-certificate registration and iOS are pending), and `P-10` stays open. Scope: `requirements.md` §2.3, with NFR-05/NFR-06 reconciled on 9 December 2026 to the owner-selected "Quran Lab Option A" privacy posture (offline reading/search remains analytics-free; SDK registration and model/reference download need connectivity; inference runs on device; the dev harness is the only microphone path; the app ships no learner-audio upload or recording-contribution feature; SDK telemetry is anonymous, has no per-app off switch, and the SDK's own recording sharing is learner-consented and not app-controlled). Evidence: `TESTING.md` §16–§19 (M0) and §20–§23 (M1.1a–M1.2b).
+- **Open Technical Defects:**
+  - `K-12` (High): Hardware/system back exits app on pushed screens (header back works).
+  - `K-15` (High): Search and bookmark navigation open reader at ayah 1 (no target-ayah deep link).
+  - `K-17` (Med): DB build lacks a committed manifest/checksum (`quran_info.json` is git-ignored).
+  - `K-08` (Resolved in part): App-level Jest suite (`npm run verify` runs `typecheck` + `lint` + `jest`; `15/15` suites, `95/95` tests at `7fb868c`) and GitHub Actions CI are now active alongside the JVM unit tests in `modules/tajweed-engine/`. `npm run doctor` still requires network.
+  - **Live recitation SDK limit (`TajweedFormer 4.1.2`):** Oppo A15s testing (`TESTING.md` §24) confirmed most severe errors on imam speaker playback came from speaker-to-mic attenuation rather than the matcher; direct user voice was near-exact except reproducible post-*waqf* onset drops (e.g., `77:45`, `77:46`). Windowed forced alignment over `timing_log_probs` vs greedy CTC has not been benchmarked yet.
 
-## 3. What is mocked (and visibly labelled)
+## 4. Active Work & Next Steps
 
-| Mock | Location | Label shown |
-|---|---|---|
-| Arabic + Tamil ayah text | `src/data/mock/sampleAyahs.ts` | `SampleBadge` + long disclosure |
-| Surah metadata | `src/data/mock/surahs.ts` | Inline note on index screen |
-| Prayer timings | `src/data/mock/prayerTimes.ts` | "மாதிரித் தரவு" / calculation pending |
-| Qibla bearing | `src/data/mock/prayerTimes.ts` | Sensor caveat on Qibla screen |
-| Reciters / audio | `src/data/mock/reciters.ts` | "audio not connected" per row |
-| Initial bookmarks | `src/data/mock/bookmarks.ts` | Contextual empty/initial state |
-| Continue-reading target | `src/features/home/HomeScreen.tsx` | Part of sample hero content |
+Status entries carry the branch and HEAD at which they were recorded. The `feature/surah-reader-screen` work is merged into `feature/quran-audio-ai-transcription`: that branch's tip `256f092` is an ancestor of the code baseline `aa4a0a9`, so the reader/audio, settings-persistence and splash entries below are all on the current branch.
 
-The Arabic/Tamil placeholder strings are deliberately **non-Quranic**. They must
-not be replaced with generated scripture.
+**TajweedFormer recitation-verification milestones** (Android-only private R&D; detailed evidence in `TESTING.md` §16–§23):
 
----
-
-## 4. What does not exist
-
-- Real Quran text or any Tamil translation of the Quran
-- Backend, API client, database, SQLite, AsyncStorage, accounts, sync
-- Audio files, URLs, streaming, downloads, background audio
-- Location, compass/magnetometer, notifications, any runtime permission
-- AI, speech recognition, microphone access, models
-- Persistence of any preference or bookmark
-- Analytics, crash reporting, telemetry
-- CI/CD, EAS config, signing, store metadata
-- iOS build verification
-- Automated tests
-- A repository licence or public URL
-
----
-
-## 5. Structure and dependencies
-
-```text
-App.tsx → src/app/AppRoot.tsx
-  SafeAreaProvider → PreferencesProvider → RootNavigator
-```
-
-- Entry: `index.ts` registers `App`.
-- Navigation: React Navigation v7 (`native`, `native-stack`, `bottom-tabs`),
-  route contract in `src/navigation/types.ts`.
-- Runtime deps: Expo 58.0.26, React Native 0.88.1, React 19.3.0, navigation v7,
-  safe-area-context, screens, expo-font, expo-status-bar, vector-icons, three
-  Google Fonts packages.
-- Dev deps: TypeScript 6.0.3, ESLint 9 + `eslint-config-expo`, `@types/react`.
-- No state library, UI kit, animation library or HTTP client.
-
-Full rationale: `docs/architecture/TECHNOLOGY_EVALUATION.md`.
-
----
-
-## 6. Verification record
-
-### Static checks
-
-| Check | Command | Result |
-|---|---|---|
-| TypeScript | `npm run typecheck` | **Pass** |
-| ESLint | `npm run lint` | **Pass, 0 warnings** |
-| Expo doctor | `npm run doctor` | **Pass (20/20)** |
-| Android bundle | `npx expo export --platform android` | **Pass** |
-
-### Native runtime
-
-| Check | Result |
+| Milestone | Status |
 |---|---|
-| `npx expo run:android` | **Pass** — three Gradle builds completed; final APK installed on `Medium_Phone` (Android 14, 1080×2400, 420 dpi) |
-| Cold launch | **Pass** — splash then Home, no crash |
-| Home | **Pass** — light mode |
-| Quran index | **Pass** — light mode |
-| Reader | **Pass** — both, Arabic-only and Tamil-only modes |
-| Appearance | **Pass** — light and dark mode |
-| Settings | **Pass** — light mode |
-| Prayer Times | **Pass** — today list and notification card (dark not yet checked) |
-| Search / Bookmarks / Qibla / Reciter / About | Not yet inspected |
-| Monthly prayer table | Not yet inspected |
-| Dark mode on all screens | Partially verified (Appearance only) |
+| M1.1a — SDK 4.1.2 integration | Completed (`0765abb`) |
+| M1.1b — Reference fetching and inspection | Accepted for private R&D (`0765abb`; owner direction, 15 December 2026) |
+| M1.2a — Pure Kotlin Viterbi aligner | Completed; 15 JVM tests passed (`0765abb`) |
+| M1.2b — Real SDK snapshot alignment integration | Owner accepted (`aa4a0a9`; 25 JVM tests + Oppo CPH2179 Tests A–E passed, 15 December 2026) |
+| M1.3a Stage 1 — Pure-Kotlin CTC scorer and family-threshold classifier | Accepted (`568f809`; 39 JVM tests passed, 16 December 2026) |
+| M1.3a — Detection feasibility experiment and harness stages | Not started; Stage 2 not authorised |
 
-Any screen not explicitly listed as inspected should be treated as unverified.
-This section is updated only with results that were actually observed.
+- **Committed (`43d7fb7`, `9276cd1`; owner acceptance not recorded):** AI development-harness and documentation corrections. Nothing here is user-facing. `43d7fb7` carries the OpenCode skills, native guardrails and BrandSplash migration; `9276cd1` carries the prompt simplification and doc-sync permission cleanup.
+  - **P0:** `AGENTS.md` corrections (scope lock, verification ladder, doc ownership), ADR-018 in `docs/architecture/DECISIONS.md` (Android-only TajweedFormer 4.1.1 recitation-verification R&D), `docs/development/WORKFLOW.md` §9 workflow corrections, the superseded marker on `docs/development/WORKFLOW_EFFICIENCY_AUDIT.md`, and the BrandSplash source migration to config plugin + templates (details in the splash entry below).
+  - **P1:** three OpenCode skills — `.opencode/skills/expo-rn-ui/`, `.opencode/skills/android-native-build/`, `.opencode/skills/tajweed-engine-native/`.
+  - **P2:** prompt simplification across the six prompts (`01`–`06`) and doc-sync permission cleanup in `.opencode/agents/doc-sync.md`.
+  - **Implemented** and statically **Verified:** `npm run verify` passed, `git diff --check` passed, `cd android && ./gradlew :app:compileDebugKotlin --offline` passed, and the BrandSplash generation harness passed 16/16 checks. **Not Device verified:** no device or emulator run was performed for this harness work. **Owner accepted:** not recorded.
+- **Active (M0 committed `86ac2a6`; M1.1a, M1.1b and M1.2a committed `0765abb`; recorded at HEAD `0765abb`):** Android-only on-device recitation-verification R&D (`modules/tajweed-engine/`, `ai.quranlab:tajweedformer:4.1.2`) plus the `__DEV__` smoke harness mounted from `src/app/AppRoot.tsx`. Nothing here is user-facing.
+  - **M0 — SDK 4.1.1 diagnostics and take snapshots (committed `86ac2a6`):** **Implemented** and **Verified** statically (`npm run verify`, `git diff --check`) and by native build (`:tajweed-engine:compileDebugKotlin`, `:app:assembleDebug`). **Device verified** on the physical Oppo A15s (Android 10 / API 29): runtime `sdk.version=4.1.1`, model `v4.0.0` (`5deaf748…`), CPU backend, `context=c16_l64`, prepare `33,968 ms`; `FINISHED` takes with take IDs 1–2, `CANCELLED` take 3 with no spurious engine error, and `BACKGROUND` take 4 with no auto-restart; microphone released; take-1 snapshot `2,488` frames / `1,612,224` B / `5 ms` copy and take-2 `368` frames / `238,464` B / `1 ms` with 5 retained heads and 0 missing; release dropped retained bytes to `0`; `droppedChunks: 0`. **Owner accepted:** not recorded. At M0 the reference pack was not downloaded (`isDownloaded=false`), so the `inspectReferenceAyahAsync` `reference_missing` path was not observed; M1.1b later acquired the pack (§21).
+  - **Stage 1–2:** Android SDK feasibility and native infrastructure with the sample-clip smoke test — committed `e828f79`; **Owner accepted**.
+  - **Stage 3:** Live-microphone harness and lifecycle cancellation-classification fix — committed (`0551ced`, `30670ad`), device-tested on CPH2179 and the Waydroid container; **Owner accepted:** not recorded.
+  - **M1.1a — SDK 4.1.2 integration (committed `0765abb`):** **Completed** and **Device verified** on the physical Oppo A15s (Android 10 / API 29). The SDK moved from 4.1.1 to 4.1.2, the Android project was regenerated, `minSdkVersion` stayed at 26, `keepDebugSymbols` was applied for `libqlcore.so`, and a debug APK built successfully. The development key configuration was restored and verified, and the existing debug signing identity was preserved, so the APK installed as an update. The SDK initialised, the development key was accepted with a TEE/attested state observed, model `4.0.0` downloaded once and was then reused from cache, and sample-clip plus live Arabic microphone recognition passed. Stop, cancellation and background interruption passed, `AudioRecord` was released after termination, and no crash or ANR was observed. The historical ~21.5 s chunk stall did **not** reproduce during bounded testing, but no directly comparable stress benchmark was run, so a 4.1.2 performance improvement is **not** proven. Evidence: `TESTING.md` §20.
+  - **M1.1b — Quran reference fetching and inspection (committed `0765abb`):** **Accepted for private R&D** (owner direction in this documentation sync; no separate formal acceptance record). Adds explicit, user-triggered reference-pack acquisition, cached-reference reuse and native per-ayah inspection with opt-in unit ids, wired through the TypeScript facade and the `__DEV__` harness. Invalid surah/ayah inputs are rejected, fetching and microphone listening are mutually exclusive in the bridge (refusal and control-disabling paths are code-verified; a real in-flight fetch racing a live take was not exercised on hardware), and the scope stays Arabic-only. Verified Hafs ʿan ʿĀṣim ayah results, the word-bar separator mapping and the first-download caveat are recorded in `TESTING.md` §21. The harness disables Start Mic, Mic (2s Silence) and Run Sample Clip while a fetch is running.
+  - **M1.2a — Pure Kotlin CTC/Viterbi aligner (committed `0765abb`):** **Completed**; 15 JVM tests passed with zero skipped, failures or errors, and the module compiles. `AyahTimingAligner.kt` is standalone Kotlin with no Android, Expo, React Native or SDK runtime dependency, implementing the Quran Lab Engine Step 10 state graph, CTC blank handling, log-space Double DP, deterministic transitions, backtracked unit spans and word aggregation, with reference validation and a DP allocation guard. The 2:282 synthetic run is a **desktop JVM** measurement only. It is **not** connected to `TakeSnapshot` data and produces no Tajweed verdict. Evidence: `TESTING.md` §22.
+  - **M1.2b — Real SDK snapshot alignment integration:** **Owner accepted (`aa4a0a9`, 15 December 2026).** Connects retained `timing_log_probs` and cached Quran reference units into `AyahTimingAligner` via `TakeSnapshotAligner` and `TakeLifecycleCoordinator`, surfacing diagnostic word timings and separate audio (`audioDurationMs`) vs model (`modelDurationMs`) durations in `TajweedSmokeHarness.tsx`. On live microphone takes, `audioDurationMs` is `null` (SDK 4.1.2 does not expose sample count) and `c16_l64` `session.finish()` lookahead/padding extends model frames beyond speech.
+  - **M1.3a Stage 1 — Pure-Kotlin CTC scorer and family-threshold classifier:** **Accepted (`568f809`, 16 December 2026).** Adds generic CTC forward/Viterbi scoring, input/normalization diagnostics and independent family-threshold classification, with no SDK, Quran-reference, snapshot or bridge integration. Compilation and all 39 module JVM tests pass. An independent Claude review found no blocking correctness defect; its reported 20,000-case random stress check was external and is not part of the repository test suite. **Not device verified.** No recitation detection accuracy is established, and matrix normalization/token conventions remain unverified on real captures. **M1.3a Stage 2 and the detection experiment are not started or authorised.**
+  - **M2 — calibrated recitation decision engine:** Not started. A Viterbi path score is not Tajweed correctness; recognition validation and Tajweed feedback remain later tasks.
+  - Production Mushaf feedback UI: not implemented. Accuracy benchmarking: not performed.
+  - Performance investigation: pending. The Oppo A15s dev build previously showed a 1,435 ms frame stall, 19 MB young GC, skipped frames and ~444 MB PSS; the M0 PSS readings in `TESTING.md` §19 are noisy and not attributable to the snapshot alone. Waydroid x86_64 / SDK 4.1.0 results do not establish 4.1.2 physical-device, thermal or release performance.
 
-### Environment notes
+  Evidence: `TESTING.md` §16 (Stages 1–2), §17 (Stage 3), §18 (Waydroid cancellation regression, SDK 4.1.0), §19 (M0 SDK 4.1.1 device validation), §20 (M1.1a SDK 4.1.2 device validation), §21 (M1.1b reference fetching and inspection) and §22 (M1.2a aligner and JVM tests). The `src/features/home/HomeScreen.tsx` change made during Stage 1–2 was deliberately excluded from `e828f79` and is unrelated to this record.
+- **Branded app icon set, Ionicons preload and single continuous native startup splash (feature committed `03b7c80`, documentation `7b2d018`; both ancestors of the code baseline `9276cd1`):** **Implemented**; `npm run verify`, `git diff --check`, and `:app:compileDebugKotlin --offline` pass, so **Verified**. **Device verified:** owner-reported on a physical Oppo A15s (Android 10 / API 29). **Owner accepted.** No emulator run was executed from the CLI after the final edit; Android 12+ `windowSplashScreen*`, iOS and web launch behaviour stay unverified (evidence and limits in `TESTING.md` §15). A follow-up BrandSplash source migration is **committed in `43d7fb7`**: `plugins/withBrandedSplash.js` now renders `plugins/templates/BrandSplashModule.kt` and `plugins/templates/MainActivity.kt` instead of relying on a hand-applied `android/` overlay, so `npx expo prebuild` regenerates the native splash rather than dropping it. That migration is **Implemented** (static verification and BrandSplash generation harness 16/16 above) and committed, but **not Device verified** and **not Owner accepted**; the plugin and `plugins/templates/` must stay in step.
+- **Active (recorded at HEAD `1314506`; owner acceptance not recorded):** Task 1 — persist the five user-configurable settings (theme, Arabic size, Tamil size, reading mode, reciter) in the existing `user_preferences.db`, with no new database, dependency or schema change beyond new key/value rows; bookmarks and reading position remain session-only (`P-08`). **Implemented** and statically **Verified** (`npm run verify`, `git diff --check`, Metro dev bundle, and ad-hoc schema/storage harnesses — evidence in `TESTING.md` §14). **Not Device verified:** the Android emulator disconnected before the A–E restart tests could run. **Owner accepted:** not recorded. Includes Tamil disclosure-copy updates on Settings, Appearance and the reader with no layout change.
+- **Active (committed `7868558`; owner acceptance not recorded):** Reader/list performance pass and Repeat One ayah playback on `feature/surah-reader-screen`. **Implemented**; `npm run verify` (typecheck + lint) and `git diff --check` pass, so **Verified**; CPH2179 dev-mode checks were reported, so **Device verified** (reported). Not yet verified: release-APK timing comparison, final-ayah completion on a live device, and reciter switching with Repeat One ON. Also active: documentation handoff workflow in `docs/development/WORKFLOW.md` §9 — **Implemented**, pending owner review.
+- **Recently resolved (owner-verified on Android emulator, 7 Dec 2026):** `K-14` Arabic search normalisation (search-only dual FTS5 representations; display text unchanged) and `K-16` existing-install database upgrade (pre-mount check; outdated database replaced once; `user_preferences.db` preserved).
+- **Active (`8aae007`, `e727e7f`, `7fb868c`; CI owner-reported passing):** Live Mushaf recitation matching, `session_open` zombie-session recovery, shared-opening guard (`77:29 → 77:30`, `77:47 → 77:49`), green-word preservation on auto-advance, and multi-ayah `handleAnalyze` guard (details in `SCREEN_SPEC.md`, measurements and Oppo evidence in `TESTING.md` §24). **Implemented**, **Verified** (`15/15` Jest suites, `95/95` tests), and **Device verified** at `7fb868c` (Release APK) on Oppo A15s `CPH2179`.
+- **Immediate Next Steps:**
+  1. Open a PR from `feature/quran-audio-ai-transcription` to `develop` (stash `.opencode/agents/doc-sync.md`, `.opencode/skills/expo-rn-ui/SKILL.md`, and `opencode.json` before switching branches locally).
+  2. Decide whether to report the `TajweedFormer 4.1.2` post-*waqf* onset drop to Quran Lab / check for a newer SDK, or benchmark windowed forced-alignment over `timing_log_probs`.
+  3. Remaining app defects/items: reader target-ayah deep-linking (`K-15`), hardware back (`K-12`), DB version/checksum manifest (`K-17`), release-build frame-time benchmark, and remaining dark-mode/emulator screens.
 
-- `npx expo lint` fails with an ESLint version complaint; use `npm run lint`.
-- `npm audit` reports 35 advisories (2 moderate, 33 high), mostly transitive in
-  the Expo/RN toolchain. Not triaged; do not force-fix.
-- Prebuild reported: `userInterfaceStyle` requires `expo-system-ui`. Dark-mode
-  surfaces still work through app state, but installing `expo-system-ui` is the
-  correct follow-up for native system UI / splash theming.
+## 5. Authoritative References
 
-### Build performance (measured 18 Nov 2026)
-
-Full analysis: `docs/performance/BUILD_PERFORMANCE_ANALYSIS.md`.
-
-| Measurement | Value |
-|---|---|
-| Warm `./gradlew :app:assembleDebug` | **22 s**, 13 of 223 tasks executed, 1.3 GB peak RSS |
-| `npx expo export --platform android` | **12–13 s**, 2.5 MB Hermes bundle + **1.9 MB** assets (was 11 MB total / 7.9 MB assets) |
-| Metro dev-server start | ~3.5 s |
-| First-ever native build (previous session) | 33 m 46 s — included 4 ABIs, Gradle 9.4.1 download, emulator running, zram swapping |
-| Files from `mockup/` in the bundle | **0** (imported nowhere; MD5-compared against the export) |
-
-Why the first build was slow, in short: RN 0.88 is New-Architecture-only, so
-Fabric/TurboModule C++ for the app, `react-native-screens`,
-`react-native-safe-area-context` and `expo-modules-core` is compiled locally
-(570 objects vs 252 in the Old-Architecture comparison project), it was
-compiled for four ABIs at once, and the emulator plus 16 parallel compiler jobs
-exhausted 13 GB of RAM into zram.
-
-Current dev configuration is applied by `plugins/withBuildPerformance.js`
-(re-applied on every `expo prebuild`): `reactNativeArchitectures=x86_64`,
-`org.gradle.workers.max=6`, `org.gradle.caching=true`,
-`org.gradle.jvmargs=-Xmx3072m`, R8 and PNG crunching disabled.
-
-Font and icon imports use package sub-paths
-(`@expo-google-fonts/<family>/<weight>`, `@expo/vector-icons/Ionicons`) so only
-the 10 TTFs actually used are bundled instead of all 47 shipped by the barrels.
-`.easignore` keeps `mockup/`, `docs/` and `prompts/` out of EAS uploads; it has
-no effect on Metro or Gradle.
-
-Two operational rules matter more than any config value:
-
-1. Use Metro for JS-only changes; do not rebuild native for them.
-2. Do not run `npm install` unless dependencies change — it deletes
-   `node_modules/expo-modules-core/android/build` (313 MB of C++) and the next
-   build recompiles it.
-
-**Physical phone:** the dev build is x86_64-only, so the phone needs either
-Expo Go (`npx expo start --go`, no build) or `npm run android:phone`, which
-builds `arm64-v8a` and installs over adb. Recipes and caveats are in
-`docs/development/WORKFLOW.md` §2.
-
----
-
-## 7. Known issues
-
-| ID | Issue | Severity | Notes |
-|---|---|---|---|
-| K-01 | Preferences/bookmarks reset on restart | Medium | Expected for this milestone; persistence is pending (P-08) |
-| K-02 | Surah dataset limited to 12 | Medium | Deliberate; do not extend from memory |
-| K-03 | Prayer data is not valid for any date/location | High if trusted | Clearly labelled in UI |
-| K-04 | Qibla is static | High if trusted | Sensor integration pending (P-07) |
-| K-05 | Audio dock is non-functional | Low | Labelled |
-| K-06 | Dark mode not art-directed | Low | Functional tokens only |
-| K-07 | `expo-system-ui` installed to resolve native theme handling | Resolved | Added `~58.0.7`; rebuild applied |
-| K-08 | No automated tests | Medium | Plan in `TESTING.md` |
-| K-09 | iOS unverified | Medium | Environment limitation |
-| K-10 | `npm audit` advisories untriaged | Medium | Toolchain transitive |
-| K-11 | `android/` generated during build | Info | Git-ignored; do not edit by hand |
-| K-12 | Hardware/system back exits the app from pushed screens | High | Manifest has `enableOnBackInvokedCallback="false"`, but a `BackHandler` listener never receives the event; Android finishes the activity. Header back works. Suspect target SDK 36 / Android 14 predictive-back dispatch. Needs verification with a real gesture and a native back-handling fix. |
-| K-13 | First Gradle build took ~34 min on this machine | Resolved | Cold-build one-time costs (4 ABIs + Gradle 9.4.1 download + emulator + zram swap). Warm builds are now 22 s. Single-ABI dev builds and capped workers are applied via `plugins/withBuildPerformance.js`; see `docs/performance/BUILD_PERFORMANCE_ANALYSIS.md`. |
-
----
-
-## 8. Blocking decisions
-
-All `user-approved: no` in `docs/architecture/DECISIONS.md`:
-
-- P-01 Arabic text edition/source
-- P-02 Tamil translation and permission
-- P-03 Audio provider and rights
-- P-04 Backend choice
-- P-05 Accounts/sync
-- P-06 Offline scope
-- P-07 Prayer method/madhab and location strategy
-- P-08 Persistence scope
-- P-09 App licence/public repository
-- P-10 AI execution model
-- P-11 Platform scope
-- P-12 Commercial vs non-commercial
-- P-13 Branding and final name
-
----
-
-## 9. Next step
-
-1. **Owner manual test:** verify hardware/system back from Reader, Appearance and
-   Qibla. If it still exits, the fix is native back dispatch (see K-12), not a JS
-   navigation change.
-2. Owner reviews the UI on a device and approves or lists visual changes.
-3. Finish inspecting Search, Bookmarks, Qibla, Reciter picker, About and dark mode.
-4. Decide P-01 and P-02 so Phase 1 (verified content + SQLite) can start.
-5. Triages `npm audit` without breaking SDK compatibility.
-6. Add a minimal automated test setup once Phase 1 introduces logic worth
-   testing.
-
-Do not start backend, audio or AI work before the corresponding decisions are
-recorded.
-
----
-
-## 10. How to resume
-
-```bash
-cd Tamil-Quran-App
-npm install
-npm run typecheck && npm run lint && npm run doctor
-npm start                 # or: npx expo run:android
-```
-
-Then read `AGENTS.md`, `requirements.md`, this file, and
-`docs/development/IMPLEMENTATION_PLAN.md` before changing anything.
+- Rules, commands & routing: `AGENTS.md`
+- Product scope & FRs: `requirements.md`
+- Architecture decisions: `docs/architecture/DECISIONS.md`
+- Screen behaviour: `docs/development/SCREEN_SPEC.md`
+- QA matrix & test plan: `docs/development/TESTING.md`
+- Build/device recipes: `docs/development/WORKFLOW.md`
+- Release history: `CHANGELOG.md`

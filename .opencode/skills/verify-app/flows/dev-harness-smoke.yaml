@@ -1,0 +1,14 @@
+appId: com.tamilquran.app
+---
+- launchApp:
+    clearState: false
+    stopApp: true
+- assertVisible: "தமிழ் வாசிப்பு"
+- tapOn: "Open TajweedFormer Dev Smoke Harness"
+- assertVisible: ".*TajweedFormer V4 Smoke Harness.*"
+- assertVisible: "Engine Status"
+- assertVisible: "Prepare Model"
+- assertVisible: ".*Quran Reference Pack.*"
+- tapOn: "Close Smoke Harness"
+- assertNotVisible: ".*TajweedFormer V4 Smoke Harness.*"
+- assertVisible: "தமிழ் வாசிப்பு"

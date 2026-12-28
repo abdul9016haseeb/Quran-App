@@ -1,26 +1,39 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useCallback } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useAppTheme } from '../../../app/providers/PreferencesProvider';
-import { AppText } from '../../../components/ui/AppText';
 import { getRevelationLabel } from '../../../data/mock/surahs';
 import type { Surah } from '../../../types/content';
 
 interface SurahRowProps {
   surah: Surah;
-  onPress: () => void;
+  onPress?: () => void;
+  onSelect?: (surahId: number) => void;
   showDivider?: boolean;
 }
 
-export function SurahRow({ surah, onPress, showDivider = true }: SurahRowProps) {
+function SurahRowComponent({
+  surah,
+  onPress,
+  onSelect,
+  showDivider = true,
+}: SurahRowProps) {
   const theme = useAppTheme();
+
+  const handlePress = useCallback(() => {
+    if (onSelect) {
+      onSelect(surah.id);
+      return;
+    }
+    onPress?.();
+  }, [onPress, onSelect, surah.id]);
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${surah.nameTamil}, ${surah.ayahCount} வசனங்கள்`}
-      onPress={onPress}
+      onPress={handlePress}
       style={({ pressed }) => [
         styles.container,
         {
@@ -28,62 +41,94 @@ export function SurahRow({ surah, onPress, showDivider = true }: SurahRowProps) 
           paddingHorizontal: theme.spacing.lg,
           borderBottomWidth: showDivider ? StyleSheet.hairlineWidth : 0,
           borderBottomColor: theme.colors.divider,
-          backgroundColor: pressed ? theme.colors.surfaceMuted : 'transparent',
+          backgroundColor: pressed
+            ? theme.colors.surfaceMuted
+            : theme.colors.surface,
         },
       ]}
     >
       <View style={styles.badgeWrap}>
         <View
-          style={{
-            position: 'absolute',
-            width: 34,
-            height: 34,
-            borderRadius: 7,
-            backgroundColor: theme.colors.primarySoft,
-            transform: [{ rotate: '45deg' }],
-          }}
+          style={[
+            styles.badgeDiamond,
+            { backgroundColor: theme.colors.primarySoft },
+          ]}
         />
-        <AppText
-          variant="label"
-          color={theme.colors.onPrimarySoft}
-          style={{ fontSize: 12, letterSpacing: 0 }}
+        <Text
+          maxFontSizeMultiplier={1.8}
+          style={[
+            styles.badgeText,
+            {
+              fontFamily: theme.fonts.tamilSemiBold,
+              color: theme.colors.onPrimarySoft,
+            },
+          ]}
         >
           {surah.id}
-        </AppText>
+        </Text>
       </View>
 
       <View style={styles.textBlock}>
-        <AppText variant="subheading" numberOfLines={1}>
-          {surah.nameTamil}
-        </AppText>
-        <AppText
-          variant="caption"
-          color={theme.colors.textMuted}
+        <Text
+          maxFontSizeMultiplier={1.8}
           numberOfLines={1}
-          style={{ marginTop: 1 }}
+          textBreakStrategy="simple"
+          style={[
+            styles.titleText,
+            {
+              fontFamily: theme.fonts.tamilSemiBold,
+              fontSize: theme.fontSize.subheading,
+              lineHeight: theme.lineHeight.subheading,
+              color: theme.colors.text,
+            },
+          ]}
+        >
+          {surah.nameTamil}
+        </Text>
+        <Text
+          maxFontSizeMultiplier={1.8}
+          numberOfLines={1}
+          textBreakStrategy="simple"
+          style={[
+            styles.subtitleText,
+            {
+              fontFamily: theme.fonts.tamilRegular,
+              fontSize: theme.fontSize.caption,
+              lineHeight: theme.lineHeight.caption,
+              color: theme.colors.textMuted,
+            },
+          ]}
         >
           {surah.meaningTamil} · {surah.ayahCount} வசனங்கள் ·{' '}
           {getRevelationLabel(surah.revelation)}
-        </AppText>
+        </Text>
       </View>
 
-      <AppText
-        variant="arabicSmall"
-        color={theme.colors.textSecondary}
-        style={{ marginLeft: theme.spacing.sm }}
+      <Text
+        maxFontSizeMultiplier={1.8}
+        style={[
+          styles.arabicText,
+          {
+            fontFamily: theme.fonts.arabic,
+            color: theme.colors.textSecondary,
+            marginLeft: theme.spacing.sm,
+          },
+        ]}
       >
         {surah.nameArabic}
-      </AppText>
+      </Text>
 
       <Ionicons
         name="chevron-forward"
         size={16}
         color={theme.colors.textMuted}
-        style={{ marginLeft: 6 }}
+        style={styles.chevron}
       />
     </Pressable>
   );
 }
+
+export const SurahRow = React.memo(SurahRowComponent);
 
 const styles = StyleSheet.create({
   container: {
@@ -97,7 +142,32 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: 10,
   },
+  badgeDiamond: {
+    position: 'absolute',
+    width: 34,
+    height: 34,
+    borderRadius: 7,
+    transform: [{ rotate: '45deg' }],
+  },
+  badgeText: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
   textBlock: {
     flex: 1,
+  },
+  titleText: {
+    fontSize: 16,
+  },
+  subtitleText: {
+    marginTop: 1,
+  },
+  arabicText: {
+    fontSize: 20,
+    lineHeight: 34,
+    writingDirection: 'rtl',
+  },
+  chevron: {
+    marginLeft: 6,
   },
 });

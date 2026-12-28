@@ -1,0 +1,20 @@
+appId: com.tamilquran.app
+---
+- launchApp:
+    clearState: false
+    stopApp: true
+- assertVisible: "தமிழ் வாசிப்பு"
+- assertVisible: "குர்ஆனைப் படிக்கத் தொடங்கு"
+- tapOn: "குர்ஆனைப் படிக்கத் தொடங்கு"
+- assertVisible: "114 அத்தியாயங்கள் · தமிழ்"
+- assertVisible: "அல்ஃபாத்திஹா, 7 வசனங்கள்"
+- tapOn: "அல்ஃபாத்திஹா, 7 வசனங்கள்"
+- assertVisible: "1. அல்ஃபாத்திஹா"
+- assertVisible: "இரண்டும்"
+- assertVisible: "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ"
+- assertVisible: "பேரருளாளன் பேரன்பாளன் அல்லாஹ்வின் பெயரால்."
+- assertVisible: ".*Tanzil.*QuranEnc.*"
+- back
+- assertVisible: "114 அத்தியாயங்கள் · தமிழ்"
+- tapOn: ".*, முகப்பு"
+- assertVisible: "தமிழ் வாசிப்பு"

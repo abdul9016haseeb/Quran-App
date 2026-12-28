@@ -39,3 +39,20 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Raw dataset cache
+scripts/data/
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Local machine AI/MCP config
+.agents/
+
+# Local Expo module build outputs
+modules/*/android/build/
+
+# Ad-hoc development screenshots (tracked baseline files stay tracked)
+mockup/development_screenshots/latest/
+

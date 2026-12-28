@@ -1,6 +1,6 @@
 # Architecture Decision Record — Tamil Quran App
 
-**Last updated:** 18 November 2026
+**Last updated:** 14 December 2026
 **Format:** lightweight ADR. Each decision records status, whether the owner has
 approved it, the context, the choice, and what would reverse it.
 
@@ -120,7 +120,8 @@ does not license the app itself or its content.
 
 ## ADR-006 — Mock content only, explicitly and visibly labelled
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-012, ADR-013 and ADR-014 (19 Nov 2026); kept for
+  history. Placeholder copy now exists only as a database-read fallback.
 - **user-approved:** yes (brief: never fabricate Quranic verses/translations)
 - **Date:** 18 Nov 2026
 
@@ -143,7 +144,7 @@ are recorded as approved decisions. See pending decisions P-01 and P-02.
 
 ## ADR-007 — Preferences and bookmarks live in memory only
 
-- **Status:** Accepted (current milestone)
+- **Status:** Superseded in part by ADR-015 (theme preference only)
 - **user-approved:** partial (UI-first, no database)
 - **Date:** 18 Nov 2026
 
@@ -161,7 +162,8 @@ without changing screens.
 
 ## ADR-008 — No backend, database, auth, audio engine, sensors or AI in this phase
 
-- **Status:** Accepted
+- **Status:** Superseded in part by ADR-014 (bundled read-only database). No
+  backend, auth, audio, sensors or AI were added.
 - **user-approved:** yes (brief: UI-first; no backend/database/auth/audio/AI)
 - **Date:** 18 Nov 2026
 
@@ -172,6 +174,13 @@ by design.
 
 **Consequences.** The prototype is fully offline and private. Every one of these
 areas is an explicit pending decision below.
+
+**Partially superseded.** The "no audio engine / non-functional audio dock"
+clause is superseded by ADR-017 (2 Dec 2026), which adds online per-verse
+recitation. The "no on-device AI" clause is limited — for the Android-only
+recitation-verification R&D carve-out only — by ADR-018 (14 Dec 2026). No
+backend, auth, sensor, notification or user-facing AI scope is reopened by
+either change.
 
 ---
 
@@ -218,7 +227,7 @@ data layer can replace `src/data/mock` without touching feature folders.
 
 ## ADR-011 — Placeholder app identifiers, no repository or licence claim
 
-- **Status:** Accepted provisionally
+- **Status:** Superseded by ADR-016 (MIT licence and public repository)
 - **user-approved:** no
 - **Date:** 18 Nov 2026
 
@@ -231,22 +240,253 @@ submission. No `LICENSE` file exists. Do not publish or claim open source.
 
 ---
 
+## ADR-012 — Offline Arabic Quran text: Tanzil Project (Uthmani)
+
+- **Status:** Accepted
+- **user-approved:** yes (owner confirmed Tanzil Uthmani text)
+- **Date:** 18 Nov 2026
+
+**Decision.** Use Tanzil Project Uthmani Quran text (Version 1.1) covering all 114
+Surahs and 6,236 Ayahs. Retain exact Uthmani diacritics and Harakat. License:
+Creative Commons Attribution 3.0. Attribution documented in constants and UI.
+
+---
+
+## ADR-013 — Offline Tamil translation: Shaykh Omar Sharif ibn Abdussalam (QuranEnc)
+
+- **Status:** Accepted
+- **user-approved:** yes (owner confirmed QuranEnc `tamil_omar`)
+- **Date:** 18 Nov 2026
+
+**Decision.** Use the complete 114-Surah (6,236 Ayah) Tamil translation by
+Shaykh Omar Sharif ibn Abdussalam sourced from QuranEnc.com. TNTJ / PJ translation
+is explicitly excluded. Attribution documented in constants and UI.
+
+---
+
+## ADR-014 — Bundled SQLite database with FTS5 search via expo-sqlite
+
+- **Status:** Accepted
+- **user-approved:** partial (owner requested complete offline reading)
+- **Date:** 18 Nov 2026
+
+**Decision.** Bundle a 13.5 MB SQLite database at `assets/quran.db` loaded via
+`expo-sqlite` and `metro.config.js`. Contains `surahs`, `ayahs`, and `ayahs_search`
+(FTS5) for instant offline reading and full-text search with zero network calls.
+
+---
+
+## ADR-015 — Persist only the theme preference, in SQLite
+
+- **Status:** Accepted
+- **user-approved:** partial (theme persistence was requested; the storage choice
+  is reversible)
+- **Date:** 19 Nov 2026
+
+**Decision.** `user_preferences.db` stores a single `theme_preference` row
+through `src/services/storage/preferencesStorage.ts`. Font sizes, reading mode,
+reciter selection, bookmarks and reading position remain React state.
+
+**Consequences.** The theme survives a restart with no flash. Everything else
+resets, and the UI says so. Do not add further keys without resolving P-08.
+
+---
+
+## ADR-016 — MIT licence and public repository
+
+- **Status:** Accepted
+- **user-approved:** yes (owner confirmed MIT as authoritative, 19 Nov 2026)
+- **Date:** 19 Nov 2026
+
+**Decision.** App source code is licensed **MIT**, copyright (c) 2026 Abdul
+Haseeb, at `https://github.com/abdul9016haseeb/Quran-App`. The `LICENSE` file
+lives on `develop`/`main`.
+
+**Consequences.** Supersedes ADR-011. Documentation, README and About must state
+MIT and may link the repository. The licence covers code only: Tanzil Arabic
+(CC BY 3.0), the QuranEnc `tamil_omar` translation, fonts (SIL OFL) and any
+future audio keep their own terms.
+
+---
+
+## ADR-017 — Per-ayah recitation streamed from AlQuran.cloud
+
+- **Status:** Accepted (personal use); commercial release still gated by P-12
+- **user-approved:** yes (owner asked for "every verse to have audio of the imam", 2 Dec 2026)
+- **Date:** 2 Dec 2026
+
+**Decision.** Every verse plays **ayah-level** recitation streamed directly from
+the AlQuran.cloud CDN (`https://cdn.islamic.network/quran/audio/{bitrate}/{edition}/{globalAyah}.mp3`)
+through `expo-audio`. Nothing is bundled, downloaded or cached to disk, so the
+6,236-file, 1.9–3.1 GiB size problem does not arise. The global ayah index
+(1–6236) is derived at runtime from `src/data/canonicalSurahs.ts`, the same
+canonical table the reader uses, so there is no second ayah-count list to drift.
+
+Reciter → edition map (bitrates verified with ranged `206` responses):
+
+| Reciter | Edition | Bitrate |
+|---|---|---|
+| Mishary Rashid Alafasy (default) | `ar.alafasy` | 128 |
+| Abdul Basit Abdus Samad | `ar.abdulbasitmurattal` | 192 |
+| Abdul Rahman Al-Sudais | `ar.abdurrahmaansudais` | 192 |
+| Maher Al-Muaiqly | `ar.mahermuaiqly` | 128 |
+| Saud Al-Shuraim | `ar.saoodshuraym` | 64 |
+| Mahmoud Khalil Al-Husary | `ar.husary` | 128 |
+| Muhammad Siddiq Al-Minshawi | `ar.minshawi` | 128 |
+
+**Consequences.**
+
+- `audioSource.ts` is the single allow-list. Reciters absent from it (currently
+  Saad Al-Ghamdi, no verified ayah-level edition) are disabled in the picker and
+  their play controls are inert — never silently substituted with another
+  reciter's voice.
+- Playback is **foreground only**: the `expo-audio` config plugin is
+  configured with `recordAudioAndroid: false`, `microphonePermission: false`
+  and `enableBackgroundPlayback: false`, so the build requests no microphone
+  permission and registers no media foreground service.
+- Requires network at play time; no offline recitation. Offline text and search
+  remain unaffected.
+- Adding `expo-audio` is a native dependency: an `expo run:android` rebuild is
+  required before playback works.
+- Licence position: AlQuran.cloud/islamic.network permits streaming for personal
+  and educational use; redistribution and commercial terms are not settled.
+  `P-03` stays open for commercial distribution and is tracked with `P-12`.
+
+---
+
+## ADR-018 — Android-only TajweedFormer 4.1.1 recitation-verification R&D
+
+- **Status:** Accepted for R&D only; no user-facing recitation feature. Production
+  remains gated by P-10 (AI execution model), P-11 (platform scope) and P-12
+  (commercial intent)
+- **user-approved:** yes (owner authorised the Android-only recitation-verification
+  R&D and its infrastructure, `requirements.md` §2.3; infrastructure committed
+  `e828f79`)
+- **Date:** 14 December 2026
+
+**Context.** ADR-008 recorded "no backend, database, auth, audio engine, sensors
+or AI in this phase"; ADR-017 later allowed streamed recitation. The owner then
+approved a narrow Android-only step towards on-device recitation verification,
+but no ADR records that decision, so the decision log still reads as if on-device
+AI were forbidden. This ADR closes that gap without reopening the excluded scope.
+
+**Decision.** The app wraps the third-party Maven SDK
+`ai.quranlab:tajweedformer:4.1.1` in a local Expo module
+(`modules/tajweed-engine/`, Kotlin `TajweedEngineModule.kt` + `TakeSnapshot.kt`,
+typed TypeScript facade in `modules/tajweed-engine/src/`) and configures it with
+`plugins/withTajweedFormer.js`.
+
+- **Minimum Android version:** API 26 (Android 8.0). The plugin raises
+  `android.minSdkVersion` to 26 and the module clamps its own `minSdkVersion` to
+  `max(rootProject minSdk, 26)`; the SDK cannot run below API 26.
+- **API key:** supplied at build time only, from `QURANLAB_KEY` in
+  `android/local.properties` (or a `-P` Gradle property) into
+  `BuildConfig.QURANLAB_KEY`. The key is never committed, never bundled in JS and
+  never logged. A development key is in use; a production key, Play
+  signing-certificate registration and iOS are unresolved.
+- **Native packaging:** `keepDebugSymbols += ['**/libqlcore.so']` is required so
+  the SDK's own integrity check passes; the plugin and the module both apply it.
+- **Manifest and privacy:** the SDK's manifest contributes `RECORD_AUDIO` to the
+  merged app manifest. Only the `__DEV__` harness exercises it, through the
+  standard Android runtime prompt; no shipping screen requests a permission or
+  captures audio. The approved privacy posture is NFR-06 and `requirements.md`
+  §2.3: offline reading and search stay analytics-free, and the owner accepted
+  the vendor's anonymous SDK telemetry and SDK-managed opt-in audio sharing.
+  Neither the permission nor that telemetry grants any audio, content or model
+  licence.
+- **Approved scope:** the bridge, a `__DEV__`-only sample-clip/live-microphone
+  harness, M0 diagnostics, bounded single-slot take snapshots, and the model
+  cache the SDK creates on device. Model download and SDK service registration
+  require network on first use; offline reading and search (NFR-05) are
+  unaffected; inference runs on device (NFR-06).
+- **Out of scope:** any production/user-facing recitation screen, microphone
+  capture outside the `__DEV__` harness, Quran reference alignment (M1),
+  calibrated decisions (M2), Tajweed scoring or accuracy claims, production SDK
+  key, iOS, and playback/download of recitation audio by this SDK.
+
+**Relation to ADR-008.** This ADR supersedes ADR-008's "no … audio engine … or
+AI" restriction **only** for the Android-only recitation-verification R&D
+carve-out described above. Regional scope, backend, auth, sync, sensors,
+notifications and store release remain excluded, and ADR-008 is not reversed
+beyond this carve-out.
+
+**Consequences.**
+
+- `minSdkVersion` 26 permanently excludes Android 7.0/7.1 devices.
+- Adding or changing the SDK, its key handling, `libqlcore` packaging or
+  `minSdk` requires a native rebuild and owner approval; a JS-only change never
+  does.
+- The TakeSnapshot surface exposes head *shape and size* only. Matrices and
+  token arrays stay in native memory; thresholds are applied natively and are
+  never presented as Tajweed correctness.
+- `requirements.md` §2.3 remains the scope statement; device evidence stays in
+  `docs/development/TESTING.md` §16–§22. This ADR grants no content, audio or
+  model licence.
+
+**Addendum (15 December 2026) — SDK 4.1.2, reference pack, offline aligner.**
+M1.1a, M1.1b and M1.2a are committed in `0765abb`. The decision above is
+preserved as recorded; this addendum records the changes it now covers.
+
+- The pinned SDK is `ai.quranlab:tajweedformer:4.1.2`. Minimum API 26, build-time
+  key handling and the `libqlcore.so` `keepDebugSymbols` requirement are
+  unchanged; the 4.1.2 runtime was device-validated on the physical Oppo A15s.
+- M1.1b allows explicit, user-triggered acquisition of the SDK's Quran reference
+  pack (`model.reference.fetch()`), cached-reference reuse and read-only ayah
+  inspection with opt-in unit ids. Fetching is never automatic, is mutually
+  exclusive with an active microphone session, transmits no learner audio, and
+  covers Arabic recitation data only.
+- M1.2a adds `AyahTimingAligner`, a pure-Kotlin CTC/Viterbi aligner with no SDK,
+  Android, Expo or React Native runtime dependency, plus 15 JVM tests. It
+  implements the Step-10 state graph for an expected Arabic reference and returns
+  unit and word frame spans. It is not connected to `TakeSnapshot` data, and its
+  path scores are diagnostics, not Tajweed correctness.
+- Privacy boundary (NFR-06): the SDK's anonymous daily telemetry is accepted and
+  cannot be disabled per app; the SDK carries a learner-consented
+  recording-sharing capability that the app neither exposes nor invokes. The
+  bridge and harness add no learner-audio upload, no cloud-based learner-audio
+  processing and no contribution UI, and the reference-pack fetch sends no
+  learner audio.
+- Still out of scope: snapshot-driven alignment integration (M1.2b), calibrated
+  decisions (M2), Tajweed scoring or feedback, any user-facing recitation screen,
+  a production SDK key, and iOS.
+
+---
+
+## ADR-019 — Enable R&D-labelled live recitation screen in Android release APKs
+
+- **Date:** 26 December 2026
+- **Status:** Owner-approved (`user-approved: yes`)
+- **Decision:** Allow the Tarteel-inspired `Recitation` screen (`src/features/recitation/`)
+  to use the on-device `TajweedEngine` microphone session on Android `release`
+  APKs as well as `__DEV__` builds (`isTajweedEngineAvailable`, removing the
+  `__DEV__` gate in `useRecitationSession.ts`). The `TF4 DEV` smoke harness
+  (`TajweedSmokeHarness`) remains strictly `__DEV__`-only.
+- **Constraints retained:** All UI copy keeps honest R&D disclaimers
+  (`தஜ்வீத் மதிப்பீடு அல்ல` — acoustic unit matching only, never a certified
+  Tajweed grade or accuracy score). No raw audio upload, no new persisted
+  databases/keys, no production SDK key decision, and no iOS expansion.
+- **Context:** Owner requested testing the all-surah live recitation flow in a
+  standalone `release` APK on the physical Oppo A15s without Metro.
+
+---
+
 ## Pending owner decisions
 
-These are **not decided** and must not be treated as settled by any document or
-UI copy. `user-approved: no` applies to all rows.
+Rows marked **RESOLVED** are settled and link to their ADR. Every other row is
+**not decided**, must not be treated as settled by any document or UI copy, and
+carries `user-approved: no`.
 
 | ID | Decision | Why it is blocked | What unblocks it |
 |---|---|---|---|
-| P-01 | Arabic Quran text edition and source | Redistribution terms and exact edition not verified | Written terms review; pin edition/version; checksum plan |
-| P-02 | Tamil translation edition | TNTJ permission absent; other editions unverified | Written permission or a verified licensed edition |
-| P-03 | Recitation audio provider and rights | EveryAyah/Quran Foundation terms unverified; download rights unknown | Documented licence + coverage test |
+| P-01 | Arabic Quran text edition and source | **RESOLVED (18 Nov 2026)** | Tanzil Uthmani (CC BY 3.0) adopted in ADR-012 |
+| P-02 | Tamil translation edition | **RESOLVED (18 Nov 2026)** | QuranEnc Omar Sharif adopted in ADR-013 |
+| P-03 | Recitation audio provider and rights | **PROVIDER RESOLVED (2 Dec 2026)** — AlQuran.cloud ayah-level streaming adopted (ADR-017). Commercial/redistribution terms remain unsettled | Written commercial terms, or a confirmed non-commercial release (P-12) |
 | P-04 | Backend: none vs Supabase vs Supabase + Node | No sync/accounts requirement confirmed; Quran Foundation OAuth needs a confidential client | Owner product decision |
 | P-05 | Accounts and cross-device sync | Not requested | Owner decision |
-| P-06 | Offline scope (reader / + audio / + AI) | Depends on P-01…P-03, P-10 | Content and audio decisions |
+| P-06 | Offline reading scope | **RESOLVED (18 Nov 2026)** | 100% offline text & translation in bundled SQLite (ADR-014) |
 | P-07 | Prayer calculation method and Asr madhab | Local mosque practice varies | Owner/locale decision; comparison with AlAdhan |
-| P-08 | Persistence for bookmarks/progress | Not in UI milestone | Owner approves storage scope |
-| P-09 | App licence and public repository | Owner has not chosen | Explicit owner instruction |
+| P-08 | Persistence for bookmarks/progress | Theme is stored (ADR-015); the rest is not | Owner approves storage scope |
+| P-09 | App licence and public repository | **RESOLVED (19 Nov 2026)** | MIT licence, public GitHub repository (ADR-016) |
 | P-10 | AI execution model (on-device/server/hybrid) | No measured POC | Benchmark on target hardware |
 | P-11 | Platform scope (Android only vs Android + iOS) | Not stated | Owner decision |
 | P-12 | Commercial vs non-commercial intent | Changes Tanzil and translation options | Owner decision |
