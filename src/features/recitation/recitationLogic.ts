@@ -265,6 +265,9 @@ export interface LiveTokenMatchResult {
  */
 const HAMZA_TOKEN_ID = 2;
 const SHORT_VOWEL_IDS: ReadonlySet<number> = new Set([31, 32, 33]);
+const LONG_ALIF_ID = 34;
+/** Nasal consonants produced when a `-ًا` (*madd al-'iwad*) ayah connects in *wasl* (`م` iqlab, `ن` izhar, `ں` ikhfa'). */
+const TANWEEN_NASAL_IDS: ReadonlySet<number> = new Set([25, 26, 30]);
 
 /**
  * Bounded resynchronization parameters:
@@ -1114,9 +1117,17 @@ export function matchContinuousAyahStream(
         );
         const isWaqfEcho = prevLastUnit != null && curTok === prevLastUnit;
         const isWaslVowel = curTok != null && SHORT_VOWEL_IDS.has(curTok);
+        // *Wasl* *tanwīn fathah* (`-ًا`): in *waqf* the reference ends in `aa` (34),
+        // but when connecting without pause, Tajweed emits `ن` (26, izhar), `ں` (30,
+        // ikhfa'), or `م` (25, iqlab) right before the next ayah's opening token
+        // (e.g., 76:1 `مَّذْكُورًا` + 76:2 `إِنَّا` -> `ر aa ن ء i ن aa`).
+        const isWaslTanween =
+          prevLastUnit === LONG_ALIF_ID &&
+          curTok != null &&
+          TANWEEN_NASAL_IDS.has(curTok);
         if (
           !curStartsNext &&
-          (isWaqfEcho || isWaslVowel) &&
+          (isWaqfEcho || isWaslVowel || isWaslTanween) &&
           (nextTok == null ||
             matchesAyahStartToken(nextOpening, nextTok, afterNextTok))
         ) {
