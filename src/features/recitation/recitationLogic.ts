@@ -767,9 +767,21 @@ function findNextAyahResyncAnchor(
   currentOffset: number,
   acousticDecoded: readonly number[],
   cursor: number,
+  currentDecodedConsumed: number,
   blankTokenId: number,
   wordBarTokenId: number,
 ): { offset: number; decPos: number } | null {
+  const currentEntry = ayahRefs[currentOffset];
+  const currentUnits = currentEntry
+    ? flattenRefUnits(currentEntry.referenceWords, blankTokenId, wordBarTokenId)
+    : [];
+  const sharedOpeningMinDecPos =
+    cursor +
+    Math.max(
+      currentDecodedConsumed,
+      Math.floor(currentUnits.length * MIN_AUTO_ADVANCE_MATCH_RATIO),
+    );
+
   const maxOffset = Math.min(
     ayahRefs.length - 1,
     currentOffset + MAX_AYAH_LOOKAHEAD,
@@ -777,6 +789,8 @@ function findNextAyahResyncAnchor(
   let best: { offset: number; decPos: number; score: number } | null = null;
 
   // Pass A: opening-region anchor across up to MAX_AYAH_LOOKAHEAD upcoming ayahs.
+  // Never self-match an opening n-gram shared with the current ayah (e.g., 77:29 -> 77:30
+  // `ٱنطَلِقُوٓا۟ إِلَىٰ` or 77:47 -> 77:49 `وَيْلٌ يَوْمَئِذٍ`) until past the current ayah.
   for (let candOffset = currentOffset + 1; candOffset <= maxOffset; candOffset += 1) {
     const entry = ayahRefs[candOffset];
     if (!entry) continue;
@@ -815,7 +829,7 @@ function findNextAyahResyncAnchor(
     }
 
     const decLimit = Math.min(
-      cursor + MAX_AYAH_SKIP_DECODE_UNITS,
+      cursor + Math.max(MAX_AYAH_SKIP_DECODE_UNITS, currentDecodedConsumed + 16),
       acousticDecoded.length - requiredRun,
     );
     for (let decPos = cursor; decPos <= decLimit; decPos += 1) {
@@ -843,6 +857,12 @@ function findNextAyahResyncAnchor(
             }
           }
         }
+        if (
+          hasUnitSubsequence(currentUnits, candUnits, refStart, requiredRun) &&
+          alignedDecPos < sharedOpeningMinDecPos
+        ) {
+          continue;
+        }
         // Strongly prefer the nearest upcoming ayah, then earliest decoded offset.
         const score =
           (candOffset - currentOffset) * 100 +
@@ -863,15 +883,9 @@ function findNextAyahResyncAnchor(
   // Pass B: unique interior anchor inside the immediate next ayah (offset + 1)
   // when its opening word collapsed (e.g., 77:20 `أَلَمْ نَخْلُقكُّم` collapsed
   // while `مَّآءٍ مَّهِينٍ` matched cleanly).
-  const currentEntry = ayahRefs[currentOffset];
   const nextEntry = ayahRefs[currentOffset + 1];
   if (!currentEntry || !nextEntry) return null;
 
-  const currentUnits = flattenRefUnits(
-    currentEntry.referenceWords,
-    blankTokenId,
-    wordBarTokenId,
-  );
   const nextUnits = flattenRefUnits(
     nextEntry.referenceWords,
     blankTokenId,
@@ -1157,16 +1171,47 @@ export function matchContinuousAyahStream(
             offset,
             acousticDecoded,
             cursor,
+            match.decodedUnitsConsumed,
             blankTokenId,
             wordBarTokenId,
           )
         : null;
 
-      if (
+      let useReplay =
         replayPos != null &&
         replayPos > cursor &&
-        (nextAnchor == null || replayPos <= nextAnchor.decPos)
-      ) {
+        (nextAnchor == null || replayPos < nextAnchor.decPos);
+
+      // Guard shared openings (e.g., 77:29 -> 77:30 both starting with `ٱنطَلِقُوٓا۟ إِلَىٰ`):
+      // only treat `replayPos` as a replay of `entry` if it doesn't actually match
+      // `offset + 1` better once past the shared prefix.
+      if (useReplay && replayPos != null && hasNext) {
+        const nextEntry = ayahRefs[offset + 1];
+        if (nextEntry) {
+          const replaySlice = acousticDecoded.slice(replayPos);
+          const replayCurMatch = matchLiveTokensToReference(
+            entry.referenceWords,
+            replaySlice,
+            entry.mushafWordCount,
+            blankTokenId,
+            wordBarTokenId,
+            hamzaOptions,
+          );
+          const replayNextMatch = matchLiveTokensToReference(
+            nextEntry.referenceWords,
+            replaySlice,
+            nextEntry.mushafWordCount,
+            blankTokenId,
+            wordBarTokenId,
+            hamzaOptions,
+          );
+          if (replayNextMatch.matchedUnits > replayCurMatch.matchedUnits) {
+            useReplay = false;
+          }
+        }
+      }
+
+      if (useReplay && replayPos != null) {
         cursor = replayPos;
         continue;
       }
@@ -1175,14 +1220,32 @@ export function matchContinuousAyahStream(
         for (let skippedIdx = offset; skippedIdx < nextAnchor.offset; skippedIdx += 1) {
           const skippedEntry = ayahRefs[skippedIdx];
           if (!skippedEntry) continue;
+          if (
+            skippedIdx === offset &&
+            matchRatio >= MIN_AUTO_ADVANCE_MATCH_RATIO
+          ) {
+            // Current ayah was genuinely mostly recited; preserve exact mismatched
+            // words instead of wiping already-matched green words solid red.
+            completedAyahNumbers.push(skippedEntry.ayahNumber);
+            completedWithMismatchAyahNumbers.push(skippedEntry.ayahNumber);
+            continue;
+          }
           skippedAyahNumbers.push(skippedEntry.ayahNumber);
           if (skippedEntry.referenceWords.length === skippedEntry.mushafWordCount) {
-            const allIndices = skippedEntry.referenceWords.map((_, wIdx) => wIdx);
+            const matchedSet =
+              skippedIdx === offset
+                ? new Set(match.matchedWordIndices)
+                : new Set<number>();
+            const preservedSeverities =
+              skippedIdx === offset ? match.wordMismatchSeverities : {};
+            const flaggedIndices: number[] = [];
             const severities: Record<number, MismatchSeverity> = {};
-            for (const wIdx of allIndices) {
-              severities[wIdx] = 'major';
+            for (let wIdx = 0; wIdx < skippedEntry.referenceWords.length; wIdx += 1) {
+              if (matchedSet.has(wIdx)) continue;
+              flaggedIndices.push(wIdx);
+              severities[wIdx] = preservedSeverities[wIdx] ?? 'major';
             }
-            mismatchedWordsByAyah[skippedEntry.ayahNumber] = allIndices;
+            mismatchedWordsByAyah[skippedEntry.ayahNumber] = flaggedIndices;
             mismatchSeveritiesByAyah[skippedEntry.ayahNumber] = severities;
           }
         }

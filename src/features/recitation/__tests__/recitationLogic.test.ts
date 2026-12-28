@@ -719,4 +719,87 @@ describe('recitationLogic', () => {
     );
     expect(noChorusJump.skippedAyahNumbers).toEqual([]);
   });
+
+  test('does not self-jump or paint previous ayah all red when consecutive ayahs share an opening (77:29 -> 77:30)', () => {
+    // 77:29 and 77:30 both begin with `ٱنطَلِقُوٓا۟ إِلَىٰ` (shared 10-unit prefix).
+    const sharedOpening = [26, 16, 31, 24, 32, 22, 35, 2, 32, 24, 34];
+    const ayah29 = {
+      ayahNumber: 29,
+      mushafWordCount: 5,
+      referenceWords: [
+        { index: 0, units: [26, 16, 31, 24, 32, 22, 35] }, // ٱنطَلِقُوٓا۟
+        { index: 1, units: [2, 32, 24, 34] }, // إِلَىٰ
+        { index: 2, units: [25, 34, 23, 33, 26, 4, 33, 25] }, // مَا كُنتُم
+        { index: 3, units: [3, 32, 27, 35] }, // بِهِۦ
+        { index: 4, units: [4, 33, 23, 31, 10, 32, 3, 35, 26] }, // تُكَذِّبُونَ
+      ],
+    };
+    const ayah30 = {
+      ayahNumber: 30,
+      mushafWordCount: 4,
+      referenceWords: [
+        { index: 0, units: [26, 16, 31, 24, 32, 22, 35] }, // ٱنطَلِقُوٓا۟
+        { index: 1, units: [2, 32, 24, 34] }, // إِلَىٰ
+        { index: 2, units: [18, 32, 24, 32] }, // ظِلٍّ
+        { index: 3, units: [10, 35, 5, 31, 24, 34, 5, 32] }, // ذِى ثَلَٰثِ
+      ],
+    };
+
+    // Case 1: Still reciting 77:29, word 2 has a mismatch -> MUST stay on 77:29,
+    // NOT falsely match 77:29's own opening as 77:30 and paint 77:29 all red!
+    const mid29 = matchContinuousAyahStream(
+      [ayah29, ayah30],
+      [...sharedOpening, 25, 34, 23, 33, 99, 4, 33, 25],
+    );
+    expect(mid29.activeOffset).toBe(0);
+    expect(mid29.skippedAyahNumbers).toEqual([]);
+    expect(mid29.activeMatch.matchedWordIndices).toEqual([0, 1]);
+
+    // Case 2: 77:29 finishes words 0..3 cleanly and stalls on word 4 (`تُكَذِّبُونَ`),
+    // then 77:30 starts cleanly -> advances to 77:30 while keeping words 0..3 green
+    // (NOT wiping all 5 words red!).
+    const advanceTo30 = matchContinuousAyahStream(
+      [ayah29, ayah30],
+      [
+        ...ayah29.referenceWords[0]!.units,
+        ...ayah29.referenceWords[1]!.units,
+        ...ayah29.referenceWords[2]!.units,
+        ...ayah29.referenceWords[3]!.units,
+        4, 33, 23, 31, // truncated last word of 77:29
+        ...ayah30.referenceWords[0]!.units,
+        ...ayah30.referenceWords[1]!.units,
+        ...ayah30.referenceWords[2]!.units,
+      ],
+    );
+    expect(advanceTo30.activeOffset).toBe(1);
+    expect(advanceTo30.skippedAyahNumbers).toEqual([]);
+    expect(advanceTo30.completedAyahNumbers).toEqual([29]);
+    expect(advanceTo30.mismatchedWordsByAyah[29]).toEqual([4]);
+  });
+
+  test('does not jump from 77:47 over 77:48 to identical 77:49 on its own opening', () => {
+    const refrain = [
+      { index: 0, units: [28, 31, 29, 24, 33] },
+      { index: 1, units: [29, 31, 28, 25, 31, 2, 32, 10, 32] },
+      { index: 2, units: [24, 32, 24, 25, 33, 23, 31, 10, 32, 3, 35, 26] },
+    ];
+    const ayah47 = { ayahNumber: 47, mushafWordCount: 3, referenceWords: refrain };
+    const ayah48 = {
+      ayahNumber: 48,
+      mushafWordCount: 3,
+      referenceWords: [
+        { index: 0, units: [28, 31, 2, 32, 10, 34] },
+        { index: 1, units: [22, 35, 24, 31] },
+        { index: 2, units: [24, 31, 27, 33, 25, 33] },
+      ],
+    };
+    const ayah49 = { ayahNumber: 49, mushafWordCount: 3, referenceWords: refrain };
+
+    const res = matchContinuousAyahStream(
+      [ayah47, ayah48, ayah49],
+      [28, 31, 29, 24, 33, 29, 31, 28, 25, 31, 99, 32],
+    );
+    expect(res.activeOffset).toBe(0);
+    expect(res.skippedAyahNumbers).toEqual([]);
+  });
 });

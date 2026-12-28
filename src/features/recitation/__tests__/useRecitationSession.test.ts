@@ -336,4 +336,128 @@ describe('useRecitationSession', () => {
     });
     expect(mockInspectReferenceAyah).toHaveBeenCalledTimes(2);
   });
+
+  test('guards double-start and resyncs native active session on session_open', async () => {
+    let resolveStart: ((value: { takeId: number }) => void) | null = null;
+    mockStartListening.mockImplementationOnce(
+      () =>
+        new Promise<{ takeId: number }>((resolve) => {
+          resolveStart = resolve;
+        }),
+    );
+
+    const hook = await renderHook(() => useRecitationSession());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Double tap while startListening is in flight only calls native once.
+    let firstStart: Promise<boolean> | null = null;
+    let secondStarted = true;
+    await act(async () => {
+      firstStart = hook.result.current.handleStartMic();
+      secondStarted = await hook.result.current.handleStartMic();
+    });
+    expect(secondStarted).toBe(false);
+    expect(mockStartListening).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveStart?.({ takeId: 10 });
+      await firstStart;
+    });
+    expect(hook.result.current.isListening).toBe(true);
+    expect(hook.result.current.activeTakeId).toBe(10);
+
+    // Cancel take 10, then simulate native throwing session_open for an orphan take 11.
+    await act(async () => {
+      completedListener?.({
+        takeId: 10,
+        reason: 'CANCELLED',
+        finalText: '',
+        settledCount: 0,
+        durationMs: 1000,
+      });
+    });
+    expect(hook.result.current.isListening).toBe(false);
+
+    mockStartListening.mockRejectedValueOnce({
+      code: 'session_open',
+      message: 'A recognition session is already active.',
+    });
+    mockGetStatus.mockResolvedValueOnce({
+      state: 'ready',
+      keyConfigured: true,
+      modelReady: true,
+      isListening: true,
+      referenceDownloaded: true,
+      referenceFetchInProgress: false,
+      activeTakeId: 11,
+    });
+
+    await act(async () => {
+      const ok = await hook.result.current.handleStartMic();
+      expect(ok).toBe(false);
+    });
+    expect(hook.result.current.error?.code).toBe('session_open');
+    expect(hook.result.current.isListening).toBe(true);
+    expect(hook.result.current.activeTakeId).toBe(11);
+
+    // Stopping now actually calls native stopListening() instead of being trapped.
+    await act(async () => {
+      await hook.result.current.handleStopMic();
+    });
+    expect(mockStopListening).toHaveBeenCalledTimes(1);
+  });
+
+  test('ignores late chunk from closed take but re-attaches listening state for new orphan take', async () => {
+    const hook = await renderHook(() => useRecitationSession());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await hook.result.current.handleStartMic();
+    });
+    await act(async () => {
+      completedListener?.({
+        takeId: 7,
+        reason: 'CANCELLED',
+        finalText: '',
+        settledCount: 0,
+        durationMs: 500,
+      });
+    });
+    expect(hook.result.current.isListening).toBe(false);
+
+    // Late chunk from already-cancelled take 7 must be ignored.
+    await act(async () => {
+      chunkListener?.({
+        takeId: 7,
+        index: 1,
+        speech: true,
+        settledCount: 3,
+        newlySettledTokens: [{ id: 1 }],
+        tentativeTokens: [],
+        text: 'stale',
+      });
+    });
+    expect(hook.result.current.isListening).toBe(false);
+    expect(hook.result.current.settledCount).toBe(0);
+
+    // Chunk from a genuinely active new take 11 flips isListening back on so Stop works.
+    await act(async () => {
+      chunkListener?.({
+        takeId: 11,
+        index: 0,
+        speech: true,
+        settledCount: 2,
+        newlySettledTokens: [{ id: 2 }, { id: 3 }],
+        tentativeTokens: [],
+        text: 'و a',
+      });
+    });
+    expect(hook.result.current.isListening).toBe(true);
+    expect(hook.result.current.activeTakeId).toBe(11);
+    expect(hook.result.current.settledTokenIds).toEqual([2, 3]);
+  });
 });

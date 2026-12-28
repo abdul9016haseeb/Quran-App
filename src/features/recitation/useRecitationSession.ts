@@ -101,8 +101,10 @@ export function useRecitationSession(): UseRecitationSessionResult {
   const available = isDevMicCaptureAvailable;
   const mountedRef = useRef(true);
   const activeTakeIdRef = useRef<number | null>(null);
+  const lastClosedTakeIdRef = useRef<number | null>(null);
   const lastChunkIndexRef = useRef<number>(-1);
   const isListeningRef = useRef(false);
+  const startingRef = useRef(false);
   const referenceCacheRef = useRef<Map<string, ReferenceWordUnits[]>>(new Map());
 
   const [engineStatus, setEngineStatus] = useState<TajweedEngineStatus | null>(
@@ -190,6 +192,10 @@ export function useRecitationSession(): UseRecitationSessionResult {
       setEngineStatus(status);
       setIsListening(status.isListening);
       isListeningRef.current = status.isListening;
+      if (status.activeTakeId != null) {
+        activeTakeIdRef.current = status.activeTakeId;
+        setActiveTakeId(status.activeTakeId);
+      }
       if (status.referenceDownloaded != null) {
         setReferenceDownloaded(status.referenceDownloaded);
       }
@@ -203,9 +209,17 @@ export function useRecitationSession(): UseRecitationSessionResult {
         return;
       }
       if (currentTake == null) {
+        if (chunk.takeId === lastClosedTakeIdRef.current) {
+          return;
+        }
         activeTakeIdRef.current = chunk.takeId;
         lastChunkIndexRef.current = -1;
         setActiveTakeId(chunk.takeId);
+        // Never silently stream chunks while showing the mic as stopped.
+        if (!isListeningRef.current) {
+          isListeningRef.current = true;
+          setIsListening(true);
+        }
       }
       setSpeechActive(chunk.speech);
       setSettledCount(chunk.settledCount);
@@ -234,6 +248,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
       setIsListening(false);
       isListeningRef.current = false;
       setSpeechActive(false);
+      lastClosedTakeIdRef.current = event.takeId;
       activeTakeIdRef.current = null;
       setActiveTakeId(null);
       setSettledCount(event.settledCount);
@@ -318,9 +333,16 @@ export function useRecitationSession(): UseRecitationSessionResult {
 
   const handleStartMic = useCallback(
     async (endOnSilenceMs?: number): Promise<boolean> => {
-      if (!available || fetchingReference || referenceFetchInProgress) {
+      if (
+        !available ||
+        fetchingReference ||
+        referenceFetchInProgress ||
+        startingRef.current ||
+        isListeningRef.current
+      ) {
         return false;
       }
+      startingRef.current = true;
       setError(null);
       setAnalysisResult(null);
       setLastSaveResult(null);
@@ -337,6 +359,9 @@ export function useRecitationSession(): UseRecitationSessionResult {
           endOnSilenceMs != null ? { endOnSilenceMs } : undefined,
         );
         if (!mountedRef.current) return false;
+        if (lastClosedTakeIdRef.current === res.takeId) {
+          lastClosedTakeIdRef.current = null;
+        }
         activeTakeIdRef.current = res.takeId;
         setActiveTakeId(res.takeId);
         setIsListening(true);
@@ -344,13 +369,21 @@ export function useRecitationSession(): UseRecitationSessionResult {
         return true;
       } catch (err: unknown) {
         if (!mountedRef.current) return false;
-        setIsListening(false);
-        isListeningRef.current = false;
-        setError(parseTajweedAlignmentError(err));
+        const parsed = parseTajweedAlignmentError(err);
+        setError(parsed);
+        if (parsed.code === 'session_open') {
+          // Native already has an active session; resync state so Stop works instead of trapping the user.
+          await refreshStatus();
+        } else {
+          setIsListening(false);
+          isListeningRef.current = false;
+        }
         return false;
+      } finally {
+        startingRef.current = false;
       }
     },
-    [available, fetchingReference, referenceFetchInProgress],
+    [available, fetchingReference, referenceFetchInProgress, refreshStatus],
   );
 
   const handleStopMic = useCallback(async () => {
@@ -371,6 +404,9 @@ export function useRecitationSession(): UseRecitationSessionResult {
       // Cancellation is best-effort and must not surface as an error banner.
     }
     if (!mountedRef.current) return;
+    if (activeTakeIdRef.current != null) {
+      lastClosedTakeIdRef.current = activeTakeIdRef.current;
+    }
     setIsListening(false);
     isListeningRef.current = false;
     setSpeechActive(false);
