@@ -22,8 +22,10 @@ phase contract.
 3. Prefer an existing token or primitive over a new one. A new shared primitive
    is justified only when two or more features use it.
 4. Make the smallest diff that satisfies the task. One concern per change.
-5. Run `npm run verify` (typecheck + lint; 0 warnings).
-6. Report what you changed, what you verified, and what you did not.
+5. Add or update deterministic Jest tests for changed logic or component
+   behaviour; assert behaviour, not snapshots.
+6. Run `npm run verify` (typecheck + lint + Jest tests; 0 warnings).
+7. Report what you changed, what you verified, and what you did not.
 
 ## Repo rules that are easy to break
 
@@ -44,7 +46,8 @@ phase contract.
 
 | Step | Command |
 |---|---|
-| Type + lint | `npm run verify` |
+| Type + lint + JS tests | `npm run verify` |
+| Tests only | `npm test` |
 | Whitespace/diff hygiene | `git diff --check` |
 | JS-only runtime | Metro (`npm start`) reload |
 
@@ -61,6 +64,7 @@ the report instead of implying a device test.
   local problem.
 - Rewriting a list/scroller or the reader layout for a styling fix.
 - Hardcoding reader font sizes instead of using the preference values.
+- Writing snapshot-heavy tests instead of behavioural assertions.
 - Using `npx expo lint` (broken in this setup) instead of `npm run lint`.
 - Claiming "verified on device" from a passing typecheck.
 

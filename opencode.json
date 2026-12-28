@@ -1,91 +1,993 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "permissions": [
-    { "action": "read", "resource": "*", "effect": "allow" },
-    { "action": "read", "resource": "*.env", "effect": "ask" },
-    { "action": "read", "resource": "*.env.*", "effect": "ask" },
-    { "action": "read", "resource": "*.env.example", "effect": "allow" },
-    { "action": "grep", "resource": "*", "effect": "allow" },
-    { "action": "glob", "resource": "*", "effect": "allow" },
-    { "action": "list", "resource": "*", "effect": "allow" },
-    { "action": "external_directory", "resource": "*", "effect": "ask" },
-
-    { "action": "shell", "resource": "*", "effect": "ask" },
-    { "action": "shell", "resource": "git status*", "effect": "allow" },
-    { "action": "shell", "resource": "git diff*", "effect": "allow" },
-    { "action": "shell", "resource": "git log*", "effect": "allow" },
-    { "action": "shell", "resource": "git show*", "effect": "allow" },
-    { "action": "shell", "resource": "git branch", "effect": "allow" },
-    { "action": "shell", "resource": "git branch -a*", "effect": "allow" },
-    { "action": "shell", "resource": "git branch --list*", "effect": "allow" },
-    { "action": "shell", "resource": "git branch --show-current*", "effect": "allow" },
-    { "action": "shell", "resource": "npm run typecheck*", "effect": "allow" },
-    { "action": "shell", "resource": "npm run lint*", "effect": "allow" },
-    { "action": "shell", "resource": "npm run verify*", "effect": "allow" },
-    { "action": "shell", "resource": "npm test*", "effect": "allow" },
-    { "action": "shell", "resource": "npx tsc*", "effect": "allow" },
-    { "action": "shell", "resource": "npx eslint*", "effect": "allow" },
-    { "action": "shell", "resource": "npx expo export*", "effect": "allow" },
-    { "action": "shell", "resource": "rg *", "effect": "allow" },
-    { "action": "shell", "resource": "wc *", "effect": "allow" },
-
-    { "action": "shell", "resource": "npm install*", "effect": "ask" },
-    { "action": "shell", "resource": "npm ci*", "effect": "ask" },
-    { "action": "shell", "resource": "npm uninstall*", "effect": "ask" },
-    { "action": "shell", "resource": "npm update*", "effect": "ask" },
-    { "action": "shell", "resource": "npx expo install*", "effect": "ask" },
-    { "action": "shell", "resource": "npm run doctor*", "effect": "ask" },
-    { "action": "shell", "resource": "git commit*", "effect": "ask" },
-    { "action": "shell", "resource": "git push*", "effect": "ask" },
-    { "action": "shell", "resource": "git merge*", "effect": "ask" },
-    { "action": "shell", "resource": "git rebase*", "effect": "ask" },
-    { "action": "shell", "resource": "git reset*", "effect": "ask" },
-    { "action": "shell", "resource": "git checkout*", "effect": "ask" },
-    { "action": "shell", "resource": "git switch*", "effect": "ask" },
-    { "action": "shell", "resource": "git branch -*", "effect": "ask" },
-    { "action": "shell", "resource": "git clean*", "effect": "ask" },
-    { "action": "shell", "resource": "git stash*", "effect": "ask" },
-    { "action": "shell", "resource": "git tag*", "effect": "ask" },
-    { "action": "shell", "resource": "rm *", "effect": "ask" },
-    { "action": "shell", "resource": "mv *", "effect": "ask" },
-    { "action": "shell", "resource": "adb *", "effect": "ask" }
+  "plugins": [
+    "@josegalre/opencode-plugin-antigravity-acp@0.16.3"
   ],
+  "instructions": [
+    ".opencode/instructions/independent-review.md",
+    ".opencode/instructions/maestro-verification.md"
+  ],
+  "mcp": {
+    "servers": {
+      "maestro": {
+        "type": "local",
+        "command": [
+          "maestro",
+          "mcp"
+        ],
+        "cwd": ".",
+        "environment": {
+          "MAESTRO_CLI_NO_ANALYTICS": "1",
+          "MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED": "true"
+        }
+      }
+    }
+  },
+  "permissions": [
+    {
+      "action": "read",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "read",
+      "resource": "*.env",
+      "effect": "ask"
+    },
+    {
+      "action": "read",
+      "resource": "*.env.*",
+      "effect": "ask"
+    },
+    {
+      "action": "read",
+      "resource": "**/.env",
+      "effect": "ask"
+    },
+    {
+      "action": "read",
+      "resource": "**/.env.*",
+      "effect": "ask"
+    },
+    {
+      "action": "read",
+      "resource": "android/keystore.properties",
+      "effect": "ask"
+    },
+    {
+      "action": "read",
+      "resource": "*.keystore",
+      "effect": "ask"
+    },
+    {
+      "action": "read",
+      "resource": "**/*.keystore",
+      "effect": "ask"
+    },
+    {
+      "action": "read",
+      "resource": "*.jks",
+      "effect": "ask"
+    },
+    {
+      "action": "read",
+      "resource": "**/*.jks",
+      "effect": "ask"
+    },
+    {
+      "action": "read",
+      "resource": "*.pem",
+      "effect": "ask"
+    },
+    {
+      "action": "read",
+      "resource": "**/*.pem",
+      "effect": "ask"
+    },
+    {
+      "action": "read",
+      "resource": "*.p12",
+      "effect": "ask"
+    },
+    {
+      "action": "read",
+      "resource": "**/*.p12",
+      "effect": "ask"
+    },
+    {
+      "action": "read",
+      "resource": "*.env.example",
+      "effect": "allow"
+    },
+    {
+      "action": "read",
+      "resource": "**/.env.example",
+      "effect": "allow"
+    },
+    {
+      "action": "read",
+      "resource": "android/local.properties",
+      "effect": "ask"
+    },
+    {
+      "action": "grep",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "glob",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "maestro_list_devices",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "maestro_inspect_screen",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "maestro_take_screenshot",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "maestro_run",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "maestro_cheat_sheet",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "maestro_open_maestro_viewer",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "maestro_list_cloud_devices",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "maestro_run_on_cloud",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "maestro_get_cloud_run_status",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "maestro_describe_cloud_run",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "external_directory",
+      "resource": "*",
+      "effect": "ask"
+    },
+
+    {
+      "action": "shell",
+      "resource": "*",
+      "effect": "ask"
+    },
+
+    {
+      "action": "shell",
+      "resource": "agy",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "agy *",
+      "effect": "allow"
+    },
+
+    {
+      "action": "shell",
+      "resource": "opencode --version *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "opencode --help *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "node --version *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "npm --version *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "npx --version *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "which *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "command -v *",
+      "effect": "allow"
+    },
+
+    {
+      "action": "shell",
+      "resource": "git status *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git diff *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git log *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git show *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git branch *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git rev-parse *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git ls-files *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git remote -v",
+      "effect": "allow"
+    },
+
+    {
+      "action": "shell",
+      "resource": "rg *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "wc *",
+      "effect": "allow"
+    },
+
+    {
+      "action": "shell",
+      "resource": "npm run verify *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "npm run typecheck *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "npm run lint *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "npm test *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "npx tsc *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "npx eslint *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "npx expo export *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "cd android",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "./gradlew :tajweed-engine:compileDebugKotlin *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "./gradlew :tajweed-engine:testDebugUnitTest *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "./gradlew test *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "./gradlew lint *",
+      "effect": "allow"
+    },
+
+    {
+      "action": "shell",
+      "resource": "waydroid status *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "waydroid app list *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "waydroid show-full-ui *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "adb devices *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "adb get-state *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "adb logcat *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "adb shell dumpsys *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "adb shell pm list packages *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "adb shell pidof *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "adb shell am start *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "adb shell am force-stop *",
+      "effect": "allow"
+    },
+
+    {
+      "action": "shell",
+      "resource": "git commit *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git merge *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git rebase *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git reset *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git checkout *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git switch *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git stash *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git tag *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "npm install *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "npm ci *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "npm uninstall *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "npm update *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "npx expo install *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "npx expo run:android *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "adb install *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "adb uninstall *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "adb shell pm clear *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "adb shell rm *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "waydroid shell *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "sudo *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "rm *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "mv *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "sudo rm *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "sudo mv *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rmdir *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "unlink *",
+      "effect": "deny"
+    },
+
+    {
+      "action": "subagent",
+      "resource": "*",
+      "effect": "ask"
+    },
+    {
+      "action": "subagent",
+      "resource": "explore",
+      "effect": "allow"
+    },
+    {
+      "action": "subagent",
+      "resource": "general",
+      "effect": "allow"
+    },
+    {
+      "action": "subagent",
+      "resource": "hydrogen-reviewer",
+      "effect": "allow"
+    },
+    {
+      "action": "skill",
+      "resource": "*",
+      "effect": "allow"
+    }
+  ],
+
   "agents": {
     "build": {
       "permissions": [
-        { "action": "edit", "resource": "*", "effect": "ask" },
-        { "action": "edit", "resource": "src/**", "effect": "allow" },
-        { "action": "edit", "resource": "docs/**", "effect": "allow" },
-        { "action": "edit", "resource": "prompts/**", "effect": "allow" },
-        { "action": "edit", "resource": "scripts/**", "effect": "allow" },
-        { "action": "edit", "resource": "AGENTS.md", "effect": "allow" },
-        { "action": "edit", "resource": "PROJECT_STATE.md", "effect": "allow" },
-        { "action": "edit", "resource": "CHANGELOG.md", "effect": "allow" },
-        { "action": "edit", "resource": "README.md", "effect": "allow" },
-        { "action": "edit", "resource": "requirements.md", "effect": "allow" },
-        { "action": "edit", "resource": "mockup/README.md", "effect": "allow" },
-        { "action": "edit", "resource": "docs/architecture/sources/**", "effect": "deny" },
-        { "action": "edit", "resource": "mockup/original/**", "effect": "deny" },
-        { "action": "edit", "resource": "mockup/stitch_redesign/**", "effect": "deny" },
-        { "action": "edit", "resource": "mockup/legacy_reference/**", "effect": "deny" },
-        { "action": "edit", "resource": "mockup/development_screenshots/**", "effect": "ask" },
-        { "action": "edit", "resource": "assets/**", "effect": "ask" },
-        { "action": "edit", "resource": "assets/quran.db", "effect": "ask" },
-        { "action": "edit", "resource": "package.json", "effect": "ask" },
-        { "action": "edit", "resource": "package-lock.json", "effect": "ask" },
-        { "action": "edit", "resource": "app.json", "effect": "ask" },
-        { "action": "edit", "resource": "opencode.json", "effect": "ask" },
-        { "action": "edit", "resource": "*.env", "effect": "ask" },
-        { "action": "edit", "resource": "*.env.*", "effect": "ask" }
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "allow"
+        },
+
+        {
+          "action": "edit",
+          "resource": "docs/**",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "prompts/**",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "AGENTS.md",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "PROJECT_STATE.md",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "CHANGELOG.md",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "README.md",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "requirements.md",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "mockup/README.md",
+          "effect": "ask"
+        },
+
+        {
+          "action": "edit",
+          "resource": "package.json",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "package-lock.json",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "app.json",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "eas.json",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "opencode.json",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "opencode.jsonc",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": ".opencode/opencode.json",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": ".opencode/opencode.jsonc",
+          "effect": "ask"
+        },
+
+        {
+          "action": "edit",
+          "resource": "assets/**",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "mockup/development_screenshots/**",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "android/*.gradle*",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "android/local.properties",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "android/keystore.properties",
+          "effect": "deny"
+        },
+
+        {
+          "action": "edit",
+          "resource": "*.env",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*.env.*",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*.keystore",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*.jks",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*.pem",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "*.p12",
+          "effect": "deny"
+        },
+
+        {
+          "action": "edit",
+          "resource": "docs/architecture/sources/**",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "modules/open-quran-asr/**",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "mockup/original/**",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "mockup/stitch_redesign/**",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "mockup/legacy_reference/**",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": ".git/**",
+          "effect": "deny"
+        },
+        {
+          "action": "edit",
+          "resource": "modules/tajweed-engine/android/build.gradle",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "modules/tajweed-engine/package.json",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "android/gradle.properties",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "yarn.lock",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "rm *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "mv *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "sudo rm *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "sudo mv *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "rmdir *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "unlink *",
+          "effect": "deny"
+        }
       ]
     },
+
     "general": {
       "permissions": [
-        { "action": "edit", "resource": "*", "effect": "ask" },
-        { "action": "edit", "resource": "docs/architecture/sources/**", "effect": "deny" },
-        { "action": "edit", "resource": "mockup/original/**", "effect": "deny" },
-        { "action": "edit", "resource": "mockup/stitch_redesign/**", "effect": "deny" },
-        { "action": "edit", "resource": "mockup/legacy_reference/**", "effect": "deny" }
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git status *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "git diff *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "git log *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "rg *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "rm *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "mv *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "sudo rm *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "sudo mv *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "rmdir *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "unlink *",
+          "effect": "deny"
+        }
+      ]
+    },
+
+    "hydrogen-reviewer": {
+      "permissions": [
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git status *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "git diff *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "git log *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "git show *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "rg *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "npm run verify *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "./gradlew :tajweed-engine:testDebugUnitTest *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "waydroid status *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "adb devices *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "adb logcat *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "adb shell dumpsys *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "agy",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "agy *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "waydroid app list *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "adb shell getprop *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "adb shell pm list packages *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "adb shell pidof *",
+          "effect": "allow"
+        },
+        {
+          "action": "shell",
+          "resource": "rm *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "mv *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "sudo rm *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "sudo mv *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "rmdir *",
+          "effect": "deny"
+        },
+        {
+          "action": "shell",
+          "resource": "unlink *",
+          "effect": "deny"
+        }
       ]
     }
   }

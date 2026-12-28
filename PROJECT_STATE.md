@@ -1,7 +1,7 @@
 # Project State — Tamil Quran App
 
-**Updated:** 16 December 2026 · **Branch:** `feature/quran-audio-ai-transcription` (code baseline `568f809`) · **Version:** `0.1.0` (MIT)
-**Milestone:** Phase 0 UI review + Phase 1 offline Quran reading (persistence partial); Android-only recitation-verification R&D — M0 (TajweedFormer SDK 4.1.1 diagnostics and take snapshots) committed in `86ac2a6`; M1.1a (SDK 4.1.2), M1.1b (reference fetching and inspection) and M1.2a (pure-Kotlin CTC/Viterbi aligner) committed in `0765abb`; M1.2b (audio snapshot alignment integration and lifecycle hardening) committed in `aa4a0a9`, device-validated on Oppo A15s CPH2179 and owner accepted; M1.3a Stage 1 (pure-Kotlin CTC hypothesis scorer and family-threshold classifier) committed in `568f809` and accepted 16 December 2026, but the detection experiment and Stage 2 have not started; no user-facing recitation feature
+**Updated:** 28 December 2026 · **Branch:** `feature/quran-audio-ai-transcription` (HEAD `7fb868c`) · **Version:** `0.1.0` (MIT)
+**Milestone:** Phase 0 UI + Phase 1 offline Quran reading & settings persistence; Android-only recitation-verification R&D — M0–M1.3a, live Mushaf recitation tracking/hardening (`8aae007`, `e727e7f`, `7fb868c`), Jest test suite (`15/15` suites, `95/95` tests) and GitHub Actions CI active; release APK built & installed on Oppo A15s `CPH2179` (`TESTING.md` §24)
 
 ---
 
@@ -28,7 +28,8 @@
   - `K-12` (High): Hardware/system back exits app on pushed screens (header back works).
   - `K-15` (High): Search and bookmark navigation open reader at ayah 1 (no target-ayah deep link).
   - `K-17` (Med): DB build lacks a committed manifest/checksum (`quran_info.json` is git-ignored).
-  - `K-08` (Med): No app-level automated test suite or CI workflow (`npm run verify` runs `typecheck` + `lint` in ~8.7 s; `npm run doctor` fails offline). The only committed tests are the 39 JVM unit tests in `modules/tajweed-engine/` (`AyahTimingAlignerTest` 15 from M1.2a, `TakeLifecycleCoordinatorTest` 4 and `TakeSnapshotAlignerTest` 6 from M1.2b, plus `AlignmentHypothesisScorerTest` 14 from M1.3a Stage 1; `TESTING.md` §22–§23); they do not cover the React Native app. Five pure-logic checks for `playbackState.ts` passed in an ad-hoc harness for the reader/audio change (`7868558`), but that harness is not in the repository.
+  - `K-08` (Resolved in part): App-level Jest suite (`npm run verify` runs `typecheck` + `lint` + `jest`; `15/15` suites, `95/95` tests at `7fb868c`) and GitHub Actions CI are now active alongside the JVM unit tests in `modules/tajweed-engine/`. `npm run doctor` still requires network.
+  - **Live recitation SDK limit (`TajweedFormer 4.1.2`):** Oppo A15s testing (`TESTING.md` §24) confirmed most severe errors on imam speaker playback came from speaker-to-mic attenuation rather than the matcher; direct user voice was near-exact except reproducible post-*waqf* onset drops (e.g., `77:45`, `77:46`). Windowed forced alignment over `timing_log_probs` vs greedy CTC has not been benchmarked yet.
 
 ## 4. Active Work & Next Steps
 
@@ -68,13 +69,11 @@ Status entries carry the branch and HEAD at which they were recorded. The `featu
 - **Active (recorded at HEAD `1314506`; owner acceptance not recorded):** Task 1 — persist the five user-configurable settings (theme, Arabic size, Tamil size, reading mode, reciter) in the existing `user_preferences.db`, with no new database, dependency or schema change beyond new key/value rows; bookmarks and reading position remain session-only (`P-08`). **Implemented** and statically **Verified** (`npm run verify`, `git diff --check`, Metro dev bundle, and ad-hoc schema/storage harnesses — evidence in `TESTING.md` §14). **Not Device verified:** the Android emulator disconnected before the A–E restart tests could run. **Owner accepted:** not recorded. Includes Tamil disclosure-copy updates on Settings, Appearance and the reader with no layout change.
 - **Active (committed `7868558`; owner acceptance not recorded):** Reader/list performance pass and Repeat One ayah playback on `feature/surah-reader-screen`. **Implemented**; `npm run verify` (typecheck + lint) and `git diff --check` pass, so **Verified**; CPH2179 dev-mode checks were reported, so **Device verified** (reported). Not yet verified: release-APK timing comparison, final-ayah completion on a live device, and reciter switching with Repeat One ON. Also active: documentation handoff workflow in `docs/development/WORKFLOW.md` §9 — **Implemented**, pending owner review.
 - **Recently resolved (owner-verified on Android emulator, 7 Dec 2026):** `K-14` Arabic search normalisation (search-only dual FTS5 representations; display text unchanged) and `K-16` existing-install database upgrade (pre-mount check; outdated database replaced once; `user_preferences.db` preserved).
+- **Active (`8aae007`, `e727e7f`, `7fb868c`; CI owner-reported passing):** Live Mushaf recitation matching, `session_open` zombie-session recovery, shared-opening guard (`77:29 → 77:30`, `77:47 → 77:49`), green-word preservation on auto-advance, and multi-ayah `handleAnalyze` guard (details in `SCREEN_SPEC.md`, measurements and Oppo evidence in `TESTING.md` §24). **Implemented**, **Verified** (`15/15` Jest suites, `95/95` tests), and **Device verified** at `7fb868c` (Release APK) on Oppo A15s `CPH2179`.
 - **Immediate Next Steps:**
-  1. Review and separately authorise **M1.3a Stage 2** (dev-only harness integration); Stage 1 is accepted at `568f809`, but the detection experiment has not started. Record owner acceptance for M0 (`86ac2a6`) and the committed Stage 3 harness/cancellation fix (`0551ced`, `30670ad`) if desired. Human-annotated timing accuracy, Oppo rebuilt-APK `microphone_denied` re-check, release-build benchmark, the M2 calibrated decision engine and feedback UI remain open.
-  2. Fix reader target-ayah deep-linking (`K-15`).
-  3. Verify hardware back (`K-12`) and remaining dark-mode/uninspected screens on Android emulator when requested.
-  4. Add DB version/checksum manifest (`K-17`) and minimal Jest pure-logic unit tests (`jest-expo`, pending owner dependency approval).
-  5. Review and accept the reader/audio performance work and the documentation handoff workflow (`docs/development/WORKFLOW.md` §9).
-  6. Run the outstanding device restart pass A–E for settings persistence (`TESTING.md` §14), then review and accept the uncommitted setting-persistence changes.
+  1. Open a PR from `feature/quran-audio-ai-transcription` to `develop` (stash `.opencode/agents/doc-sync.md`, `.opencode/skills/expo-rn-ui/SKILL.md`, and `opencode.json` before switching branches locally).
+  2. Decide whether to report the `TajweedFormer 4.1.2` post-*waqf* onset drop to Quran Lab / check for a newer SDK, or benchmark windowed forced-alignment over `timing_log_probs`.
+  3. Remaining app defects/items: reader target-ayah deep-linking (`K-15`), hardware back (`K-12`), DB version/checksum manifest (`K-17`), release-build frame-time benchmark, and remaining dark-mode/emulator screens.
 
 ## 5. Authoritative References
 

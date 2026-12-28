@@ -69,6 +69,72 @@ permissions:
   - action: question
     resource: "*"
     effect: deny
+  - action: read
+    resource: "android/local.properties"
+    effect: ask
+  - action: read
+    resource: "android/keystore.properties"
+    effect: ask
+  - action: read
+    resource: "*.env"
+    effect: ask
+  - action: read
+    resource: "*.env.*"
+    effect: ask
+  - action: read
+    resource: "**/.env"
+    effect: ask
+  - action: read
+    resource: "**/.env.*"
+    effect: ask
+  - action: read
+    resource: "*.keystore"
+    effect: ask
+  - action: read
+    resource: "**/*.keystore"
+    effect: ask
+  - action: read
+    resource: "*.jks"
+    effect: ask
+  - action: read
+    resource: "**/*.jks"
+    effect: ask
+  - action: read
+    resource: "*.pem"
+    effect: ask
+  - action: read
+    resource: "**/*.pem"
+    effect: ask
+  - action: read
+    resource: "*.p12"
+    effect: ask
+  - action: read
+    resource: "**/*.p12"
+    effect: ask
+  - action: read
+    resource: "*.env.example"
+    effect: allow
+  - action: read
+    resource: "**/.env.example"
+    effect: allow
+  - action: shell
+    resource: "rm *"
+    effect: deny
+  - action: shell
+    resource: "mv *"
+    effect: deny
+  - action: shell
+    resource: "sudo rm *"
+    effect: deny
+  - action: shell
+    resource: "sudo mv *"
+    effect: deny
+  - action: shell
+    resource: "rmdir *"
+    effect: deny
+  - action: shell
+    resource: "unlink *"
+    effect: deny
 ---
 
 You are the single Documentation Maintenance agent (`doc-sync`) for the Tamil Quran App.

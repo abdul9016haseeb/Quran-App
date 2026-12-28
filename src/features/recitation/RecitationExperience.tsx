@@ -53,6 +53,16 @@ interface RecitationExperienceProps {
 const REFERENCE_BATCH_SIZE = 8;
 const PREFETCH_AHEAD_THRESHOLD = 3;
 
+function isMultiAyahDecoderHypothesis(
+  hyp:
+    | { decodedUnitCount: number; referenceUnitCount: number }
+    | null
+    | undefined,
+): boolean {
+  if (!hyp) return false;
+  return hyp.decodedUnitCount > Math.max(20, hyp.referenceUnitCount * 1.5);
+}
+
 export function RecitationExperience({
   surahId,
   initialAyahNumber,
@@ -589,9 +599,11 @@ export function RecitationExperience({
     if (!ayah) return;
     const res = await session.handleAnalyzeTake(resolvedSurahId, ayah.ayahNumber);
     if (!res) return;
-    const cards = settings.detectMistakes
-      ? decoderHypothesisToMistakeCards(res, ayah.arabic)
-      : [];
+    const isMultiAyahTake = isMultiAyahDecoderHypothesis(res.decoderHypothesis);
+    const cards =
+      settings.detectMistakes && !isMultiAyahTake
+        ? decoderHypothesisToMistakeCards(res, ayah.arabic)
+        : [];
     setMistakes(cards);
     setHistory((prev) => [
       {
@@ -1060,10 +1072,7 @@ export function RecitationExperience({
                   const hyp = session.analysisResult.decoderHypothesis;
                   const label = `பகுப்பாய்வு (${session.analysisResult.surah}:${session.analysisResult.ayah})`;
                   if (!hyp) return label;
-                  const isMultiAyahTake =
-                    hyp.decodedUnitCount >
-                    Math.max(20, hyp.referenceUnitCount * 1.5);
-                  if (isMultiAyahTake) {
+                  if (isMultiAyahDecoderHypothesis(hyp)) {
                     return `${label} · பல வசனப் பதிவு (ஒரு வசன மதிப்பீடு பொருந்தாது)`;
                   }
                   const matchSummary = hyp.exactMatch

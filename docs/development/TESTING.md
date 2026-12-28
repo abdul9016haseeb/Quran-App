@@ -1,19 +1,13 @@
 # Testing and QA — Tamil Quran App
 
-**Last updated:** 15 December 2026
+**Last updated:** 28 December 2026
 **Applies to:** Phase 0 UI + Phase 1 offline Quran content + Android
-recitation-verification R&D (partial; M0 SDK 4.1.1 diagnostics, M1.1a SDK 4.1.2,
-M1.1b reference fetching, M1.2a offline aligner, M1.2b snapshot alignment in `aa4a0a9`)
+recitation-verification R&D (M0–M1.3a, live Mushaf R&D experience, Jest test suite & CI through `7fb868c`)
 
-The only committed automated tests are the 25 JVM unit tests in
-`modules/tajweed-engine/` (`AyahTimingAlignerTest` 15 in M1.2a §22,
-`TakeLifecycleCoordinatorTest` 4 and `TakeSnapshotAlignerTest` 6 in M1.2b §23);
-there is still no app-level test suite or CI
-(`K-08`). A 5/5 ad-hoc pure-logic check for the playback-state helpers was run
-for the reader/audio change (`7868558`) on 8 Dec 2026, but that harness is not in
-the repository. Two further ad-hoc harnesses for the settings-persistence schema
-and storage (14/14 and 5/5) were run for Task 1 on 8 Dec 2026; they are also not
-in the repository (see §14).
+Automated checks now include both the React Native Jest suite (`npm run verify`
+runs `tsc --noEmit`, `eslint .`, and `jest`; `15/15` suites, `95/95` tests at
+`7fb868c`), GitHub Actions CI, and the JVM unit tests under
+`modules/tajweed-engine/`. See §24 for the 28 December 2026 verification record.
 This document defines the manual and tooling checks that gate a change, plus
 the test plan for the data layer that now exists.
 
@@ -1216,3 +1210,44 @@ execution time and thermal behaviour remain unmeasured.
 - **`audioDurationMs` vs `modelDurationMs`:** sample clips report exact `TajweedClip.durationMs` (`audioDurationMs`), whereas live-mic takes report `audioDurationMs: null` (`audio=unknown(mic)`) because SDK 4.1.2 does not publicly expose the captured sample count. `modelDurationMs` is `timing_log_probs` frame count × `20 ms`. `lastTokenMs` is a separate diagnostic metric from `durationMs`, and timestamps are never clamped.
 - **`c16_l64` lookahead flush:** `session.finish()` flushes chunk-boundary padding plus ~`640 ms` lookahead context, causing `modelDurationMs` and trailing live-mic Viterbi word bounds (e.g., `9760 ms` vs `9220 ms` `AudioFlinger` capture) to exceed actual recorded speech; diagnostic word timings must not be treated as confirmed actual speech bounds when audio duration is unknown.
 - **Scope note:** alignment scores and spans are diagnostic only — not Tajweed correctness scores, automatic Surah/Ayah detection or human-annotated timing ground truth.
+
+---
+
+## 24. Live Recitation Matching, Lifecycle Hardening & Oppo A15s Validation (28 December 2026)
+
+- **Code baseline:** `7fb868c` on `feature/quran-audio-ai-transcription` (commits `8aae007`, `e727e7f`, `7fb868c` on top of `e3387cc`).
+- **Status:** Implemented, Verified (local + owner-reported CI), and **Device verified** through `7fb868c` (Release APK) on Oppo A15s `CPH2179`.
+
+### Automated checks at `7fb868c`
+
+| Check | Result |
+|---|---|
+| `npm run verify && git diff --check` | Passed (exit `0`; `tsc --noEmit` 0 errors, `eslint .` 0 warnings/errors, Jest `15/15` suites, `95/95` tests in `2.628 s`) |
+| GitHub Actions CI (`7fb868c`) | Owner-reported passing |
+| Release APK build (`arm64-v8a`, `armeabi-v7a`, `--offline`) | `BUILD SUCCESSFUL in 14s`; `58M`, `2026-12-28 10:11:43 +0530`, SHA-256 `5c54a21fd57454aa71fc2f11148fbc81a5f7f1127d0a3134703fbf59f5dcd784` |
+| Non-destructive install (`npm run device:install:release`) | `Success` (`install -r`) on Oppo `CPH2179` (`192.168.43.1:5555`) |
+
+*Kotlin unit tests were not re-run for `7fb868c` because commits `8aae007`, `e727e7f` and `7fb868c` changed JS/TS files only.*
+
+### Oppo A15s (`CPH2179`, Android 10 / API 29) live evidence
+
+1. **Debug APK live telemetry (`8aae007`, `oppo_live_tracker_8aae007.log`, 961 lines):**
+   - **Imam speaker playback (`77:44 → 77:50`, `takeId=8/9/10`, `54.1–57.3 s`)** showed inconsistent drops across identical repeats: `77:48` dropped consonants/vowels on 2/3 takes, `77:50` dropped 4–6 units on 2/3 takes, and `77:46` dropped units on 2/3 takes.
+   - **User direct voice (`77:44 → 77:50`, 3 full runs `36.2–38.1 s` plus partial `77:48→50` and a false start):** `77:44`, `77:47`, `77:49`, and `77:50` were exact on all 3 full runs; `77:48` was exact on 2/3 full runs (plus partial `seg 0`) and missed only one short vowel `u` in `لَهُمُ` on the third. Post-*waqf* openings of `77:45` and `77:46` still dropped 1–9 units on all 3 runs, confirming a real `TajweedFormer 4.1.2` post-*waqf* onset limitation (amplified by speaker-to-mic playback).
+   - **Lifecycle defect caught (`session_open` zombie session):** after `takeId=10` emitted `CANCELLED` (`09:19:28`), a new native session stayed active for `206.1 s` (`648` tokens) while `10` consecutive taps threw `code=session_open: "A recognition session is already active."`. `useRecitationSession.ts` had forced `isListening=false` on rejection and latched chunks without syncing `isListening=true`. Fixed in `e727e7f` (`startingRef` guard, `session_open → refreshStatus()`, `lastClosedTakeIdRef`, `activeTakeId` sync).
+   - Minor RN dev warning observed once: `VirtualizedList: slow to update` (`dt: 48240` at `09:12:30`).
+
+2. **Release APK shared-opening defect & re-test (`oppo_bug_prev_red.png`, `e727e7f` `oppo_e727e7f_screen.png`, `oppo_e727e7f_latest.jsonl`):**
+   - Pre-`e727e7f` Release APK painted `77:29` solid red right when advancing to `77:30` (both start with `ٱنطَلِقُوٓا۟ إِلَىٰ`). Fixed in `e727e7f` by guarding `replayPos` against `offset + 1`, rejecting shared-opening n-grams in Pass A before `max(currentDecodedConsumed, 75%)`, and preserving matched green words when advancing.
+   - `e727e7f` Release APK run (`10:01`): Row 99 (`77:28`, `takeId=2`, `ref=26, dec=117`) and Row 100 (`77:47`, `takeId=3`, `ref=26, dec=113`) both recorded **`S=0, O=0`** (trailing insertions are subsequent ayahs); `77:47 → 77:50` showed `30/30 அலகுகள்` and `4/4` completed. Across Rows 91–100, **10/10** had `S=0, O=0`.
+   - Residual UI defect spotted on `oppo_e727e7f_screen.png`: `handleAnalyze` still called `decoderHypothesisToMistakeCards` on multi-ayah takes, turning `changedWords: [(2, 0, 0, 30)]` into a bogus `1 பிழை` badge and red `47` medallion. Fixed in `7fb868c` by sharing `isMultiAyahDecoderHypothesis(...)` with the analysis card.
+
+3. **Release APK verification pass (`7fb868c`, `oppo_7fb868c_screen.png`, `oppo_7fb868c_latest.jsonl`, 102 rows):**
+   - Row 101 (`77:28`, `takeId=5`, `2080` frames): **`S=0, O=0`**, `I=165` (`ref=26, dec=191`), `changedWords: []`.
+   - Row 102 (`77:47`, `takeId=6`, `926` frames): **`S=0, O=0`**, `I=87` (`ref=26, dec=113`), `changedWords: [(2, 0, 0, 30)]`.
+   - Visual screen check (`oppo_7fb868c_screen.png`): `77:47 → 77:50` **`4/4` completed** (`30/30 அலகுகள்`), **`47` medallion gold/clean (no red border)**, **zero `பிழை` badge**, multi-ayah notice shown, and `refresh` button active.
+
+### Release logcat note & remaining unverified items
+
+- Release APKs suppress `[TajweedSmoke]` because `TajweedSmokeHarness` is `__DEV__`-only (`AppRoot.tsx`) and `modules/tajweed-engine/android/src/main/` has no `Log.*` calls; `adb logcat` captures crashes/native errors only.
+- **Not verified:** visual screenshot capture mid-run on `77:29 → 77:30` (Row 101 recorded `S=0, O=0` across `77:28+`), release-build frame-time benchmark, windowed forced-alignment comparison over `timing_log_probs`, and iOS.
