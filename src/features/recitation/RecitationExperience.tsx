@@ -63,6 +63,25 @@ function isMultiAyahDecoderHypothesis(
   return hyp.decodedUnitCount > Math.max(20, hyp.referenceUnitCount * 1.5);
 }
 
+function isPartialDecoderHypothesis(
+  hyp:
+    | {
+        decodedUnitCount: number;
+        referenceUnitCount: number;
+        substitutions: number;
+        insertions: number;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!hyp || hyp.referenceUnitCount <= 0) return false;
+  return (
+    hyp.substitutions === 0 &&
+    hyp.insertions === 0 &&
+    hyp.decodedUnitCount < hyp.referenceUnitCount * 0.4
+  );
+}
+
 export function RecitationExperience({
   surahId,
   initialAyahNumber,
@@ -744,9 +763,11 @@ export function RecitationExperience({
     if (!targetAyah) return;
     const res = await session.handleAnalyzeTake(resolvedSurahId, targetAyah.ayahNumber);
     if (!res) return;
-    const isMultiAyahTake = isMultiAyahDecoderHypothesis(res.decoderHypothesis);
+    const skipMistakeCards =
+      isMultiAyahDecoderHypothesis(res.decoderHypothesis) ||
+      isPartialDecoderHypothesis(res.decoderHypothesis);
     const cards =
-      settings.detectMistakes && !isMultiAyahTake
+      settings.detectMistakes && !skipMistakeCards
         ? decoderHypothesisToMistakeCards(res, targetAyah.arabic)
         : [];
     setMistakes(cards);
@@ -1123,6 +1144,16 @@ export function RecitationExperience({
               </AppText>
               {continuousMatch?.allLoadedComplete &&
               displayedAyahIndex === ayahs.length - 1 &&
+              skippedAyahNumberSet.size > 0 ? (
+                <AppText variant="caption" color={theme.colors.warning}>
+                  கவனிக்க வேண்டிய வசனங்கள்:{' '}
+                  {Array.from(skippedAyahNumberSet)
+                    .sort((a, b) => a - b)
+                    .join(', ')}
+                </AppText>
+              ) : null}
+              {continuousMatch?.allLoadedComplete &&
+              displayedAyahIndex === ayahs.length - 1 &&
               resolvedSurahId < 114 ? (
                 <PrimaryButton
                   label={`அடுத்த அத்தியாயம் (${resolvedSurahId + 1}) →`}
@@ -1219,6 +1250,9 @@ export function RecitationExperience({
                   if (!hyp) return label;
                   if (isMultiAyahDecoderHypothesis(hyp)) {
                     return `${label} · பல வசனப் பதிவு (ஒரு வசன மதிப்பீடு பொருந்தாது)`;
+                  }
+                  if (isPartialDecoderHypothesis(hyp)) {
+                    return `${label} · பகுதிப் பதிவு (${hyp.decodedUnitCount}/${hyp.referenceUnitCount} அலகுகள் · முழு வசன மதிப்பீடு பொருந்தாது)`;
                   }
                   const matchSummary = hyp.exactMatch
                     ? 'முழுப் பொருத்தம்'
