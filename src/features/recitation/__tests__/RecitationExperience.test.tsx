@@ -37,6 +37,11 @@ jest.mock('../../../../modules/tajweed-engine/src', () => ({
   prepareModel: jest.fn(),
   fetchReferencePack: jest.fn(),
   startListening: jest.fn().mockResolvedValue({ takeId: 1 }),
+  rotateSession: jest.fn().mockResolvedValue({
+    rotated: false,
+    segmentIndex: 0,
+    bufferedReplayMs: 0,
+  }),
   stopListening: jest.fn().mockResolvedValue({ takeId: 1, reason: 'STOP' }),
   cancelListening: jest.fn().mockResolvedValue(undefined),
   analyzeWholeTake: jest.fn(),

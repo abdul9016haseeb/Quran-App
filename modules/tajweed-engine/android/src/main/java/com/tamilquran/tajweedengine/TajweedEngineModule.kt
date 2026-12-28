@@ -11,14 +11,22 @@ import ai.quranlab.tajweedformer.TajweedReference
 import ai.quranlab.tajweedformer.TajweedSession
 import ai.quranlab.tajweedformer.TajweedSessionOptions
 import ai.quranlab.tajweedformer.TajweedToken
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Build
 import android.os.Environment
+import android.os.Process
 import android.os.SystemClock
 import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
@@ -26,9 +34,12 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -38,6 +49,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 private enum class EngineLifecycleState(val wireName: String) {
@@ -67,6 +79,33 @@ private fun buildNotFinishedSnapshotReport(reason: String): Map<String, Any?> = 
   "missingHeads" to emptyList<String>(),
 )
 
+private const val MANAGED_MIC_SAMPLE_RATE = 16_000
+private const val MANAGED_MIC_RING_SECONDS = 30
+private const val MANAGED_MIC_FRAME_SAMPLES = 1_600 // 100 ms @ 16 kHz
+
+/**
+ * Owns a single continuous `AudioRecord` + [PcmRingBuffer] across seamless per-ayah
+ * `TajweedSession` rotations so `TajweedFormer 4.1.2` starts each ayah with a clean
+ * encoder state without stopping the microphone or losing a millisecond of audio.
+ */
+private class ManagedMicState {
+  val ringBuffer = PcmRingBuffer(MANAGED_MIC_SAMPLE_RATE * MANAGED_MIC_RING_SECONDS)
+  val recording = AtomicBoolean(false)
+  val rotating = AtomicBoolean(false)
+
+  @Volatile var active: Boolean = false
+  @Volatile var takeToken: Long = 0L
+  @Volatile var segmentIndex: Int = 0
+  @Volatile var segmentStartSample: Long = 0L
+  @Volatile var readCursorSample: Long = 0L
+  @Volatile var sessionOptions: TajweedSessionOptions? = null
+  @Volatile var audioRecord: AudioRecord? = null
+  @Volatile var recordThread: Thread? = null
+  @Volatile var pushJob: Job? = null
+  @Volatile var chunksJob: Job? = null
+  @Volatile var eventsJob: Job? = null
+}
+
 private object TajweedProcessRuntime {
   val processSessionId: String = UUID.randomUUID().toString()
   val engineMutex = Mutex()
@@ -76,6 +115,7 @@ private object TajweedProcessRuntime {
     notFinishedSnapshotReport = ::buildNotFinishedSnapshotReport,
     isCancellationError = ::isSdkCancellationError,
   )
+  val managedMic = ManagedMicState()
 
   val sessionMutex: Mutex
     get() = coordinator.sessionMutex
@@ -586,6 +626,30 @@ class TajweedEngineModule : Module() {
       }
     }
 
+    AsyncFunction("rotateSessionAsync") { options: Map<String, Any?>?, promise: Promise ->
+      moduleScope.launch {
+        try {
+          val result = rotateSessionInternal(options)
+          promise.resolve(result)
+        } catch (err: Throwable) {
+          // Rotation is best-effort optimization; never emit onEngineError or crash a live take.
+          val code = if (err is EngineOperationException) {
+            (err.errorMap["code"] as? String) ?: "rotate_failed"
+          } else {
+            "rotate_failed"
+          }
+          promise.resolve(
+            mapOf(
+              "rotated" to false,
+              "segmentIndex" to TajweedProcessRuntime.managedMic.segmentIndex,
+              "bufferedReplayMs" to 0L,
+              "reason" to code,
+            ),
+          )
+        }
+      }
+    }
+
     AsyncFunction("cancelListeningAsync") { promise: Promise ->
       moduleScope.launch {
         try {
@@ -655,10 +719,12 @@ class TajweedEngineModule : Module() {
       // SDK stops an active microphone listen() session on background; ensure cleanup and
       // never auto-restart when returning to foreground.
       if (handleSnapshot != null && !handleSnapshot.isSampleAudio) {
+        stopManagedAudioRecordOnly()
         moduleScope.launch {
           TajweedProcessRuntime.sessionMutex.withLock {
             val current = TajweedProcessRuntime.coordinator.activeTake
             if (current != null && !current.isSampleAudio) {
+              stopManagedMicJobsAndClear()
               TajweedProcessRuntime.coordinator.cancelActiveTakeLocked(
                 reason = "BACKGROUND",
                 resolveBackend = { session ->
@@ -683,6 +749,8 @@ class TajweedEngineModule : Module() {
     }
 
     OnDestroy {
+      stopManagedAudioRecordOnly()
+      stopManagedMicJobsAndClear()
       val handle = TajweedProcessRuntime.coordinator.activeTake
       if (handle != null) {
         TajweedProcessRuntime.coordinator.handleForceDestroy()
@@ -955,6 +1023,7 @@ class TajweedEngineModule : Module() {
       val contextName = (options?.get("context") as? String)?.trim()?.takeIf { it.isNotEmpty() }
       val endOnSilenceMs = (options?.get("endOnSilenceMs") as? Number)?.toInt()
       val sampleClipName = (options?.get("sampleClipName") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+      val useManagedMic = options?.get("useManagedMic") == true && sampleClipName == null
 
       val sessionOptions = when {
         contextName != null && endOnSilenceMs != null ->
@@ -982,13 +1051,39 @@ class TajweedEngineModule : Module() {
         null
       }
 
-      val session = if (sampleClip != null) {
-        model.listen(sampleClip, sessionOptions)
+      val managed = TajweedProcessRuntime.managedMic
+      val session: TajweedSession
+      val token = TajweedProcessRuntime.sessionCounter.incrementAndGet()
+      val initialSegmentIndex = 0
+
+      if (useManagedMic) {
+        startManagedAudioRecordOrThrow()
+        try {
+          session = model.session(sessionOptions)
+        } catch (err: Throwable) {
+          stopManagedAudioRecordOnly()
+          managed.ringBuffer.clear()
+          throw err
+        }
+        managed.active = true
+        managed.takeToken = token
+        managed.segmentIndex = initialSegmentIndex
+        managed.segmentStartSample = 0L
+        managed.readCursorSample = 0L
+        managed.sessionOptions = sessionOptions
+        managed.rotating.set(false)
       } else {
-        model.listen(sessionOptions)
+        managed.active = false
+        managed.takeToken = 0L
+        managed.segmentIndex = 0
+        managed.sessionOptions = null
+        session = if (sampleClip != null) {
+          model.listen(sampleClip, sessionOptions)
+        } else {
+          model.listen(sessionOptions)
+        }
       }
 
-      val token = TajweedProcessRuntime.sessionCounter.incrementAndGet()
       val handle = ActiveTakeHandle<TajweedSession, TajweedBackend>(
         token = token,
         session = session,
@@ -998,163 +1093,20 @@ class TajweedEngineModule : Module() {
       )
       // Safe inside already-held sessionMutex: install the active handle before launching collectors.
       TajweedProcessRuntime.coordinator.setActiveTakeLocked(handle)
-      val chunksJob = moduleScope.launch {
-        var lastSettledCount = 0
-        var lastTailSignature = ""
-        var lastSpeech = false
-
-        session.chunks
-          .catch { err -> handleSessionFlowFailure(handle, err) }
-          .collect { chunk ->
-            if (TajweedProcessRuntime.coordinator.activeTake?.token != token) return@collect
-
-            val decoded = chunk.decoded
-            val tokens = decoded.tokens
-            val settledCount = decoded.settled.coerceIn(0, tokens.size)
-
-            handle.latestText = decoded.text
-            handle.latestSettled = settledCount
-            handle.latestEndMs = chunk.endMs
-            handle.latestTokenEndMs = tokens.lastOrNull()?.let { it.lastMs + 40L }
-
-            val tailTokens = if (settledCount < tokens.size) {
-              tokens.subList(settledCount, tokens.size)
-            } else {
-              emptyList()
-            }
-            val tailSignature = buildTailSignature(tailTokens)
-
-            val changed =
-              decoded.isFinal ||
-                settledCount != lastSettledCount ||
-                tailSignature != lastTailSignature ||
-                chunk.speech != lastSpeech
-
-            if (!changed) {
-              return@collect
-            }
-
-            val deltaStart = lastSettledCount.coerceIn(0, settledCount)
-            val newlySettled = if (deltaStart < settledCount) {
-              tokens.subList(deltaStart, settledCount)
-            } else {
-              emptyList()
-            }
-
-            lastSettledCount = settledCount
-            lastTailSignature = tailSignature
-            lastSpeech = chunk.speech
-
-            emitRecognitionChunk(
-              takeId = token,
-              chunk = chunk,
-              settledCount = settledCount,
-              newlySettledTokens = newlySettled,
-              tentativeTokens = tailTokens,
-            )
-          }
+      val segJobs = launchSegmentJobs(
+        handle = handle,
+        session = session,
+        token = token,
+        isManagedMic = useManagedMic,
+        segIndex = initialSegmentIndex,
+        startSample = 0L,
+      )
+      if (useManagedMic) {
+        managed.chunksJob = segJobs.chunksJob
+        managed.eventsJob = segJobs.eventsJob
+        managed.pushJob = segJobs.pushJob
       }
-
-      val eventsJob = moduleScope.launch {
-        session.events
-          .catch { err -> handleSessionFlowFailure(handle, err) }
-          .collect { event ->
-            if (event !is TajweedEvent.Ended) return@collect
-
-            val shouldFinalizeNatural = TajweedProcessRuntime.sessionMutex.withLock {
-              if (TajweedProcessRuntime.coordinator.activeTake?.token != token) {
-                return@withLock false
-              }
-              val expected = TajweedProcessRuntime.coordinator.getExpectedCancellation(token)
-              val eventError = event.error
-              if (
-                event.reason == TajweedEvent.Ended.Reason.ERROR &&
-                  ((expected != null && (eventError == null || isSdkCancellationError(eventError))) ||
-                    (eventError != null && isSdkCancellationError(eventError)))
-              ) {
-                val outcome = TakeFinishOutcome(
-                  takeId = token,
-                  reason = expected?.reason ?: "CANCELLED",
-                  finalText = expected?.finalText ?: handle.latestText,
-                  settledCount = expected?.settledCount ?: handle.latestSettled,
-                  durationMs = expected?.durationMs ?: handle.latestEndMs,
-                  audioDurationMs = expected?.audioDurationMs ?: handle.sampleAudioDurationMs,
-                  modelDurationMs = expected?.modelDurationMs ?: handle.latestEndMs,
-                  lastTokenMs = expected?.lastTokenMs ?: handle.latestTokenEndMs,
-                  backend = expected?.backend ?: session.backend,
-                  snapshotReport = buildNotFinishedSnapshotReport("take_not_finished"),
-                )
-                handle.finishDeferred.complete(outcome)
-                TajweedProcessRuntime.coordinator.clearActiveTakeLocked(token)
-                if (handle.completionSent.compareAndSet(false, true)) {
-                  emitTakeCompletedPayload(outcome)
-                }
-                return@withLock false
-              }
-
-              if (expected != null || event.reason !in NATURAL_CAPTURE_REASONS) {
-                val reasonName = expected?.reason ?: event.reason.name
-                val resolvedBackend = expected?.backend ?: try {
-                  session.backend
-                } catch (_: Throwable) {
-                  null
-                }
-                if (expected == null && event.reason != TajweedEvent.Ended.Reason.ERROR) {
-                  TajweedProcessRuntime.coordinator.recordExpectedCancellation(
-                    token = token,
-                    reason = reasonName,
-                    finalText = handle.latestText,
-                    settledCount = handle.latestSettled,
-                    durationMs = handle.latestEndMs,
-                    audioDurationMs = handle.sampleAudioDurationMs,
-                    modelDurationMs = handle.latestEndMs,
-                    lastTokenMs = handle.latestTokenEndMs,
-                    backend = resolvedBackend,
-                  )
-                }
-                if (expected == null && event.reason == TajweedEvent.Ended.Reason.ERROR && eventError != null) {
-                  if (handle.errorEmitted.compareAndSet(false, true)) {
-                    val mapped = mapTajweedError(eventError)
-                    TajweedProcessRuntime.lastError = mapped
-                    emitEngineError(mapped)
-                  }
-                }
-                val streamDur = expected?.durationMs ?: handle.latestEndMs
-                val outcome = TakeFinishOutcome(
-                  takeId = token,
-                  reason = reasonName,
-                  finalText = expected?.finalText ?: handle.latestText,
-                  settledCount = expected?.settledCount ?: handle.latestSettled,
-                  durationMs = streamDur,
-                  audioDurationMs = expected?.audioDurationMs ?: handle.sampleAudioDurationMs,
-                  modelDurationMs = expected?.modelDurationMs ?: streamDur,
-                  lastTokenMs = expected?.lastTokenMs ?: handle.latestTokenEndMs,
-                  backend = resolvedBackend,
-                  snapshotReport = buildNotFinishedSnapshotReport("take_not_finished"),
-                )
-                handle.finishDeferred.complete(outcome)
-                TajweedProcessRuntime.coordinator.clearActiveTakeLocked(token)
-                if (handle.completionSent.compareAndSet(false, true)) {
-                  emitTakeCompletedPayload(outcome)
-                }
-                return@withLock false
-              }
-
-              true
-            }
-
-            if (shouldFinalizeNatural) {
-              finalizeTakeWithCoordinator(
-                handle = handle,
-                requestedReason = event.reason.name,
-                rethrowFinishError = false,
-              )
-            }
-          }
-      }
-
-      // Install active handle while holding sessionMutex cleanly.
-      installActiveHandleLocked(handle, chunksJob, eventsJob)
+      installActiveHandleLocked(handle, segJobs.chunksJob, segJobs.eventsJob)
 
       mapOf(
         "started" to true,
@@ -1162,6 +1114,473 @@ class TajweedEngineModule : Module() {
         "usingSampleClip" to (sampleClip != null),
         "sampleClipName" to sampleClip?.name,
         "backend" to mapBackend(session.backend),
+      )
+    }
+  }
+
+  private data class SegmentJobs(
+    val chunksJob: Job,
+    val eventsJob: Job,
+    val pushJob: Job?,
+  )
+
+  private fun launchSegmentJobs(
+    handle: ActiveTakeHandle<TajweedSession, TajweedBackend>,
+    session: TajweedSession,
+    token: Long,
+    isManagedMic: Boolean,
+    segIndex: Int,
+    startSample: Long,
+  ): SegmentJobs {
+    val managed = TajweedProcessRuntime.managedMic
+    val chunksJob = moduleScope.launch {
+      var lastSettledCount = 0
+      var lastTailSignature = ""
+      var lastSpeech = false
+
+      session.chunks
+        .catch { err -> handleSessionFlowFailure(handle, err, if (isManagedMic) segIndex else null) }
+        .collect { chunk ->
+          if (TajweedProcessRuntime.coordinator.activeTake?.token != token) return@collect
+          if (isManagedMic && (managed.rotating.get() || managed.segmentIndex != segIndex)) {
+            return@collect
+          }
+
+          val decoded = chunk.decoded
+          val tokens = decoded.tokens
+          val settledCount = decoded.settled.coerceIn(0, tokens.size)
+
+          handle.latestText = decoded.text
+          handle.latestSettled = settledCount
+          handle.latestEndMs = chunk.endMs
+          handle.latestTokenEndMs = tokens.lastOrNull()?.let { it.lastMs + 40L }
+
+          val tailTokens = if (settledCount < tokens.size) {
+            tokens.subList(settledCount, tokens.size)
+          } else {
+            emptyList()
+          }
+          val tailSignature = buildTailSignature(tailTokens)
+
+          val changed =
+            decoded.isFinal ||
+              settledCount != lastSettledCount ||
+              tailSignature != lastTailSignature ||
+              chunk.speech != lastSpeech
+
+          if (!changed) {
+            return@collect
+          }
+
+          val deltaStart = lastSettledCount.coerceIn(0, settledCount)
+          val newlySettled = if (deltaStart < settledCount) {
+            tokens.subList(deltaStart, settledCount)
+          } else {
+            emptyList()
+          }
+
+          lastSettledCount = settledCount
+          lastTailSignature = tailSignature
+          lastSpeech = chunk.speech
+
+          emitRecognitionChunk(
+            takeId = token,
+            segmentIndex = segIndex,
+            chunk = chunk,
+            settledCount = settledCount,
+            newlySettledTokens = newlySettled,
+            tentativeTokens = tailTokens,
+          )
+        }
+    }
+
+    val eventsJob = moduleScope.launch {
+      session.events
+        .catch { err -> handleSessionFlowFailure(handle, err, if (isManagedMic) segIndex else null) }
+        .collect { event ->
+          if (event !is TajweedEvent.Ended) return@collect
+          if (isManagedMic && (managed.rotating.get() || managed.segmentIndex != segIndex)) {
+            return@collect
+          }
+
+          val shouldFinalizeNatural = TajweedProcessRuntime.sessionMutex.withLock {
+            if (TajweedProcessRuntime.coordinator.activeTake?.token != token) {
+              return@withLock false
+            }
+            if (isManagedMic && (managed.rotating.get() || managed.segmentIndex != segIndex)) {
+              return@withLock false
+            }
+            val expected = TajweedProcessRuntime.coordinator.getExpectedCancellation(token)
+            val eventError = event.error
+            if (
+              event.reason == TajweedEvent.Ended.Reason.ERROR &&
+                ((expected != null && (eventError == null || isSdkCancellationError(eventError))) ||
+                  (eventError != null && isSdkCancellationError(eventError)))
+            ) {
+              val outcome = TakeFinishOutcome(
+                takeId = token,
+                reason = expected?.reason ?: "CANCELLED",
+                finalText = expected?.finalText ?: handle.latestText,
+                settledCount = expected?.settledCount ?: handle.latestSettled,
+                durationMs = expected?.durationMs ?: handle.latestEndMs,
+                audioDurationMs = expected?.audioDurationMs ?: handle.sampleAudioDurationMs,
+                modelDurationMs = expected?.modelDurationMs ?: handle.latestEndMs,
+                lastTokenMs = expected?.lastTokenMs ?: handle.latestTokenEndMs,
+                backend = expected?.backend ?: session.backend,
+                snapshotReport = buildNotFinishedSnapshotReport("take_not_finished"),
+              )
+              handle.finishDeferred.complete(outcome)
+              if (isManagedMic) {
+                stopManagedAudioRecordOnly()
+                stopManagedMicJobsAndClear()
+              }
+              TajweedProcessRuntime.coordinator.clearActiveTakeLocked(token)
+              if (handle.completionSent.compareAndSet(false, true)) {
+                emitTakeCompletedPayload(outcome)
+              }
+              return@withLock false
+            }
+
+            if (expected != null || event.reason !in NATURAL_CAPTURE_REASONS) {
+              val reasonName = expected?.reason ?: event.reason.name
+              val resolvedBackend = expected?.backend ?: try {
+                session.backend
+              } catch (_: Throwable) {
+                null
+              }
+              if (expected == null && event.reason != TajweedEvent.Ended.Reason.ERROR) {
+                TajweedProcessRuntime.coordinator.recordExpectedCancellation(
+                  token = token,
+                  reason = reasonName,
+                  finalText = handle.latestText,
+                  settledCount = handle.latestSettled,
+                  durationMs = handle.latestEndMs,
+                  audioDurationMs = handle.sampleAudioDurationMs,
+                  modelDurationMs = handle.latestEndMs,
+                  lastTokenMs = handle.latestTokenEndMs,
+                  backend = resolvedBackend,
+                )
+              }
+              if (expected == null && event.reason == TajweedEvent.Ended.Reason.ERROR && eventError != null) {
+                if (handle.errorEmitted.compareAndSet(false, true)) {
+                  val mapped = mapTajweedError(eventError)
+                  TajweedProcessRuntime.lastError = mapped
+                  emitEngineError(mapped)
+                }
+              }
+              val streamDur = expected?.durationMs ?: handle.latestEndMs
+              val outcome = TakeFinishOutcome(
+                takeId = token,
+                reason = reasonName,
+                finalText = expected?.finalText ?: handle.latestText,
+                settledCount = expected?.settledCount ?: handle.latestSettled,
+                durationMs = streamDur,
+                audioDurationMs = expected?.audioDurationMs ?: handle.sampleAudioDurationMs,
+                modelDurationMs = expected?.modelDurationMs ?: streamDur,
+                lastTokenMs = expected?.lastTokenMs ?: handle.latestTokenEndMs,
+                backend = resolvedBackend,
+                snapshotReport = buildNotFinishedSnapshotReport("take_not_finished"),
+              )
+              handle.finishDeferred.complete(outcome)
+              if (isManagedMic) {
+                stopManagedAudioRecordOnly()
+                stopManagedMicJobsAndClear()
+              }
+              TajweedProcessRuntime.coordinator.clearActiveTakeLocked(token)
+              if (handle.completionSent.compareAndSet(false, true)) {
+                emitTakeCompletedPayload(outcome)
+              }
+              return@withLock false
+            }
+
+            true
+          }
+
+          if (shouldFinalizeNatural) {
+            if (isManagedMic) {
+              stopManagedAudioRecordOnly()
+              stopManagedMicJobsAndClear()
+            }
+            finalizeTakeWithCoordinator(
+              handle = handle,
+              requestedReason = event.reason.name,
+              rethrowFinishError = false,
+            )
+          }
+        }
+    }
+
+    val pushJob = if (isManagedMic) {
+      moduleScope.launch(Dispatchers.IO) {
+        var cursor = startSample
+        managed.readCursorSample = cursor
+        while (isActive && managed.active && managed.takeToken == token && managed.segmentIndex == segIndex && !managed.rotating.get()) {
+          val read = managed.ringBuffer.read(cursor, MANAGED_MIC_FRAME_SAMPLES)
+          if (read.samples.isNotEmpty()) {
+            cursor = read.nextSample
+            managed.readCursorSample = cursor
+            try {
+              session.push(read.samples)
+            } catch (_: CancellationException) {
+              break
+            } catch (_: Throwable) {
+              // Session closed/cancelled concurrently during rotation or stop.
+              break
+            }
+          } else {
+            delay(15L)
+          }
+        }
+      }
+    } else {
+      null
+    }
+
+    return SegmentJobs(chunksJob = chunksJob, eventsJob = eventsJob, pushJob = pushJob)
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun startManagedAudioRecordOrThrow() {
+    val granted = ContextCompat.checkSelfPermission(
+      appContextSafe,
+      Manifest.permission.RECORD_AUDIO,
+    ) == PackageManager.PERMISSION_GRANTED
+    if (!granted) {
+      throw EngineOperationException(
+        mapOf(
+          "code" to "mic_denied",
+          "message" to "Microphone permission is required for live recitation.",
+          "fix" to "Grant microphone permission in Android Settings and try again.",
+          "docs" to "https://sdk.quranlab.ai/docs/errors#mic_denied",
+          "cause" to null,
+        ),
+      )
+    }
+
+    val managed = TajweedProcessRuntime.managedMic
+    stopManagedAudioRecordOnly()
+    managed.ringBuffer.clear()
+
+    val minBufferBytes = AudioRecord.getMinBufferSize(
+      MANAGED_MIC_SAMPLE_RATE,
+      AudioFormat.CHANNEL_IN_MONO,
+      AudioFormat.ENCODING_PCM_16BIT,
+    )
+    if (minBufferBytes <= 0) {
+      throw EngineOperationException(
+        mapOf(
+          "code" to "audio_record_failed",
+          "message" to "Device rejected 16 kHz mono PCM AudioRecord configuration.",
+          "fix" to "Close other audio apps and try again.",
+          "docs" to "https://sdk.quranlab.ai/docs/engine",
+          "cause" to null,
+        ),
+      )
+    }
+    val bufferBytes = maxOf(minBufferBytes * 2, MANAGED_MIC_SAMPLE_RATE * 2)
+    val sources = intArrayOf(
+      MediaRecorder.AudioSource.VOICE_RECOGNITION,
+      MediaRecorder.AudioSource.MIC,
+    )
+    var opened: AudioRecord? = null
+    for (src in sources) {
+      val candidate = try {
+        AudioRecord(
+          src,
+          MANAGED_MIC_SAMPLE_RATE,
+          AudioFormat.CHANNEL_IN_MONO,
+          AudioFormat.ENCODING_PCM_16BIT,
+          bufferBytes,
+        )
+      } catch (_: Throwable) {
+        null
+      }
+      if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
+        opened = candidate
+        break
+      }
+      try {
+        candidate?.release()
+      } catch (_: Throwable) {
+      }
+    }
+    if (opened == null) {
+      throw EngineOperationException(
+        mapOf(
+          "code" to "audio_record_failed",
+          "message" to "Could not initialize Android AudioRecord for live recitation.",
+          "fix" to "Close other apps using the microphone and try again.",
+          "docs" to "https://sdk.quranlab.ai/docs/engine",
+          "cause" to null,
+        ),
+      )
+    }
+
+    managed.audioRecord = opened
+    managed.recording.set(true)
+    opened.startRecording()
+
+    val thread = Thread(
+      {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+        val pcm = ShortArray(MANAGED_MIC_FRAME_SAMPLES)
+        val floats = FloatArray(MANAGED_MIC_FRAME_SAMPLES)
+        while (managed.recording.get()) {
+          val read = try {
+            opened.read(pcm, 0, pcm.size)
+          } catch (_: Throwable) {
+            break
+          }
+          if (read > 0) {
+            for (i in 0 until read) {
+              floats[i] = pcm[i] / 32768f
+            }
+            managed.ringBuffer.append(floats, 0, read)
+          }
+        }
+      },
+      "TajweedManagedAudioRecord",
+    )
+    thread.isDaemon = true
+    managed.recordThread = thread
+    thread.start()
+  }
+
+  private fun stopManagedAudioRecordOnly() {
+    val managed = TajweedProcessRuntime.managedMic
+    managed.recording.set(false)
+    val record = managed.audioRecord
+    managed.audioRecord = null
+    if (record != null) {
+      try {
+        if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+          record.stop()
+        }
+      } catch (_: Throwable) {
+      }
+      try {
+        record.release()
+      } catch (_: Throwable) {
+      }
+    }
+    val thread = managed.recordThread
+    managed.recordThread = null
+    if (thread != null && thread !== Thread.currentThread()) {
+      try {
+        thread.join(250L)
+      } catch (_: InterruptedException) {
+      }
+    }
+  }
+
+  private fun stopManagedMicJobsAndClear() {
+    val managed = TajweedProcessRuntime.managedMic
+    managed.active = false
+    managed.rotating.set(false)
+    managed.pushJob?.cancel()
+    managed.pushJob = null
+    managed.chunksJob?.cancel()
+    managed.chunksJob = null
+    managed.eventsJob?.cancel()
+    managed.eventsJob = null
+    managed.sessionOptions = null
+    managed.ringBuffer.clear()
+  }
+
+  private suspend fun rotateSessionInternal(options: Map<String, Any?>?): Map<String, Any?> {
+    val model = TajweedProcessRuntime.model
+      ?: return mapOf(
+        "rotated" to false,
+        "segmentIndex" to TajweedProcessRuntime.managedMic.segmentIndex,
+        "bufferedReplayMs" to 0L,
+        "reason" to "model_not_ready",
+      )
+    val cutAfterSessionMs = (options?.get("cutAfterSessionMs") as? Number)?.toLong() ?: 0L
+    val expectedSegmentIndex = (options?.get("expectedSegmentIndex") as? Number)?.toInt()
+
+    return TajweedProcessRuntime.sessionMutex.withLock {
+      val managed = TajweedProcessRuntime.managedMic
+      val handle = TajweedProcessRuntime.coordinator.activeTake
+      if (!managed.active || handle == null || managed.takeToken != handle.token) {
+        return@withLock mapOf(
+          "rotated" to false,
+          "segmentIndex" to managed.segmentIndex,
+          "bufferedReplayMs" to 0L,
+          "reason" to "no_managed_session",
+        )
+      }
+      if (expectedSegmentIndex != null && expectedSegmentIndex != managed.segmentIndex) {
+        return@withLock mapOf(
+          "rotated" to false,
+          "segmentIndex" to managed.segmentIndex,
+          "bufferedReplayMs" to 0L,
+          "reason" to "stale_segment",
+        )
+      }
+      val sessionOptions = managed.sessionOptions ?: TajweedSessionOptions()
+      val oldest = managed.ringBuffer.oldestAvailableSample()
+      val latest = managed.ringBuffer.totalSamplesWritten()
+      val requestedGlobal = managed.segmentStartSample + (maxOf(0L, cutAfterSessionMs) * (MANAGED_MIC_SAMPLE_RATE / 1000L))
+      val globalCutSample = requestedGlobal.coerceIn(oldest, latest)
+      val nextSegIndex = managed.segmentIndex + 1
+
+      // Suppress cancellation completion/error while swapping sessions seamlessly;
+      // AudioRecord continues writing into ringBuffer without interruption.
+      managed.rotating.set(true)
+      val oldSession = handle.session
+      val oldPush = managed.pushJob
+      val oldChunks = managed.chunksJob
+      val oldEvents = managed.eventsJob
+      oldPush?.cancel()
+      oldChunks?.cancel()
+      oldEvents?.cancel()
+      try {
+        oldSession.cancel()
+      } catch (_: Throwable) {
+      }
+
+      val newSession = try {
+        model.session(sessionOptions)
+      } catch (err: Throwable) {
+        managed.rotating.set(false)
+        stopManagedAudioRecordOnly()
+        stopManagedMicJobsAndClear()
+        throw err
+      }
+
+      handle.session = newSession
+      handle.latestText = ""
+      handle.latestSettled = 0
+      handle.latestEndMs = 0L
+      handle.latestTokenEndMs = null
+
+      managed.segmentIndex = nextSegIndex
+      managed.segmentStartSample = globalCutSample
+      managed.readCursorSample = globalCutSample
+      managed.rotating.set(false)
+
+      val newJobs = launchSegmentJobs(
+        handle = handle,
+        session = newSession,
+        token = handle.token,
+        isManagedMic = true,
+        segIndex = nextSegIndex,
+        startSample = globalCutSample,
+      )
+      managed.chunksJob = newJobs.chunksJob
+      managed.eventsJob = newJobs.eventsJob
+      managed.pushJob = newJobs.pushJob
+      TajweedProcessRuntime.coordinator.replaceActiveJobsLocked(
+        handle.token,
+        newJobs.chunksJob,
+        newJobs.eventsJob,
+      )
+
+      val bufferedReplayMs = ((latest - globalCutSample) * 1000L) / MANAGED_MIC_SAMPLE_RATE.toLong()
+      mapOf(
+        "rotated" to true,
+        "segmentIndex" to nextSegIndex,
+        "bufferedReplayMs" to maxOf(0L, bufferedReplayMs),
       )
     }
   }
@@ -1192,6 +1611,33 @@ class TajweedEngineModule : Module() {
         "backend" to null,
         "snapshot" to buildNotFinishedSnapshotReport("no_active_session"),
       )
+    }
+
+    val managed = TajweedProcessRuntime.managedMic
+    val wasManaged = TajweedProcessRuntime.sessionMutex.withLock {
+      managed.active && managed.takeToken == activeHandle.token
+    }
+    if (wasManaged) {
+      stopManagedAudioRecordOnly()
+      TajweedProcessRuntime.sessionMutex.withLock {
+        if (managed.active && managed.takeToken == activeHandle.token) {
+          managed.pushJob?.cancel()
+          managed.pushJob = null
+          // Drain remaining buffered samples before finish() so trailing syllables are never cut off.
+          var cursor = managed.readCursorSample
+          while (true) {
+            val tail = managed.ringBuffer.read(cursor, MANAGED_MIC_FRAME_SAMPLES)
+            if (tail.samples.isEmpty()) break
+            cursor = tail.nextSample
+            try {
+              activeHandle.session.push(tail.samples)
+            } catch (_: Throwable) {
+              break
+            }
+          }
+          stopManagedMicJobsAndClear()
+        }
+      }
     }
 
     val outcome = try {
@@ -1299,6 +1745,8 @@ class TajweedEngineModule : Module() {
   }
 
   private suspend fun cancelListeningInternal(reason: String) {
+    stopManagedAudioRecordOnly()
+    stopManagedMicJobsAndClear()
     TajweedProcessRuntime.coordinator.cancelActiveTake(
       reason = reason,
       resolveBackend = { session ->
@@ -1316,8 +1764,13 @@ class TajweedEngineModule : Module() {
   private suspend fun handleSessionFlowFailure(
     handle: ActiveTakeHandle<TajweedSession, TajweedBackend>,
     err: Throwable,
+    segIndex: Int? = null,
   ) {
     if (err is CancellationException) return
+    val managed = TajweedProcessRuntime.managedMic
+    if (segIndex != null && (managed.rotating.get() || managed.segmentIndex != segIndex || managed.takeToken != handle.token)) {
+      return
+    }
     val token = handle.token
     val expected = TajweedProcessRuntime.coordinator.getExpectedCancellation(token)
     if (isSdkCancellationError(err)) {
@@ -1995,6 +2448,7 @@ class TajweedEngineModule : Module() {
 
   private fun emitRecognitionChunk(
     takeId: Long,
+    segmentIndex: Int,
     chunk: TajweedChunk,
     settledCount: Int,
     newlySettledTokens: List<TajweedToken>,
@@ -2004,6 +2458,7 @@ class TajweedEngineModule : Module() {
       "onRecognitionChunk",
       mapOf(
         "takeId" to takeId,
+        "segmentIndex" to segmentIndex,
         "index" to chunk.index,
         "startMs" to chunk.startMs,
         "endMs" to chunk.endMs,

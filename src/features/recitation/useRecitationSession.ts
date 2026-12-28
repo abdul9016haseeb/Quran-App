@@ -25,6 +25,7 @@ import {
   isTajweedEngineAvailable,
   parseTajweedAlignmentError,
   prepareModel,
+  rotateSession,
   saveWholeTakeResultsToDownloads,
   startListening,
   stopListening,
@@ -65,6 +66,9 @@ export interface UseRecitationSessionResult {
   speechActive: boolean;
   settledCount: number;
   settledTokenIds: readonly number[];
+  /** `lastMs` per acoustic (non-blank, non-word-bar) settled token in the active segment. */
+  settledAcousticLastMs: readonly number[];
+  segmentIndex: number;
   tentativeCount: number;
   lastText: string;
   blankTokenId: number;
@@ -85,7 +89,11 @@ export interface UseRecitationSessionResult {
   ) => Promise<Record<number, ReferenceWordUnits[]>>;
   handlePrepareModel: () => Promise<void>;
   handleFetchReferencePack: () => Promise<void>;
-  handleStartMic: (endOnSilenceMs?: number) => Promise<boolean>;
+  handleStartMic: (
+    endOnSilenceMs?: number,
+    options?: { useManagedMic?: boolean },
+  ) => Promise<boolean>;
+  handleRotateSession: (cutAfterSessionMs: number) => Promise<boolean>;
   handleStopMic: () => Promise<void>;
   handleCancelMic: () => Promise<void>;
   handleAnalyzeTake: (
@@ -102,6 +110,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
   const mountedRef = useRef(true);
   const activeTakeIdRef = useRef<number | null>(null);
   const lastClosedTakeIdRef = useRef<number | null>(null);
+  const segmentIndexRef = useRef<number>(0);
   const lastChunkIndexRef = useRef<number>(-1);
   const isListeningRef = useRef(false);
   const startingRef = useRef(false);
@@ -124,6 +133,8 @@ export function useRecitationSession(): UseRecitationSessionResult {
   const [speechActive, setSpeechActive] = useState(false);
   const [settledCount, setSettledCount] = useState(0);
   const [settledTokenIds, setSettledTokenIds] = useState<number[]>([]);
+  const [settledAcousticLastMs, setSettledAcousticLastMs] = useState<number[]>([]);
+  const [segmentIndex, setSegmentIndex] = useState(0);
   const [tentativeCount, setTentativeCount] = useState(0);
   const [lastText, setLastText] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -213,6 +224,8 @@ export function useRecitationSession(): UseRecitationSessionResult {
           return;
         }
         activeTakeIdRef.current = chunk.takeId;
+        segmentIndexRef.current = chunk.segmentIndex ?? 0;
+        setSegmentIndex(chunk.segmentIndex ?? 0);
         lastChunkIndexRef.current = -1;
         setActiveTakeId(chunk.takeId);
         // Never silently stream chunks while showing the mic as stopped.
@@ -220,6 +233,18 @@ export function useRecitationSession(): UseRecitationSessionResult {
           isListeningRef.current = true;
           setIsListening(true);
         }
+      }
+      const chunkSeg = chunk.segmentIndex ?? 0;
+      if (chunkSeg < segmentIndexRef.current) {
+        return;
+      }
+      const rotatedForward = chunkSeg > segmentIndexRef.current;
+      if (rotatedForward) {
+        segmentIndexRef.current = chunkSeg;
+        setSegmentIndex(chunkSeg);
+        lastChunkIndexRef.current = -1;
+        setSettledTokenIds([]);
+        setSettledAcousticLastMs([]);
       }
       setSpeechActive(chunk.speech);
       setSettledCount(chunk.settledCount);
@@ -230,7 +255,13 @@ export function useRecitationSession(): UseRecitationSessionResult {
       ) {
         lastChunkIndexRef.current = chunk.index;
         const added = chunk.newlySettledTokens.map((tok) => tok.id);
-        setSettledTokenIds((prev) => prev.concat(added));
+        const addedLastMs = chunk.newlySettledTokens
+          .filter((tok) => tok.id !== 0 && tok.id !== 1)
+          .map((tok) => tok.lastMs ?? 0);
+        setSettledTokenIds((prev) => (rotatedForward ? added : prev.concat(added)));
+        setSettledAcousticLastMs((prev) =>
+          rotatedForward ? addedLastMs : prev.concat(addedLastMs),
+        );
       } else if (chunk.index > lastChunkIndexRef.current) {
         lastChunkIndexRef.current = chunk.index;
       }
@@ -332,7 +363,10 @@ export function useRecitationSession(): UseRecitationSessionResult {
   }, [available, fetchingReference]);
 
   const handleStartMic = useCallback(
-    async (endOnSilenceMs?: number): Promise<boolean> => {
+    async (
+      endOnSilenceMs?: number,
+      options?: { useManagedMic?: boolean },
+    ): Promise<boolean> => {
       if (
         !available ||
         fetchingReference ||
@@ -350,14 +384,22 @@ export function useRecitationSession(): UseRecitationSessionResult {
       setSpeechActive(false);
       setSettledCount(0);
       setSettledTokenIds([]);
+      setSettledAcousticLastMs([]);
+      segmentIndexRef.current = 0;
+      setSegmentIndex(0);
       setTentativeCount(0);
       setLastText('');
       setElapsedSec(0);
       lastChunkIndexRef.current = -1;
       try {
-        const res = await startListening(
-          endOnSilenceMs != null ? { endOnSilenceMs } : undefined,
-        );
+        const startOpts =
+          endOnSilenceMs != null || options?.useManagedMic
+            ? {
+                ...(endOnSilenceMs != null ? { endOnSilenceMs } : {}),
+                ...(options?.useManagedMic ? { useManagedMic: true } : {}),
+              }
+            : undefined;
+        const res = await startListening(startOpts);
         if (!mountedRef.current) return false;
         if (lastClosedTakeIdRef.current === res.takeId) {
           lastClosedTakeIdRef.current = null;
@@ -384,6 +426,32 @@ export function useRecitationSession(): UseRecitationSessionResult {
       }
     },
     [available, fetchingReference, referenceFetchInProgress, refreshStatus],
+  );
+
+  const handleRotateSession = useCallback(
+    async (cutAfterSessionMs: number): Promise<boolean> => {
+      if (!available || !isListeningRef.current) return false;
+      try {
+        const res = await rotateSession({
+          cutAfterSessionMs: Math.max(0, Math.round(cutAfterSessionMs)),
+          expectedSegmentIndex: segmentIndexRef.current,
+        });
+        if (!mountedRef.current || !res.rotated) return false;
+        segmentIndexRef.current = res.segmentIndex;
+        setSegmentIndex(res.segmentIndex);
+        lastChunkIndexRef.current = -1;
+        setSettledCount(0);
+        setSettledTokenIds([]);
+        setSettledAcousticLastMs([]);
+        setTentativeCount(0);
+        setLastText('');
+        return true;
+      } catch {
+        // Silent best-effort rotation; never disturb the active take.
+        return false;
+      }
+    },
+    [available],
   );
 
   const handleStopMic = useCallback(async () => {
@@ -558,6 +626,9 @@ export function useRecitationSession(): UseRecitationSessionResult {
     setSpeechActive(false);
     setSettledCount(0);
     setSettledTokenIds([]);
+    setSettledAcousticLastMs([]);
+    segmentIndexRef.current = 0;
+    setSegmentIndex(0);
     setTentativeCount(0);
     setLastText('');
     setElapsedSec(0);
@@ -588,6 +659,8 @@ export function useRecitationSession(): UseRecitationSessionResult {
     speechActive,
     settledCount,
     settledTokenIds,
+    settledAcousticLastMs,
+    segmentIndex,
     tentativeCount,
     lastText,
     blankTokenId: engineStatus?.tokens?.blank ?? 0,
@@ -602,6 +675,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
     handlePrepareModel,
     handleFetchReferencePack,
     handleStartMic,
+    handleRotateSession,
     handleStopMic,
     handleCancelMic,
     handleAnalyzeTake,

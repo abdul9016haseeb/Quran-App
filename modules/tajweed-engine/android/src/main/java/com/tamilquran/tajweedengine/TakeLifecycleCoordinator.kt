@@ -42,7 +42,7 @@ internal data class SessionFinishOutput<HeadsT, BackendT>(
 
 internal class ActiveTakeHandle<SessionT, BackendT>(
   val token: Long,
-  val session: SessionT,
+  @Volatile var session: SessionT,
   val isSampleAudio: Boolean,
   val sampleAudioDurationMs: Long?,
   val sessionContext: String?,
@@ -80,6 +80,16 @@ internal class TakeLifecycleCoordinator<SessionT, HeadsT, BackendT>(
     vararg jobs: Job,
   ) {
     activeTake = handle
+    synchronized(activeJobs) {
+      activeJobs.clear()
+      for (job in jobs) {
+        activeJobs.add(job)
+      }
+    }
+  }
+
+  fun replaceActiveJobsLocked(token: Long, vararg jobs: Job) {
+    if (activeTake?.token != token) return
     synchronized(activeJobs) {
       activeJobs.clear()
       for (job in jobs) {

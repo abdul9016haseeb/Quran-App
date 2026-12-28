@@ -856,5 +856,17 @@ describe('recitationLogic', () => {
     );
     expect(nunSafe.completedAyahNumbers).toEqual([1, 2]);
     expect(nunSafe.mismatchedWordsByAyah).toEqual({});
+
+    // Across a silent session rotation after `-ًا`, leading `ن` (26) before `إِنَّآ` is skipped cleanly.
+    const rotated = matchContinuousAyahStream(
+      [ayah2],
+      [26, 2, 32, 26, 34, 3, 31, 15, 35, 11, 34],
+      0,
+      1,
+      { prevAyahEndsWithTanweenIwad: true },
+    );
+    expect(rotated.completedAyahNumbers).toEqual([2]);
+    expect(rotated.mismatchedWordsByAyah).toEqual({});
+    expect(rotated.allLoadedComplete).toBe(true);
   });
 });

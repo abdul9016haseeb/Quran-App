@@ -6,6 +6,8 @@ import type {
   AlignTakeSnapshotOptions,
   AnalyzeWholeTakeOptions,
   PrepareModelOptions,
+  RotateSessionOptions,
+  RotateSessionResult,
   StartListeningOptions,
   StartListeningResult,
   TajweedAlignmentError,
@@ -173,6 +175,16 @@ export async function startListening(
   options?: StartListeningOptions,
 ): Promise<StartListeningResult> {
   return assertAndroidModule().startListeningAsync(options ?? null);
+}
+
+/**
+ * Seamlessly rotates the active managed-mic `TajweedSession` at an ayah boundary
+ * while replaying buffered PCM from `cutAfterSessionMs` with zero dropped audio.
+ */
+export async function rotateSession(
+  options: RotateSessionOptions,
+): Promise<RotateSessionResult> {
+  return assertAndroidModule().rotateSessionAsync(options);
 }
 
 export async function stopListening(): Promise<TajweedStopListeningResult> {

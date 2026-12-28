@@ -4,6 +4,8 @@ import type {
   AlignTakeSnapshotOptions,
   AnalyzeWholeTakeOptions,
   PrepareModelOptions,
+  RotateSessionOptions,
+  RotateSessionResult,
   StartListeningOptions,
   StartListeningResult,
   TajweedEngineModuleEvents,
@@ -49,6 +51,9 @@ export declare class NativeTajweedEngineModule extends NativeModule<TajweedEngin
   startListeningAsync(
     options?: StartListeningOptions | null,
   ): Promise<StartListeningResult>;
+  rotateSessionAsync(
+    options: RotateSessionOptions,
+  ): Promise<RotateSessionResult>;
   stopListeningAsync(): Promise<TajweedStopListeningResult>;
   cancelListeningAsync(): Promise<void>;
   removeModelsAsync(): Promise<void>;
