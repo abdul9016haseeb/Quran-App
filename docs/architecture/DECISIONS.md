@@ -494,6 +494,27 @@ preserved as recorded; this addendum records the changes it now covers.
 
 ---
 
+## ADR-021 — Live Qibla compass heading via `expo-location`
+
+- **Date:** 30 December 2026
+- **Status:** Owner-approved (`user-approved: yes`)
+- **Decision:** Reuse the already-installed `expo-location` package
+  (`watchHeadingAsync()`) to drive the live rotating Qibla compass on
+  `QiblaScreen` without adding `expo-sensors` or any new permissions.
+  - Combines the live fused heading (`trueHeading` when valid, otherwise
+    `magHeading`) with the offline `adhan.Qibla` bearing from the selected
+    city or GPS coordinates, smoothed with circular low-pass filtering.
+  - Shows clear `±5°` aligned feedback, left/right turn guidance, and a
+    figure-8 calibration hint when sensor accuracy is low.
+  - On devices without a magnetometer (e.g. Waydroid) or before the native
+    APK rebuild, falls back cleanly to the static computed bearing with an
+    honest Tamil notice.
+- **Note:** Requires regenerating `android/` (`npx expo prebuild --platform
+  android` without `--clean`) and rebuilding the debug APK to link
+  `expo-location` natively for both live GPS and live Qibla heading.
+
+---
+
 ## Pending owner decisions
 
 Rows marked **RESOLVED** are settled and link to their ADR. Every other row is

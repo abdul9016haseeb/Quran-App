@@ -1,8 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React from 'react';
-import { ScrollView, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
 import { useAppTheme, usePreferences } from '../../app/providers/PreferencesProvider';
@@ -12,23 +12,94 @@ import { PrimaryButton } from '../../components/ui/PrimaryButton';
 import { SampleBadge } from '../../components/ui/SampleBadge';
 import { Screen } from '../../components/ui/Screen';
 import { ScreenHeader } from '../../components/ui/ScreenHeader';
+import { LocationMethodModal } from '../prayer/components/LocationMethodModal';
 import {
   computeQiblaBearing,
   getCompassDirectionLabel,
 } from '../prayer/prayerCalculator';
 import { Compass } from './components/Compass';
+import {
+  formatQiblaTurnGuidanceTamil,
+  isAlignedWithQibla,
+  smoothHeading,
+} from './qiblaMath';
 import type { RootStackParamList } from '../../navigation/types';
+
+type SensorStatus = 'loading' | 'active' | 'unavailable';
 
 export function QiblaScreen() {
   const theme = useAppTheme();
-  const { prayerSettings } = usePreferences();
+  const { prayerSettings, setPrayerSettings } = usePreferences();
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+
+  const [sensorStatus, setSensorStatus] = useState<SensorStatus>('loading');
+  const [heading, setHeading] = useState<number | null>(null);
+  const [accuracy, setAccuracy] = useState<number | null>(null);
+  const [locationModalOpen, setLocationModalOpen] = useState(false);
+  const smoothedHeadingRef = useRef<number | null>(null);
+
   const qiblaBearing = computeQiblaBearing(
     prayerSettings.location.latitude,
     prayerSettings.location.longitude,
   );
   const direction = getCompassDirectionLabel(qiblaBearing);
+  const aligned = isAlignedWithQibla(heading, qiblaBearing);
+  const lowAccuracy = sensorStatus === 'active' && accuracy != null && accuracy <= 1;
+
+  useEffect(() => {
+    let active = true;
+    let subscription: { remove: () => void } | null = null;
+    let receivedReading = false;
+
+    const fallbackTimer = setTimeout(() => {
+      if (active && !receivedReading) {
+        setSensorStatus('unavailable');
+      }
+    }, 3000);
+
+    (async () => {
+      try {
+        const Location = await import('expo-location');
+        const sub = await Location.watchHeadingAsync((data) => {
+          if (!active) return;
+          const raw =
+            data.trueHeading >= 0 ? data.trueHeading : data.magHeading;
+          if (!Number.isFinite(raw)) {
+            return;
+          }
+          receivedReading = true;
+          clearTimeout(fallbackTimer);
+          const next = smoothHeading(smoothedHeadingRef.current, raw);
+          smoothedHeadingRef.current = next;
+          setHeading(next);
+          setAccuracy(data.accuracy);
+          setSensorStatus('active');
+        });
+        if (!active) {
+          sub.remove();
+          return;
+        }
+        subscription = sub;
+      } catch {
+        if (active) {
+          clearTimeout(fallbackTimer);
+          setSensorStatus('unavailable');
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+      clearTimeout(fallbackTimer);
+      subscription?.remove();
+    };
+  }, []);
+
+  const guidanceText =
+    heading != null
+      ? formatQiblaTurnGuidanceTamil(heading, qiblaBearing)
+      : 'மக்கத்துல் முகர்ரமா நோக்கிய கணக்கிடப்பட்ட கோணம்';
 
   return (
     <Screen>
@@ -36,8 +107,12 @@ export function QiblaScreen() {
 
       <ScreenHeader
         title="கிப்லா திசை"
-        subtitle="மக்கா நோக்கிய திசை"
-        right={<SampleBadge />}
+        subtitle={
+          sensorStatus === 'active'
+            ? 'நேரடி திசைகாட்டி'
+            : 'மக்கா நோக்கிய திசை'
+        }
+        right={sensorStatus === 'active' ? undefined : <SampleBadge />}
       />
 
       <ScrollView
@@ -47,29 +122,37 @@ export function QiblaScreen() {
         }}
         showsVerticalScrollIndicator={false}
       >
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            backgroundColor: theme.colors.surface,
-            borderWidth: 1,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.md,
-            padding: theme.spacing.md,
-          }}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`இருப்பிடம்: ${prayerSettings.location.nameTamil}. மாற்றத் தட்டவும்`}
+          onPress={() => setLocationModalOpen(true)}
+          style={({ pressed }) => [
+            styles.locationCard,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.md,
+              padding: theme.spacing.md,
+              opacity: pressed ? 0.8 : 1,
+            },
+          ]}
         >
           <View
-            style={{
-              width: 38,
-              height: 38,
-              borderRadius: 19,
-              backgroundColor: theme.colors.primarySoft,
-              alignItems: 'center',
-              justifyContent: 'center',
-              marginRight: 10,
-            }}
+            style={[
+              styles.locationIcon,
+              {
+                backgroundColor: theme.colors.primarySoft,
+                marginRight: 10,
+              },
+            ]}
           >
-            <Ionicons name="location" size={18} color={theme.colors.primary} />
+            <Ionicons
+              name={
+                prayerSettings.location.source === 'gps' ? 'locate' : 'location'
+              }
+              size={18}
+              color={theme.colors.primary}
+            />
           </View>
           <View style={{ flex: 1 }}>
             <AppText variant="subheading" style={{ fontSize: 15 }}>
@@ -87,11 +170,14 @@ export function QiblaScreen() {
             >
               கிப்லா கோணம்
             </AppText>
-            <AppText variant="subheading" style={{ fontSize: 15 }}>
+            <AppText
+              variant="subheading"
+              style={{ fontSize: 15, fontVariant: ['tabular-nums'] }}
+            >
               {qiblaBearing.toFixed(1)}°
             </AppText>
           </View>
-        </View>
+        </Pressable>
 
         <View
           style={{
@@ -100,20 +186,27 @@ export function QiblaScreen() {
             marginBottom: theme.spacing.lg,
           }}
         >
-          <Compass bearing={qiblaBearing} size={286} />
+          <Compass
+            bearing={qiblaBearing}
+            heading={heading}
+            aligned={aligned}
+            size={286}
+          />
           <AppText
             variant="heading"
             align="center"
+            color={aligned ? theme.colors.primary : theme.colors.text}
             style={{ marginTop: theme.spacing.lg }}
           >
-            {qiblaBearing.toFixed(1)}° {direction.tamil}
+            {aligned ? 'கிப்லா நேராக உள்ளது' : `${qiblaBearing.toFixed(1)}° ${direction.tamil}`}
           </AppText>
           <AppText
             variant="caption"
             align="center"
-            style={{ fontSize: 10, marginTop: 2 }}
+            color={aligned ? theme.colors.primary : theme.colors.textMuted}
+            style={{ fontSize: 12, marginTop: 4 }}
           >
-            மக்கத்துல் முகர்ரமா நோக்கிய கணக்கிடப்பட்ட கோணம்
+            {guidanceText}
           </AppText>
         </View>
 
@@ -125,11 +218,16 @@ export function QiblaScreen() {
               alignItems: 'center',
             }}
           >
-            <AppText variant="caption" style={{ fontSize: 9 }}>
-              அளவு
+            <AppText variant="caption" style={{ fontSize: 10 }}>
+              {heading != null ? 'தற்போதைய திசை' : 'அளவு'}
             </AppText>
-            <AppText variant="heading" style={{ fontSize: 18 }}>
-              {qiblaBearing.toFixed(1)}°
+            <AppText
+              variant="heading"
+              style={{ fontSize: 18, fontVariant: ['tabular-nums'] }}
+            >
+              {heading != null
+                ? `${Math.round(heading)}°`
+                : `${qiblaBearing.toFixed(1)}°`}
             </AppText>
           </Card>
           <Card
@@ -139,7 +237,7 @@ export function QiblaScreen() {
               alignItems: 'center',
             }}
           >
-            <AppText variant="caption" style={{ fontSize: 9 }}>
+            <AppText variant="caption" style={{ fontSize: 10 }}>
               திசை
             </AppText>
             <AppText variant="heading" style={{ fontSize: 18 }}>
@@ -148,40 +246,72 @@ export function QiblaScreen() {
           </Card>
         </View>
 
-        <Card
-          tone="gold"
-          style={{ marginTop: theme.spacing.lg, flexDirection: 'row' }}
-        >
-          <Ionicons
-            name="information-circle-outline"
-            size={18}
-            color={theme.colors.goldText}
-            style={{ marginRight: 8, marginTop: 1 }}
-          />
-          <View style={{ flex: 1 }}>
-            <AppText
-              variant="subheading"
+        {lowAccuracy ? (
+          <Card
+            tone="gold"
+            style={{ marginTop: theme.spacing.lg, flexDirection: 'row' }}
+          >
+            <Ionicons
+              name="sync-outline"
+              size={18}
               color={theme.colors.goldText}
-              style={{ fontSize: 13 }}
-            >
-              சென்சார் இன்னும் இணைக்கப்படவில்லை
-            </AppText>
-            <AppText
-              variant="caption"
+              style={{ marginRight: 8, marginTop: 1 }}
+            />
+            <View style={{ flex: 1 }}>
+              <AppText
+                variant="subheading"
+                color={theme.colors.goldText}
+                style={{ fontSize: 13 }}
+              >
+                திசைகாட்டியைச் சீரமைக்கவும்
+              </AppText>
+              <AppText
+                variant="caption"
+                color={theme.colors.goldText}
+                style={{ marginTop: 3, fontSize: 11, lineHeight: 16 }}
+              >
+                காந்தக் குறுக்கீடு உள்ளது. துல்லியத்தை அதிகரிக்க சாதனத்தை
+                காற்றில் ‘8’ (∞) வடிவில் சில முறை அசைக்கவும்.
+              </AppText>
+            </View>
+          </Card>
+        ) : sensorStatus === 'unavailable' ? (
+          <Card
+            tone="gold"
+            style={{ marginTop: theme.spacing.lg, flexDirection: 'row' }}
+          >
+            <Ionicons
+              name="information-circle-outline"
+              size={18}
               color={theme.colors.goldText}
-              style={{ marginTop: 3, fontSize: 10, lineHeight: 16 }}
-            >
-              கிப்லா கோணம் உங்கள் இருப்பிடத்திற்காக ஆஃப்லைனில்
-              கணக்கிடப்பட்டுள்ளது. ஆனால் நேரடி காந்தமானி (magnetometer)
-              திசைகாட்டி சென்சார் இன்னும் இணைக்கப்படவில்லை.
-            </AppText>
-          </View>
-        </Card>
+              style={{ marginRight: 8, marginTop: 1 }}
+            />
+            <View style={{ flex: 1 }}>
+              <AppText
+                variant="subheading"
+                color={theme.colors.goldText}
+                style={{ fontSize: 13 }}
+              >
+                நேரடி சென்சார் கிடைக்கவில்லை
+              </AppText>
+              <AppText
+                variant="caption"
+                color={theme.colors.goldText}
+                style={{ marginTop: 3, fontSize: 11, lineHeight: 16 }}
+              >
+                இந்தச் சாதனத்தில் காந்தமானி (magnetometer) சென்சார்
+                இல்லை அல்லது இந்த பில்டில் இன்னும் இணைக்கப்படவில்லை. மேலே
+                காட்டப்படும் கிப்லா கோணம் ({qiblaBearing.toFixed(1)}°) உங்கள்
+                இருப்பிடத்திற்காக ஆஃப்லைனில் கணக்கிடப்பட்டுள்ளது.
+              </AppText>
+            </View>
+          </Card>
+        ) : null}
 
         <View style={{ marginTop: theme.spacing.lg, gap: 10 }}>
           <InfoLine
             icon="navigate-outline"
-            text="சாதனத்தைத் தட்டையாகப் பிடித்து, வடக்கு அம்புக்குறியைச் சீரமைக்கவும்."
+            text="சாதனத்தைத் தட்டையாகப் பிடித்து, காபா அம்புக்குறியை நோக்கித் திரும்பவும்."
           />
           <InfoLine
             icon="shield-checkmark-outline"
@@ -203,6 +333,13 @@ export function QiblaScreen() {
           style={{ marginTop: theme.spacing.xl }}
         />
       </ScrollView>
+
+      <LocationMethodModal
+        visible={locationModalOpen}
+        settings={prayerSettings}
+        onClose={() => setLocationModalOpen(false)}
+        onUpdate={setPrayerSettings}
+      />
     </Screen>
   );
 }
@@ -235,3 +372,17 @@ function InfoLine({
   );
 }
 
+const styles = StyleSheet.create({
+  locationCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+  },
+  locationIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
