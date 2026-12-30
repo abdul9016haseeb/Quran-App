@@ -15,7 +15,8 @@ import {
 
 describe('prayerCalculator', () => {
   test('matches Colachel Nov 1, 2026 Karachi/Shafi mockup timings within ±1 min', () => {
-    const date = new Date(2026, 10, 1);
+    // Use midday IST so the calendar date stays 2026-11-01 on UTC CI runners too.
+    const date = new Date('2026-11-01T12:00:00+05:30');
     const schedule = computeDailyPrayerSchedule(
       8.1744,
       77.2564,
@@ -26,13 +27,9 @@ describe('prayerCalculator', () => {
     );
 
     const diffMinutes = (actual: Date, expectedHour: number, expectedMin: number) => {
-      const target = new Date(
-        2026,
-        10,
-        1,
-        expectedHour,
-        expectedMin,
-      ).getTime();
+      const hh = String(expectedHour).padStart(2, '0');
+      const mm = String(expectedMin).padStart(2, '0');
+      const target = new Date(`2026-11-01T${hh}:${mm}:00+05:30`).getTime();
       return Math.abs(Math.round((actual.getTime() - target) / 60_000));
     };
 
@@ -79,7 +76,7 @@ describe('prayerCalculator', () => {
   });
 
   test('rolls over to tomorrow Fajr after today Isha', () => {
-    const lateNight = new Date(2026, 10, 1, 22, 30);
+    const lateNight = new Date('2026-11-01T22:30:00+05:30');
     const next = computeNextPrayer(DEFAULT_STORED_PRAYER_SETTINGS, lateNight);
     expect(next.isTomorrow).toBe(true);
     expect(next.prayer.id).toBe('fajr');

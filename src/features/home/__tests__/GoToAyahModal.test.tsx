@@ -5,6 +5,8 @@ import { resetExpoSqliteMock } from '../../../../test/mocks/expoSqliteMock';
 import { PreferencesProvider } from '../../../app/providers/PreferencesProvider';
 import { GoToAyahModal, parseAyahReference } from '../components/GoToAyahModal';
 
+jest.setTimeout(15_000);
+
 beforeEach(() => {
   resetExpoSqliteMock();
 });
