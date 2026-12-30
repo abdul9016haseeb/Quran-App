@@ -328,7 +328,31 @@ export function getCompassDirectionLabel(bearing: number): {
 
 export function formatOffsetBadge(minutes: number): string {
   if (minutes === 0) return '0';
-  return minutes > 0 ? `+${minutes}` : `${minutes}`;
+  const sign = minutes > 0 ? '+' : '-';
+  const abs = Math.abs(minutes);
+  if (abs < 60) {
+    return `${sign}${abs}`;
+  }
+  const hrs = Math.floor(abs / 60);
+  const mins = abs % 60;
+  return mins === 0
+    ? `${sign}${hrs}h`
+    : `${sign}${hrs}:${String(mins).padStart(2, '0')}`;
+}
+
+export function formatOffsetDurationTamil(minutes: number): string {
+  if (minutes === 0) return '0 நிமி';
+  const sign = minutes > 0 ? '+' : '-';
+  const abs = Math.abs(minutes);
+  if (abs < 60) {
+    return `${sign}${abs} நிமி`;
+  }
+  const hrs = Math.floor(abs / 60);
+  const mins = abs % 60;
+  if (mins === 0) {
+    return `${sign}${hrs} மணி`;
+  }
+  return `${sign}${hrs} மணி ${mins} நிமி`;
 }
 
 export function hasAnyPrayerOffset(offsets: PrayerOffsets): boolean {

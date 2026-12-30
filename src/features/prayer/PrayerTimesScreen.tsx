@@ -21,10 +21,6 @@ import {
   type SegmentOption,
 } from '../../components/ui/SegmentedControl';
 import { useLiveClock } from '../../hooks/useLiveClock';
-import {
-  DEFAULT_PRAYER_OFFSETS,
-  clampPrayerOffset,
-} from '../../services/storage/preferenceSchema';
 import { LocationMethodModal } from './components/LocationMethodModal';
 import { PrayerRow } from './components/PrayerRow';
 import {
@@ -54,7 +50,7 @@ export function PrayerTimesScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { prayerSettings, setPrayerSettings } = usePreferences();
-  const now = useLiveClock();
+  const now = useLiveClock(10_000);
   const [view, setView] = useState<PrayerView>('today');
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [monthOffset, setMonthOffset] = useState(0);
@@ -62,7 +58,6 @@ export function PrayerTimesScreen() {
   const hours = now.getHours();
   const displayHour = hours % 12 === 0 ? 12 : hours % 12;
   const minutes = String(now.getMinutes()).padStart(2, '0');
-  const seconds = String(now.getSeconds()).padStart(2, '0');
   const meridiem = hours < 12 ? 'AM' : 'PM';
 
   const dayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
@@ -134,77 +129,8 @@ export function PrayerTimesScreen() {
     [prayerSettings.location.latitude, prayerSettings.location.longitude],
   );
 
-  const rawTodaySchedule = useMemo(
-    () =>
-      computeDailyPrayerSchedule(
-        prayerSettings.location.latitude,
-        prayerSettings.location.longitude,
-        now,
-        prayerSettings.method,
-        prayerSettings.madhab,
-        DEFAULT_PRAYER_OFFSETS,
-      ),
-    // Recompute only when date, location, method, or madhab change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      dayKey,
-      prayerSettings.location.latitude,
-      prayerSettings.location.longitude,
-      prayerSettings.method,
-      prayerSettings.madhab,
-    ],
-  );
-
-  const rawTomorrowSchedule = useMemo(() => {
-    const tomorrow = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() + 1,
-    );
-    return computeDailyPrayerSchedule(
-      prayerSettings.location.latitude,
-      prayerSettings.location.longitude,
-      tomorrow,
-      prayerSettings.method,
-      prayerSettings.madhab,
-      DEFAULT_PRAYER_OFFSETS,
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    dayKey,
-    prayerSettings.location.latitude,
-    prayerSettings.location.longitude,
-    prayerSettings.method,
-    prayerSettings.madhab,
-  ]);
-
-  const handleAdjustOffset = (prayerId: PrayerId, delta: number) => {
-    const nextValue = clampPrayerOffset(
-      prayerSettings.offsets[prayerId] + delta,
-    );
-    setPrayerSettings({
-      ...prayerSettings,
-      offsets: {
-        ...prayerSettings.offsets,
-        [prayerId]: nextValue,
-      },
-    });
-  };
-
-  const handleResetOffset = (prayerId: PrayerId) => {
-    setPrayerSettings({
-      ...prayerSettings,
-      offsets: {
-        ...prayerSettings.offsets,
-        [prayerId]: 0,
-      },
-    });
-  };
-
   const activeRows =
     view === 'tomorrow' ? tomorrowSchedule.rows : todaySchedule.rows;
-  const activeRawRows =
-    view === 'tomorrow' ? rawTomorrowSchedule.rows : rawTodaySchedule.rows;
   const offsetsActive = hasAnyPrayerOffset(prayerSettings.offsets);
   const methodSummary = `${getMethodLabel(prayerSettings.method)} · ${getMadhabLabelTamil(prayerSettings.madhab)}${offsetsActive ? ' · ±' : ''}`;
   const timezoneLabel = `UTC${now.getTimezoneOffset() <= 0 ? '+' : '-'}${String(Math.floor(Math.abs(now.getTimezoneOffset()) / 60)).padStart(2, '0')}:${String(Math.abs(now.getTimezoneOffset()) % 60).padStart(2, '0')}`;
@@ -328,13 +254,6 @@ export function PrayerTimesScreen() {
               style={{ fontSize: 14, marginBottom: 8, marginLeft: 4 }}
             >
               {meridiem}
-            </AppText>
-            <AppText
-              variant="caption"
-              color={theme.colors.textMuted}
-              style={{ marginBottom: 10, marginLeft: 4 }}
-            >
-              {seconds}
             </AppText>
           </View>
           <AppText variant="caption" color={theme.colors.primary}>
@@ -469,17 +388,57 @@ export function PrayerTimesScreen() {
           </Card>
         ) : (
           <View style={{ marginTop: theme.spacing.md }}>
-            {view === 'tomorrow' ? (
-              <AppText
-                variant="caption"
-                style={{ fontSize: 10, marginBottom: 8, marginLeft: 4 }}
-              >
-                நாளைக்கான நேரங்கள்
+            <View
+              style={[
+                styles.rowBetween,
+                { marginBottom: theme.spacing.sm },
+              ]}
+            >
+              <AppText variant="caption" style={{ fontSize: 11 }}>
+                {view === 'tomorrow' ? 'நாளைக்கான நேரங்கள்' : 'இன்றைய நேரங்கள்'}
               </AppText>
-            ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="தொழுகை நேரங்களைத் திருத்து"
+                onPress={() => navigation.navigate('PrayerAdjust')}
+                style={({ pressed }) => [
+                  styles.editButton,
+                  {
+                    backgroundColor: offsetsActive
+                      ? theme.colors.goldSoft
+                      : theme.colors.surface,
+                    borderColor: offsetsActive
+                      ? theme.colors.gold
+                      : theme.colors.border,
+                    borderRadius: theme.radii.pill,
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="create-outline"
+                  size={15}
+                  color={
+                    offsetsActive
+                      ? theme.colors.goldText
+                      : theme.colors.primary
+                  }
+                  style={{ marginRight: 5 }}
+                />
+                <AppText
+                  variant="label"
+                  color={
+                    offsetsActive
+                      ? theme.colors.goldText
+                      : theme.colors.primary
+                  }
+                >
+                  {offsetsActive ? 'திருத்து (±)' : 'திருத்து'}
+                </AppText>
+              </Pressable>
+            </View>
             {activeRows.map((prayer, index) => {
               const prayerId = prayer.id as PrayerId;
-              const baseTimeLabel = activeRawRows[index]?.time;
               return (
                 <PrayerRow
                   key={prayer.id}
@@ -489,10 +448,7 @@ export function PrayerTimesScreen() {
                     !nextPrayer.isTomorrow &&
                     index === nextPrayer.index
                   }
-                  baseTimeLabel={baseTimeLabel}
                   offsetMinutes={prayerSettings.offsets[prayerId]}
-                  onAdjustOffset={(delta) => handleAdjustOffset(prayerId, delta)}
-                  onResetOffset={() => handleResetOffset(prayerId)}
                 />
               );
             })}
@@ -615,5 +571,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  editButton: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

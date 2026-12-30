@@ -218,7 +218,14 @@ export function SettingsScreen() {
           />
         </Card>
 
-        <Card padded={false} style={{ marginTop: theme.spacing.lg }}>
+        <Card
+          padded={false}
+          style={{
+            marginTop: theme.spacing.xl,
+            paddingHorizontal: theme.spacing.md,
+            borderColor: theme.colors.dangerSoft,
+          }}
+        >
           <SettingRow
             icon="refresh-outline"
             title="விருப்பங்களை மீட்டமை"
@@ -227,15 +234,6 @@ export function SettingsScreen() {
             onPress={confirmReset}
           />
         </Card>
-
-        <AppText
-          variant="caption"
-          align="center"
-          style={{ marginTop: theme.spacing.xl, fontSize: 10, lineHeight: 16 }}
-        >
-          தோற்றம், எழுத்துரு அளவு, வாசிப்பு முறை மற்றும் ஓதுபவர் சாதனத்தில்
-          சேமிக்கப்படுகின்றன. குறிப்புகள் இந்த அமர்வில் மட்டுமே நிலைத்திருக்கும்.
-        </AppText>
       </ScrollView>
     </Screen>
   );

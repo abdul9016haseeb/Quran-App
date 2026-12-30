@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { render, screen } from '@testing-library/react-native';
 
 import { resetExpoSqliteMock } from '../../../../test/mocks/expoSqliteMock';
 import { PreferencesProvider } from '../../../app/providers/PreferencesProvider';
@@ -18,64 +18,34 @@ beforeEach(() => {
   resetExpoSqliteMock();
 });
 
-describe('PrayerRow inline adjustments', () => {
-  test('shows raw solar time, offset pill, and calls +/-/reset callbacks', async () => {
-    const onAdjustOffset = jest.fn();
-    const onResetOffset = jest.fn();
-
+describe('PrayerRow', () => {
+  test('renders compact row without offset pill when offset is 0', async () => {
     await render(
       <PreferencesProvider>
-        <PrayerRow
-          prayer={FAJR}
-          baseTimeLabel="05:19 AM"
-          offsetMinutes={2}
-          onAdjustOffset={onAdjustOffset}
-          onResetOffset={onResetOffset}
-        />
+        <PrayerRow prayer={FAJR} offsetMinutes={0} />
       </PreferencesProvider>,
     );
 
-    expect(screen.getByText('கணக்கு: 05:19 AM')).toBeOnTheScreen();
-    expect(screen.getByText('+2')).toBeOnTheScreen();
-    expect(screen.getByText('+2 நிமி')).toBeOnTheScreen();
-
-    await fireEvent.press(
-      screen.getByRole('button', { name: 'ஃபஜ்ர் ஒரு நிமிடம் கூட்டு' }),
-    );
-    expect(onAdjustOffset).toHaveBeenCalledWith(1);
-
-    await fireEvent.press(
-      screen.getByRole('button', { name: 'ஃபஜ்ர் ஒரு நிமிடம் குறை' }),
-    );
-    expect(onAdjustOffset).toHaveBeenCalledWith(-1);
-
-    await fireEvent.press(
-      screen.getByRole('button', {
-        name: 'ஃபஜ்ர் திருத்தத்தை பூஜ்ஜியமாக மீட்டமை',
-      }),
-    );
-    expect(onResetOffset).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('ஃபஜ்ர்')).toBeOnTheScreen();
+    expect(screen.getByText('05:21 AM')).toBeOnTheScreen();
+    expect(screen.queryByText('+2')).toBeNull();
   });
 
-  test('disables stepper at -30 / +30 limits', async () => {
-    const onAdjustOffset = jest.fn();
-
-    await render(
+  test('renders compact offset pill for small and large adjustments', async () => {
+    const { rerender } = await render(
       <PreferencesProvider>
-        <PrayerRow
-          prayer={FAJR}
-          baseTimeLabel="05:19 AM"
-          offsetMinutes={30}
-          onAdjustOffset={onAdjustOffset}
-        />
+        <PrayerRow prayer={FAJR} offsetMinutes={2} />
       </PreferencesProvider>,
     );
 
-    const plusButton = screen.getByRole('button', {
-      name: 'ஃபஜ்ர் ஒரு நிமிடம் கூட்டு',
-    });
-    expect(plusButton).toBeDisabled();
-    await fireEvent.press(plusButton);
-    expect(onAdjustOffset).not.toHaveBeenCalled();
+    expect(screen.getByText('+2')).toBeOnTheScreen();
+
+    await rerender(
+      <PreferencesProvider>
+        <PrayerRow prayer={FAJR} offsetMinutes={75} />
+      </PreferencesProvider>,
+    );
+
+    expect(screen.getByText('+1:15')).toBeOnTheScreen();
   });
 });

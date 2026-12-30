@@ -14,6 +14,7 @@ export type RootStackParamList = {
   Qibla: undefined;
   Bookmarks: undefined;
   Search: undefined;
+  PrayerAdjust: undefined;
   Appearance: undefined;
   ReciterPicker: undefined;
   About: undefined;

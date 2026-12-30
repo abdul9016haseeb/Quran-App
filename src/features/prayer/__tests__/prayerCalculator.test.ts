@@ -10,6 +10,8 @@ import {
   computeNextPrayer,
   computeQiblaBearing,
   formatCountdownTamil,
+  formatOffsetBadge,
+  formatOffsetDurationTamil,
   getCompassDirectionLabel,
 } from '../prayerCalculator';
 
@@ -103,12 +105,24 @@ describe('prayerCalculator', () => {
     expect(formatCountdownTamil(60)).toBe('இன்னும் 1 மணி');
     expect(formatCountdownTamil(95)).toBe('இன்னும் 1 மணி 35 நிமிடம்');
   });
+
+  test('formats compact and long prayer offset labels', () => {
+    expect(formatOffsetBadge(0)).toBe('0');
+    expect(formatOffsetBadge(2)).toBe('+2');
+    expect(formatOffsetBadge(-60)).toBe('-1h');
+    expect(formatOffsetBadge(75)).toBe('+1:15');
+    expect(formatOffsetDurationTamil(0)).toBe('0 நிமி');
+    expect(formatOffsetDurationTamil(2)).toBe('+2 நிமி');
+    expect(formatOffsetDurationTamil(60)).toBe('+1 மணி');
+    expect(formatOffsetDurationTamil(-75)).toBe('-1 மணி 15 நிமி');
+  });
 });
 
 describe('prayer preference schema validation', () => {
-  test('clamps prayer offsets into [-30, +30]', () => {
-    expect(clampPrayerOffset(99)).toBe(30);
-    expect(clampPrayerOffset(-45)).toBe(-30);
+  test('clamps prayer offsets into [-180, +180]', () => {
+    expect(clampPrayerOffset(99)).toBe(99);
+    expect(clampPrayerOffset(240)).toBe(180);
+    expect(clampPrayerOffset(-250)).toBe(-180);
     expect(clampPrayerOffset(Number.NaN)).toBe(0);
     expect(clampPrayerOffset(2.6)).toBe(3);
   });

@@ -41,8 +41,8 @@ export type PrayerCalculationMethodId =
 
 export type AsrMadhabId = 'shafi' | 'hanafi';
 
-export const PRAYER_OFFSET_MIN = -30;
-export const PRAYER_OFFSET_MAX = 30;
+export const PRAYER_OFFSET_MIN = -180;
+export const PRAYER_OFFSET_MAX = 180;
 
 export interface PrayerOffsets {
   fajr: number;

@@ -535,8 +535,8 @@ function LocationMethodContent({
                 color={theme.colors.textMuted}
                 style={{ marginTop: theme.spacing.lg, lineHeight: 18 }}
               >
-                ஒவ்வொரு தொழுகைக்கான + / − நிமிடத் திருத்தத்தை நேரடியாகத்
-                தொழுகை நேரப் பட்டியலிலேயே மாற்றலாம்.
+                தனிப்பட்ட தொழுகை நேரங்களை மாற்ற தொழுகை நேரப் பக்கத்தில் உள்ள
+                ‘திருத்து’ பொத்தானைப் பயன்படுத்தவும்.
               </AppText>
 
               {hasAnyPrayerOffset(settings.offsets) ? (

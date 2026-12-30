@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
   StyleSheet,
   View,
   type ListRenderItemInfo,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 
 import { useAppTheme } from '../../app/providers/PreferencesProvider';
@@ -19,6 +21,10 @@ import {
   type RecitationMode,
   type RecitationPhase,
 } from './recitationLogic';
+
+const PREPEND_INITIAL_BUFFER = 6;
+const PREPEND_BATCH_SIZE = 15;
+const PREPEND_THRESHOLD_PX = 600;
 
 interface RecitationMushafViewProps {
   surah: Surah;
@@ -85,17 +91,100 @@ export function RecitationMushafView({
   );
   const currentAyah = ayahs[safeIndex];
 
-  // Auto-scroll smoothly when the active ayah changes via live tracking, picker, or search.
+  const [windowState, setWindowState] = useState(() => ({
+    surahId: surah.id,
+    start: safeIndex > 0 ? safeIndex : 0,
+  }));
+
+  const rawWindowStart =
+    windowState.surahId === surah.id
+      ? windowState.start
+      : safeIndex > 0
+        ? safeIndex
+        : 0;
+  // Expand backward automatically if the user jumps to an ayah before the slice.
+  const effectiveWindowStart = Math.min(rawWindowStart, safeIndex);
+  const visibleAyahs = useMemo(
+    () => (effectiveWindowStart > 0 ? ayahs.slice(effectiveWindowStart) : ayahs),
+    [ayahs, effectiveWindowStart],
+  );
+  const localSafeIndex = safeIndex - effectiveWindowStart;
+
+  const lastPrependStartRef = useRef<number | null>(null);
+  const lastScrolledTargetRef = useRef<string>(`${surah.id}:${safeIndex}`);
+
+  const prependPreviousAyahs = useCallback(
+    (count: number) => {
+      setWindowState((prev) => {
+        const baseStart =
+          prev.surahId === surah.id
+            ? Math.min(prev.start, effectiveWindowStart)
+            : effectiveWindowStart;
+        if (baseStart <= 0) {
+          return prev;
+        }
+        return {
+          surahId: surah.id,
+          start: Math.max(0, baseStart - count),
+        };
+      });
+    },
+    [effectiveWindowStart, surah.id],
+  );
+
+  // Warm a small buffer above a deep-linked ayah after frame 1 so upward
+  // scrolling works immediately with zero extra UI button or scroll crawl.
   useEffect(() => {
-    if (ayahs.length === 0 || safeIndex < 0 || safeIndex >= ayahs.length) {
+    lastPrependStartRef.current = null;
+    if (effectiveWindowStart <= 0) {
+      return undefined;
+    }
+    const frameId = requestAnimationFrame(() => {
+      prependPreviousAyahs(PREPEND_INITIAL_BUFFER);
+    });
+    return () => cancelAnimationFrame(frameId);
+    // Intentionally runs only when surah changes so initial deep-link lands on frame 1.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [surah.id]);
+
+  // Smoothly follow active ayah changes during live recitation or manual jump
+  // (skipped on initial mount when deep-linked ayah is already at index 0).
+  useEffect(() => {
+    const nextKey = `${surah.id}:${safeIndex}`;
+    if (lastScrolledTargetRef.current === nextKey) {
+      return;
+    }
+    lastScrolledTargetRef.current = nextKey;
+    if (
+      visibleAyahs.length === 0 ||
+      localSafeIndex < 0 ||
+      localSafeIndex >= visibleAyahs.length
+    ) {
       return;
     }
     listRef.current?.scrollToIndex({
-      index: safeIndex,
+      index: localSafeIndex,
       viewPosition: 0.25,
       animated: true,
     });
-  }, [ayahs.length, safeIndex, surah.id]);
+  }, [localSafeIndex, safeIndex, surah.id, visibleAyahs.length]);
+
+  const handleListScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (effectiveWindowStart <= 0) {
+        return;
+      }
+      if (event.nativeEvent.contentOffset.y >= PREPEND_THRESHOLD_PX) {
+        return;
+      }
+      if (lastPrependStartRef.current === effectiveWindowStart) {
+        return;
+      }
+      lastPrependStartRef.current = effectiveWindowStart;
+      prependPreviousAyahs(PREPEND_BATCH_SIZE);
+    },
+    [effectiveWindowStart, prependPreviousAyahs],
+  );
 
   const handleScrollToIndexFailed = useCallback(
     (info: {
@@ -107,13 +196,13 @@ export function RecitationMushafView({
       listRef.current?.scrollToOffset({ offset, animated: false });
       setTimeout(() => {
         listRef.current?.scrollToIndex({
-          index: Math.min(info.index, Math.max(ayahs.length - 1, 0)),
+          index: Math.min(info.index, Math.max(visibleAyahs.length - 1, 0)),
           viewPosition: 0.25,
           animated: true,
         });
       }, 60);
     },
-    [ayahs.length],
+    [visibleAyahs.length],
   );
 
   const mistakesByAyah = useMemo(() => {
@@ -165,7 +254,8 @@ export function RecitationMushafView({
   }, [arabicFontSize, isPlaceholder, showBismillah, theme]);
 
   const renderItem = useCallback(
-    ({ item: ayah, index: absoluteIndex }: ListRenderItemInfo<Ayah>) => {
+    ({ item: ayah, index: localIndex }: ListRenderItemInfo<Ayah>) => {
+      const absoluteIndex = localIndex + effectiveWindowStart;
       const isCurrent = absoluteIndex === safeIndex;
       const isPast = absoluteIndex < safeIndex;
       const words = splitArabicWords(ayah.arabic);
@@ -190,7 +280,7 @@ export function RecitationMushafView({
           false);
       const ayahHasMinorOnly =
         !ayahHasMajorMismatch && (pastLiveMismatches?.length ?? 0) > 0;
-      const isFirst = absoluteIndex === 0;
+      const isFirst = localIndex === 0;
       const isLast = absoluteIndex === ayahs.length - 1;
 
       return (
@@ -474,6 +564,7 @@ export function RecitationMushafView({
       arabicFontSize,
       ayahs.length,
       demoWordCount,
+      effectiveWindowStart,
       hideVerses,
       liveActiveWordIndex,
       liveCompletedAyahNumbers,
@@ -499,6 +590,11 @@ export function RecitationMushafView({
     ],
   );
 
+  const maintainVisibleContentPosition = useMemo(
+    () => (effectiveWindowStart > 0 ? { minIndexForVisible: 0 } : undefined),
+    [effectiveWindowStart],
+  );
+
   if (!currentAyah) {
     return null;
   }
@@ -507,10 +603,13 @@ export function RecitationMushafView({
     <FlatList
       ref={listRef}
       testID="recitation-mushaf-page"
-      data={ayahs}
+      data={visibleAyahs}
       keyExtractor={(item) => item.id}
       renderItem={renderItem}
-      ListHeaderComponent={listHeader}
+      ListHeaderComponent={effectiveWindowStart > 0 ? undefined : listHeader}
+      maintainVisibleContentPosition={maintainVisibleContentPosition}
+      onScroll={effectiveWindowStart > 0 ? handleListScroll : undefined}
+      scrollEventThrottle={16}
       onScrollToIndexFailed={handleScrollToIndexFailed}
       windowSize={7}
       initialNumToRender={12}
