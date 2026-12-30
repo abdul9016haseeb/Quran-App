@@ -21,6 +21,7 @@ import { Compass } from './components/Compass';
 import {
   formatQiblaTurnGuidanceTamil,
   isAlignedWithQibla,
+  shortestAngleDelta,
   smoothHeading,
 } from './qiblaMath';
 import type { RootStackParamList } from '../../navigation/types';
@@ -38,6 +39,8 @@ export function QiblaScreen() {
   const [accuracy, setAccuracy] = useState<number | null>(null);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const smoothedHeadingRef = useRef<number | null>(null);
+  const lastAccuracyRef = useRef<number | null>(null);
+  const lastStatusRef = useRef<SensorStatus>('loading');
 
   const qiblaBearing = computeQiblaBearing(
     prayerSettings.location.latitude,
@@ -70,11 +73,21 @@ export function QiblaScreen() {
           }
           receivedReading = true;
           clearTimeout(fallbackTimer);
-          const next = smoothHeading(smoothedHeadingRef.current, raw);
+          const prev = smoothedHeadingRef.current;
+          const next = smoothHeading(prev, raw);
           smoothedHeadingRef.current = next;
-          setHeading(next);
-          setAccuracy(data.accuracy);
-          setSensorStatus('active');
+          // Only trigger a React update when heading changes meaningfully (>= 1°).
+          if (prev == null || Math.abs(shortestAngleDelta(prev, next)) >= 1) {
+            setHeading(Math.round(next));
+          }
+          if (lastAccuracyRef.current !== data.accuracy) {
+            lastAccuracyRef.current = data.accuracy;
+            setAccuracy(data.accuracy);
+          }
+          if (lastStatusRef.current !== 'active') {
+            lastStatusRef.current = 'active';
+            setSensorStatus('active');
+          }
         });
         if (!active) {
           sub.remove();

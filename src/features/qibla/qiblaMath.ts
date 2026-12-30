@@ -4,7 +4,7 @@
  */
 
 export const QIBLA_ALIGNED_THRESHOLD_DEG = 5;
-export const DEFAULT_HEADING_SMOOTHING = 0.22;
+export const DEFAULT_HEADING_SMOOTHING = 0.55;
 
 /** Normalises any angle in degrees into [0, 360). */
 export function normalizeDegrees(degrees: number): number {
@@ -35,6 +35,17 @@ export function smoothHeading(
   }
   const delta = shortestAngleDelta(previousDeg, target);
   return normalizeDegrees(previousDeg + delta * alpha);
+}
+
+/**
+ * Unwraps `nextDeg` relative to a continuous `previousUnwrapped` angle so
+ * native `Animated` rotation takes the shortest path across 359° <-> 0°.
+ */
+export function unwrapAngle(
+  previousUnwrapped: number,
+  nextDeg: number,
+): number {
+  return previousUnwrapped + shortestAngleDelta(previousUnwrapped, nextDeg);
 }
 
 /** Computes signed turn angle needed to face `qiblaBearing` from current `heading`. */

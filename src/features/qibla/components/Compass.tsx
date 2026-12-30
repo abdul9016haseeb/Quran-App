@@ -1,8 +1,9 @@
-import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, StyleSheet, View } from 'react-native';
 
 import { useAppTheme } from '../../../app/providers/PreferencesProvider';
 import { AppText } from '../../../components/ui/AppText';
+import { unwrapAngle } from '../qiblaMath';
 
 interface CompassProps {
   /** Qibla bearing in degrees clockwise from true north. */
@@ -14,24 +15,159 @@ interface CompassProps {
   size?: number;
 }
 
+const DialTicks = React.memo(function DialTicks({
+  size,
+  goldColor,
+  tickColor,
+  goldTextColor,
+  mutedTextColor,
+}: {
+  size: number;
+  goldColor: string;
+  tickColor: string;
+  goldTextColor: string;
+  mutedTextColor: string;
+}) {
+  const ticks = useMemo(() => {
+    const radius = size / 2 - 12;
+    return Array.from({ length: 72 }, (_, index) => {
+      const angle = index * 5;
+      const radians = (angle * Math.PI) / 180;
+      const isMajor = angle % 45 === 0;
+      const isMedium = angle % 15 === 0;
+      return {
+        angle,
+        isMajor,
+        left: size / 2 + radius * Math.sin(radians) - 1,
+        top:
+          size / 2 -
+          radius * Math.cos(radians) -
+          (isMajor ? 6 : isMedium ? 4 : 2.5),
+        width: isMajor ? 2.5 : 1.5,
+        height: isMajor ? 12 : isMedium ? 8 : 5,
+      };
+    });
+  }, [size]);
+
+  return (
+    <>
+      {ticks.map((tick) => (
+        <View
+          key={tick.angle}
+          style={{
+            position: 'absolute',
+            left: tick.left,
+            top: tick.top,
+            width: tick.width,
+            height: tick.height,
+            borderRadius: 1,
+            backgroundColor: tick.isMajor ? goldColor : tickColor,
+            transform: [{ rotate: `${tick.angle}deg` }],
+          }}
+        />
+      ))}
+
+      <AppText
+        variant="label"
+        color={goldTextColor}
+        style={[styles.cardinal, { top: 30, left: 0, right: 0 }]}
+      >
+        N
+      </AppText>
+      <AppText
+        variant="label"
+        color={mutedTextColor}
+        style={[styles.cardinal, { top: size / 2 - 8, right: 28 }]}
+      >
+        E
+      </AppText>
+      <AppText
+        variant="label"
+        color={mutedTextColor}
+        style={[styles.cardinal, { bottom: 30, left: 0, right: 0 }]}
+      >
+        S
+      </AppText>
+      <AppText
+        variant="label"
+        color={mutedTextColor}
+        style={[styles.cardinal, { top: size / 2 - 8, left: 28 }]}
+      >
+        W
+      </AppText>
+    </>
+  );
+});
+
 /**
- * Qibla compass dial. When `heading` is supplied by the live sensor, the dial
- * rotates by `-heading` so North always tracks real north while the Kaaba
- * needle rotates by `bearing - heading`. When `heading` is null it renders
- * cleanly as a static computed-bearing dial.
+ * Qibla compass dial driven by native-thread `Animated.Value` rotations so
+ * live heading updates stay smooth at 60 fps without re-rendering all 72 ticks.
  */
-export function Compass({
+function CompassComponent({
   bearing,
   heading = null,
   aligned = false,
   size = 270,
 }: CompassProps) {
   const theme = useAppTheme();
-  const radius = size / 2 - 12;
-  const ticks = Array.from({ length: 72 }, (_, index) => index * 5);
-  const dialRotation = heading != null ? -heading : 0;
-  const needleRotation = heading != null ? bearing - heading : bearing;
   const outerBorderColor = aligned ? theme.colors.primary : theme.colors.gold;
+
+  const unwrappedHeadingRef = useRef<number>(heading ?? 0);
+  const [dialAngle] = useState(
+    () => new Animated.Value(heading != null ? -heading : 0),
+  );
+  const [needleAngle] = useState(
+    () => new Animated.Value(heading != null ? bearing - heading : bearing),
+  );
+
+  useEffect(() => {
+    const nextUnwrapped =
+      heading != null ? unwrapAngle(unwrappedHeadingRef.current, heading) : 0;
+    unwrappedHeadingRef.current = nextUnwrapped;
+
+    const targetDial = heading != null ? -nextUnwrapped : 0;
+    const targetNeedle = heading != null ? bearing - nextUnwrapped : bearing;
+
+    if (heading == null) {
+      dialAngle.setValue(targetDial);
+      needleAngle.setValue(targetNeedle);
+      return;
+    }
+
+    const anim = Animated.parallel([
+      Animated.timing(dialAngle, {
+        toValue: targetDial,
+        duration: 100,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(needleAngle, {
+        toValue: targetNeedle,
+        duration: 100,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [bearing, dialAngle, heading, needleAngle]);
+
+  const dialRotate = useMemo(
+    () =>
+      dialAngle.interpolate({
+        inputRange: [-360000, 360000],
+        outputRange: ['-360000deg', '360000deg'],
+      }),
+    [dialAngle],
+  );
+  const needleRotate = useMemo(
+    () =>
+      needleAngle.interpolate({
+        inputRange: [-360000, 360000],
+        outputRange: ['-360000deg', '360000deg'],
+      }),
+    [needleAngle],
+  );
 
   return (
     <View
@@ -99,78 +235,30 @@ export function Compass({
           ]}
         />
 
-        <View
+        <Animated.View
           pointerEvents="none"
           style={{
             position: 'absolute',
             width: size,
             height: size,
-            transform: [{ rotate: `${dialRotation}deg` }],
+            transform: [{ rotate: dialRotate }],
           }}
         >
-          {ticks.map((angle) => {
-            const radians = (angle * Math.PI) / 180;
-            const isMajor = angle % 45 === 0;
-            const isMedium = angle % 15 === 0;
+          <DialTicks
+            size={size}
+            goldColor={theme.colors.gold}
+            tickColor={theme.colors.borderStrong}
+            goldTextColor={theme.colors.goldText}
+            mutedTextColor={theme.colors.textMuted}
+          />
+        </Animated.View>
 
-            return (
-              <View
-                key={angle}
-                style={{
-                  position: 'absolute',
-                  left: size / 2 + radius * Math.sin(radians) - 1,
-                  top:
-                    size / 2 -
-                    radius * Math.cos(radians) -
-                    (isMajor ? 6 : isMedium ? 4 : 2.5),
-                  width: isMajor ? 2.5 : 1.5,
-                  height: isMajor ? 12 : isMedium ? 8 : 5,
-                  borderRadius: 1,
-                  backgroundColor: isMajor
-                    ? theme.colors.gold
-                    : theme.colors.borderStrong,
-                  transform: [{ rotate: `${angle}deg` }],
-                }}
-              />
-            );
-          })}
-
-          <AppText
-            variant="label"
-            color={theme.colors.goldText}
-            style={[styles.cardinal, { top: 30, left: 0, right: 0 }]}
-          >
-            N
-          </AppText>
-          <AppText
-            variant="label"
-            color={theme.colors.textMuted}
-            style={[styles.cardinal, { top: size / 2 - 8, right: 28 }]}
-          >
-            E
-          </AppText>
-          <AppText
-            variant="label"
-            color={theme.colors.textMuted}
-            style={[styles.cardinal, { bottom: 30, left: 0, right: 0 }]}
-          >
-            S
-          </AppText>
-          <AppText
-            variant="label"
-            color={theme.colors.textMuted}
-            style={[styles.cardinal, { top: size / 2 - 8, left: 28 }]}
-          >
-            W
-          </AppText>
-        </View>
-
-        <View
+        <Animated.View
           style={{
             position: 'absolute',
             width: size,
             height: size,
-            transform: [{ rotate: `${needleRotation}deg` }],
+            transform: [{ rotate: needleRotate }],
           }}
           pointerEvents="none"
         >
@@ -215,7 +303,7 @@ export function Compass({
               borderColor: theme.colors.surface,
             }}
           />
-        </View>
+        </Animated.View>
 
         <View
           style={{
@@ -249,6 +337,8 @@ export function Compass({
     </View>
   );
 }
+
+export const Compass = React.memo(CompassComponent);
 
 const styles = StyleSheet.create({
   lubberPointer: {

@@ -5,6 +5,7 @@ import {
   normalizeDegrees,
   shortestAngleDelta,
   smoothHeading,
+  unwrapAngle,
 } from '../qiblaMath';
 
 describe('qiblaMath', () => {
@@ -25,6 +26,12 @@ describe('qiblaMath', () => {
     const smoothed = smoothHeading(359, 2, 0.5);
     expect(smoothed).toBeCloseTo(0.5, 5);
     expect(smoothHeading(null, 294.4)).toBeCloseTo(294.4, 5);
+  });
+
+  test('unwraps angles continuously across north without snapping', () => {
+    expect(unwrapAngle(355, 5)).toBe(365);
+    expect(unwrapAngle(5, 355)).toBe(-5);
+    expect(unwrapAngle(725, 10)).toBe(730);
   });
 
   test('detects Qibla alignment and prints left/right Tamil turn guidance', () => {
