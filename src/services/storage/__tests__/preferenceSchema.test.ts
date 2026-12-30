@@ -4,6 +4,7 @@ import {
   ARABIC_FONT_SIZE_MIN,
   DEFAULT_ARABIC_FONT_SIZE,
   DEFAULT_READING_MODE,
+  DEFAULT_STORED_PRAYER_SETTINGS,
   DEFAULT_STORED_RECITATION_SETTINGS,
   DEFAULT_TAMIL_FONT_SIZE,
   READING_MODE_KEY,
@@ -83,6 +84,7 @@ describe('preferenceSchema', () => {
       readingMode: DEFAULT_READING_MODE,
       reciterId: null,
       recitationSettings: DEFAULT_STORED_RECITATION_SETTINGS,
+      prayerSettings: DEFAULT_STORED_PRAYER_SETTINGS,
     });
 
     const stored = new Map<string, string>([
@@ -114,6 +116,7 @@ describe('preferenceSchema', () => {
         hideVersesOnStart: true,
         autoStopOnSilence: false,
       },
+      prayerSettings: DEFAULT_STORED_PRAYER_SETTINGS,
     });
 
     const corrupt = new Map<string, string>([
@@ -132,6 +135,7 @@ describe('preferenceSchema', () => {
       readingMode: DEFAULT_READING_MODE,
       reciterId: null,
       recitationSettings: DEFAULT_STORED_RECITATION_SETTINGS,
+      prayerSettings: DEFAULT_STORED_PRAYER_SETTINGS,
     });
 
     expect(parseRecitationSettings(undefined)).toEqual(

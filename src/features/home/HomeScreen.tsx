@@ -17,21 +17,21 @@ import { AppText } from '../../components/ui/AppText';
 import { Card } from '../../components/ui/Card';
 import { IconButton, type IoniconName } from '../../components/ui/IconButton';
 import { Pill } from '../../components/ui/Pill';
-import { SampleBadge } from '../../components/ui/SampleBadge';
 import { SectionHeading } from '../../components/ui/SectionHeading';
 import {
   APP_NAME_ARABIC,
   APP_NAME_TAMIL,
   APP_TAGLINE,
 } from '../../constants/app';
+import { useLiveClock } from '../../hooks/useLiveClock';
 import {
-  DEFAULT_LOCATION,
-  SAMPLE_NEXT_PRAYER_IN_MINUTES,
-  SAMPLE_PRAYER_TIMES,
-} from '../../data/mock/prayerTimes';
+  computeNextPrayer,
+  formatCountdownTamil,
+  getMethodLabel,
+} from '../prayer/prayerCalculator';
 import type { RootStackParamList } from '../../navigation/types';
+import { GoToAyahModal } from './components/GoToAyahModal';
 
-const nextPrayer = SAMPLE_PRAYER_TIMES[1];
 const continueTarget = { surahId: 2, ayah: 255 };
 
 export function HomeScreen() {
@@ -39,9 +39,12 @@ export function HomeScreen() {
   const insets = useSafeAreaInsets();
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { resolvedMode, setThemePreference } = usePreferences();
-  const [refreshed, setRefreshed] = useState(false);
+  const { resolvedMode, setThemePreference, prayerSettings } = usePreferences();
+  const now = useLiveClock(30_000);
+  const [goToAyahOpen, setGoToAyahOpen] = useState(false);
   const handleRootLayout = useNotifyHomeReady();
+
+  const nextPrayer = computeNextPrayer(prayerSettings, now);
 
   const openSettingsTab = () =>
     navigation.navigate('MainTabs', { screen: 'Settings' });
@@ -57,7 +60,7 @@ export function HomeScreen() {
     >
       <StatusBar style="light" />
       <ScrollView
-        contentContainerStyle={{ paddingBottom: theme.spacing.xxxl }}
+        contentContainerStyle={{ paddingBottom: theme.spacing.xxl }}
         showsVerticalScrollIndicator={false}
       >
         <View
@@ -173,7 +176,11 @@ export function HomeScreen() {
             <View style={styles.rowBetween}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Ionicons
-                  name="location-outline"
+                  name={
+                    prayerSettings.location.source === 'gps'
+                      ? 'locate-outline'
+                      : 'location-outline'
+                  }
                   size={15}
                   color={theme.colors.textSecondary}
                 />
@@ -182,77 +189,67 @@ export function HomeScreen() {
                   color={theme.colors.textSecondary}
                   style={{ marginLeft: 3 }}
                 >
-                  {DEFAULT_LOCATION.nameTamil}
+                  {prayerSettings.location.nameTamil}
                 </AppText>
               </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="தொழுகை நேரங்களைப் புதுப்பி"
-                hitSlop={10}
-                onPress={() => setRefreshed(true)}
-                style={{ flexDirection: 'row', alignItems: 'center' }}
+              <AppText
+                variant="caption"
+                color={theme.colors.textMuted}
+                style={{ fontSize: 10 }}
               >
-                <Ionicons
-                  name="refresh"
-                  size={14}
-                  color={
-                    refreshed ? theme.colors.success : theme.colors.textMuted
-                  }
-                />
-                <AppText
-                  variant="caption"
-                  color={
-                    refreshed ? theme.colors.success : theme.colors.textMuted
-                  }
-                  style={{ fontSize: 10, marginLeft: 3 }}
-                >
-                  {refreshed ? 'புதுப்பிக்கப்பட்டது' : 'மாதிரி'}
-                </AppText>
-              </Pressable>
-            </View>
-
-            <View style={[styles.rowBetween, { marginTop: 6 }]}>
-              <View>
-                <AppText
-                  variant="subheading"
-                  color={theme.colors.primary}
-                  style={{ fontFamily: theme.fonts.serifSemiBold }}
-                >
-                  {nextPrayer?.nameTamil ?? 'லுஹர்'}
-                </AppText>
-                <AppText
-                  variant="display"
-                  style={{
-                    fontSize: 30,
-                    fontVariant: ['tabular-nums'],
-                    marginTop: 1,
-                  }}
-                >
-                  {nextPrayer?.time ?? '12:07 PM'}
-                </AppText>
-              </View>
-              <Pill
-                label="தொழுகை நேரம்"
-                icon="arrow-forward"
-                onPress={openPrayerTab}
-              />
+                {getMethodLabel(prayerSettings.method)}
+              </AppText>
             </View>
 
             <View
               style={[
                 styles.rowBetween,
                 {
-                  marginTop: 8,
-                  paddingTop: 10,
-                  borderTopWidth: StyleSheet.hairlineWidth,
-                  borderTopColor: theme.colors.divider,
+                  marginTop: theme.spacing.sm,
+                  gap: theme.spacing.sm,
+                  flexWrap: 'wrap',
                 },
               ]}
             >
+              <View style={{ flexShrink: 0 }}>
+                <AppText
+                  variant="subheading"
+                  color={theme.colors.primary}
+                  style={{ fontFamily: theme.fonts.serifSemiBold }}
+                >
+                  {nextPrayer.prayer.nameTamil}
+                </AppText>
+                <AppText
+                  variant="display"
+                  numberOfLines={1}
+                  style={{
+                    fontVariant: ['tabular-nums'],
+                    marginTop: 1,
+                  }}
+                >
+                  {nextPrayer.prayer.time}
+                </AppText>
+              </View>
+              <Pill
+                label="தொழுகை நேரம்"
+                icon="arrow-forward"
+                iconPosition="right"
+                onPress={openPrayerTab}
+              />
+            </View>
+
+            <View
+              style={{
+                marginTop: 8,
+                paddingTop: 10,
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: theme.colors.divider,
+              }}
+            >
               <AppText variant="caption" style={{ fontSize: 11 }}>
-                அடுத்த தொழுகை · இன்னும் {SAMPLE_NEXT_PRAYER_IN_MINUTES} நிமிடம்
+                {nextPrayer.isTomorrow ? 'நாளை ' : 'அடுத்த தொழுகை · '}
+                {formatCountdownTamil(nextPrayer.minutesRemaining)}
               </AppText>
-              <SampleBadge />
             </View>
           </Card>
 
@@ -451,7 +448,7 @@ export function HomeScreen() {
             <QuickAction
               icon="search-outline"
               label="தேடல்"
-              onPress={() => navigation.navigate('Search')}
+              onPress={() => setGoToAyahOpen(true)}
             />
             <View
               style={{
@@ -484,7 +481,7 @@ export function HomeScreen() {
             style={{ marginTop: theme.spacing.xxl, marginBottom: theme.spacing.md }}
           />
 
-          <View style={styles.grid}>
+          <View style={[styles.grid, { rowGap: theme.spacing.md }]}>
             <ExploreCard
               icon="options-outline"
               title="வாசிப்பு அனுபவம்"
@@ -512,27 +509,16 @@ export function HomeScreen() {
               onPress={() => navigation.navigate('Recitation')}
             />
           </View>
-
-          <View
-            style={{
-              marginTop: theme.spacing.xl,
-              paddingTop: theme.spacing.md,
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderTopColor: theme.colors.divider,
-            }}
-          >
-            <AppText
-              variant="caption"
-              align="center"
-              style={{ fontSize: 10, lineHeight: 16 }}
-            >
-              குர்ஆன் உரையும் தமிழாக்கமும் ஆஃப்லைனில் தயார் · வசன ஒலி
-              AlQuran.cloud-இலிருந்து இணையத்தில் ஓடுகிறது · தொழுகை நேரங்கள்
-              மாதிரித் தரவு.
-            </AppText>
-          </View>
         </View>
       </ScrollView>
+
+      <GoToAyahModal
+        visible={goToAyahOpen}
+        onClose={() => setGoToAyahOpen(false)}
+        onSelect={(surahId, ayahNumber) =>
+          navigation.navigate('SurahReader', { surahId, ayahNumber })
+        }
+      />
     </View>
   );
 }
@@ -695,6 +681,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    rowGap: 10,
   },
 });

@@ -1,11 +1,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
   type ListRenderItemInfo,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   StyleSheet,
   View,
 } from 'react-native';
@@ -43,6 +45,10 @@ const READING_MODES: readonly SegmentOption<ReadingMode>[] = [
   { value: 'arabic', label: 'அரபு' },
   { value: 'tamil', label: 'தமிழ்' },
 ];
+
+const PREPEND_INITIAL_BUFFER = 6;
+const PREPEND_BATCH_SIZE = 15;
+const PREPEND_THRESHOLD_PX = 600;
 
 export function SurahReaderScreen() {
   const theme = useAppTheme();
@@ -99,12 +105,121 @@ export function SurahReaderScreen() {
     audioAvailable: isAyahAudioAvailable,
   } = audio;
 
+  const targetIndex = useMemo(() => {
+    if (targetAyah == null) {
+      return null;
+    }
+    const index = ayahNumbers.indexOf(targetAyah);
+    return index >= 0 ? index : null;
+  }, [ayahNumbers, targetAyah]);
+
+  const targetKey = `${surah.id}:${targetAyah ?? 0}`;
+  const initialWindowStart =
+    targetIndex != null && targetIndex > 0 ? targetIndex : 0;
+  const [windowState, setWindowState] = useState(() => ({
+    key: targetKey,
+    start: initialWindowStart,
+  }));
+  const windowStart =
+    windowState.key === targetKey ? windowState.start : initialWindowStart;
+
+  const visibleAyahs = useMemo(
+    () => (windowStart > 0 ? ayahs.slice(windowStart) : ayahs),
+    [ayahs, windowStart],
+  );
+  const visibleAyahNumbers = useMemo(
+    () =>
+      windowStart > 0 ? ayahNumbers.slice(windowStart) : ayahNumbers,
+    [ayahNumbers, windowStart],
+  );
+
+  // If audio jumps to an ayah before the sliced window (e.g. "previous" button),
+  // expand the window automatically so it can be scrolled into view.
+  const effectiveWindowStart = useMemo(() => {
+    if (activeAyah == null || windowStart === 0) {
+      return windowStart;
+    }
+    const activeIndex = ayahNumbers.indexOf(activeAyah);
+    if (activeIndex >= 0 && activeIndex < windowStart) {
+      return activeIndex;
+    }
+    return windowStart;
+  }, [activeAyah, ayahNumbers, windowStart]);
+
+  const renderAyahs = useMemo(
+    () =>
+      effectiveWindowStart > 0
+        ? ayahs.slice(effectiveWindowStart)
+        : visibleAyahs,
+    [ayahs, effectiveWindowStart, visibleAyahs],
+  );
+  const renderAyahNumbers = useMemo(
+    () =>
+      effectiveWindowStart > 0
+        ? ayahNumbers.slice(effectiveWindowStart)
+        : visibleAyahNumbers,
+    [ayahNumbers, effectiveWindowStart, visibleAyahNumbers],
+  );
+
+  const lastPrependStartRef = useRef<number | null>(null);
+
+  const prependPreviousAyahs = useCallback(
+    (count: number) => {
+      setWindowState((prev) => {
+        const currentStart =
+          prev.key === targetKey ? prev.start : initialWindowStart;
+        const baseStart = Math.min(currentStart, effectiveWindowStart);
+        if (baseStart <= 0) {
+          return prev;
+        }
+        return {
+          key: targetKey,
+          start: Math.max(0, baseStart - count),
+        };
+      });
+    },
+    [effectiveWindowStart, initialWindowStart, targetKey],
+  );
+
+  // Immediately warm a small buffer above the deep-linked ayah after frame 1
+  // so pulling down to scroll upward works naturally without any extra button.
+  useEffect(() => {
+    lastPrependStartRef.current = null;
+    if (initialWindowStart <= 0) {
+      return undefined;
+    }
+    const frameId = requestAnimationFrame(() => {
+      prependPreviousAyahs(PREPEND_INITIAL_BUFFER);
+    });
+    return () => cancelAnimationFrame(frameId);
+    // Intentionally runs once per deep-link targetKey so frame 1 lands directly on targetAyah.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetKey, initialWindowStart]);
+
+  const handleListScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (effectiveWindowStart <= 0) {
+        return;
+      }
+      if (event.nativeEvent.contentOffset.y >= PREPEND_THRESHOLD_PX) {
+        return;
+      }
+      if (lastPrependStartRef.current === effectiveWindowStart) {
+        return;
+      }
+      lastPrependStartRef.current = effectiveWindowStart;
+      prependPreviousAyahs(PREPEND_BATCH_SIZE);
+    },
+    [effectiveWindowStart, prependPreviousAyahs],
+  );
+
   const { setFlatListRef, onScrollToIndexFailed } = useAyahAutoscroll({
     surahId: surah.id,
-    ayahNumbers,
+    ayahNumbers: renderAyahNumbers,
     activeAyah,
     isPlaying: isAyahPlaying,
-    targetAyah,
+    // When sliced directly to targetAyah, it is already at index 0 on frame 1.
+    targetAyah: effectiveWindowStart > 0 ? null : targetAyah,
   });
 
   const handleAudioDockToggle = useCallback(() => {
@@ -356,30 +471,7 @@ export function SurahReaderScreen() {
               அல்ல.
             </AppText>
           </Card>
-        ) : (
-          <View
-            style={{
-              marginTop: theme.spacing.sm,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-            }}
-          >
-            <Ionicons
-              name="shield-checkmark-outline"
-              size={13}
-              color={theme.colors.primary}
-            />
-            <AppText
-              variant="caption"
-              color={theme.colors.textMuted}
-              style={{ fontSize: 10 }}
-            >
-              உத்மானி அரபு: Tanzil · தமிழாக்கம்: ஷேக் உமர் ஷரீஃப் (QuranEnc)
-            </AppText>
-          </View>
-        )}
+        ) : null}
       </View>
     ),
     [
@@ -391,35 +483,6 @@ export function SurahReaderScreen() {
       focusedAyah,
       navigation,
     ]
-  );
-
-  const renderFooter = useMemo(
-    () => (
-      <View
-        style={{
-          marginTop: theme.spacing.lg,
-          flexDirection: 'row',
-          alignItems: 'flex-start',
-          paddingHorizontal: 4,
-        }}
-      >
-        <Ionicons
-          name="information-circle-outline"
-          size={15}
-          color={theme.colors.textMuted}
-          style={{ marginTop: 1, marginRight: 6 }}
-        />
-        <AppText
-          variant="caption"
-          style={{ flex: 1, fontSize: 10, lineHeight: 16 }}
-        >
-          தோற்றம், வாசிப்புப் பயன்முறை, எழுத்துரு அளவு மற்றும் ஓதுபவர்
-          சாதனத்தில் சேமிக்கப்படுகிறார்கள்; குறிப்புகள் இந்த அமர்வில் மட்டுமே
-          நிலைத்திருக்கும்.
-        </AppText>
-      </View>
-    ),
-    [theme]
   );
 
   return (
@@ -447,7 +510,8 @@ export function SurahReaderScreen() {
       />
 
       <SurahAyahList
-        ayahs={ayahs}
+        key={`${surah.id}:${targetAyah ?? 0}`}
+        ayahs={renderAyahs}
         readingMode={readingMode}
         arabicFontSize={arabicFontSize}
         tamilFontSize={tamilFontSize}
@@ -461,8 +525,9 @@ export function SurahReaderScreen() {
         onRecite={handleReciteAyah}
         setFlatListRef={setFlatListRef}
         onScrollToIndexFailed={onScrollToIndexFailed}
-        listHeader={renderHeader}
-        listFooter={renderFooter}
+        onScroll={effectiveWindowStart > 0 ? handleListScroll : undefined}
+        maintainVisiblePosition={effectiveWindowStart > 0}
+        listHeader={effectiveWindowStart > 0 ? undefined : renderHeader}
         bottomInset={insets.bottom}
       />
 
@@ -508,8 +573,9 @@ interface SurahAyahListProps {
     highestMeasuredFrameIndex: number;
     averageItemLength: number;
   }) => void;
-  listHeader: React.ReactElement;
-  listFooter: React.ReactElement;
+  onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  maintainVisiblePosition: boolean;
+  listHeader?: React.ReactElement;
   bottomInset: number;
 }
 
@@ -532,8 +598,9 @@ const SurahAyahList = React.memo(function SurahAyahList({
   onRecite,
   setFlatListRef,
   onScrollToIndexFailed,
+  onScroll,
+  maintainVisiblePosition,
   listHeader,
-  listFooter,
   bottomInset,
 }: SurahAyahListProps) {
   const theme = useAppTheme();
@@ -597,6 +664,11 @@ const SurahAyahList = React.memo(function SurahAyahList({
     [activeAyah, bottomInset, theme.spacing.lg, theme.spacing.xl],
   );
 
+  const maintainVisibleContentPosition = useMemo(
+    () => (maintainVisiblePosition ? { minIndexForVisible: 0 } : undefined),
+    [maintainVisiblePosition],
+  );
+
   return (
     <FlatList<Ayah>
       ref={setFlatListRef}
@@ -605,8 +677,10 @@ const SurahAyahList = React.memo(function SurahAyahList({
       renderItem={renderItem}
       ItemSeparatorComponent={renderSeparator}
       ListHeaderComponent={listHeader}
-      ListFooterComponent={listFooter}
       contentContainerStyle={contentContainerStyle}
+      maintainVisibleContentPosition={maintainVisibleContentPosition}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
       showsVerticalScrollIndicator={false}
       initialNumToRender={8}
       maxToRenderPerBatch={4}

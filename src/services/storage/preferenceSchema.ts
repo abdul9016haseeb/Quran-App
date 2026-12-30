@@ -1,3 +1,4 @@
+import { DEFAULT_CITY_PRESET } from '../../data/tamilNaduCities';
 import type { ReadingMode } from '../../types/content';
 
 /**
@@ -28,6 +29,79 @@ export const TAMIL_FONT_SIZE_KEY = 'tamil_font_size';
 export const READING_MODE_KEY = 'reading_mode';
 export const RECITER_ID_KEY = 'reciter_id';
 export const RECITATION_SETTINGS_KEY = 'recitation_settings';
+export const PRAYER_SETTINGS_KEY = 'prayer_settings';
+
+export type PrayerCalculationMethodId =
+  | 'karachi'
+  | 'mwl'
+  | 'umm_al_qura'
+  | 'egyptian'
+  | 'singapore'
+  | 'isna';
+
+export type AsrMadhabId = 'shafi' | 'hanafi';
+
+export const PRAYER_OFFSET_MIN = -30;
+export const PRAYER_OFFSET_MAX = 30;
+
+export interface PrayerOffsets {
+  fajr: number;
+  dhuhr: number;
+  asr: number;
+  maghrib: number;
+  isha: number;
+}
+
+export interface StoredPrayerLocation {
+  id: string;
+  nameTamil: string;
+  nameLatin: string;
+  districtTamil: string;
+  latitude: number;
+  longitude: number;
+  source: 'preset' | 'gps';
+}
+
+export interface StoredPrayerSettings {
+  location: StoredPrayerLocation;
+  method: PrayerCalculationMethodId;
+  madhab: AsrMadhabId;
+  offsets: PrayerOffsets;
+}
+
+export const DEFAULT_PRAYER_OFFSETS: PrayerOffsets = {
+  fajr: 0,
+  dhuhr: 0,
+  asr: 0,
+  maghrib: 0,
+  isha: 0,
+};
+
+export const DEFAULT_STORED_PRAYER_SETTINGS: StoredPrayerSettings = {
+  location: {
+    id: DEFAULT_CITY_PRESET.id,
+    nameTamil: DEFAULT_CITY_PRESET.nameTamil,
+    nameLatin: DEFAULT_CITY_PRESET.nameLatin,
+    districtTamil: DEFAULT_CITY_PRESET.districtTamil,
+    latitude: DEFAULT_CITY_PRESET.latitude,
+    longitude: DEFAULT_CITY_PRESET.longitude,
+    source: 'preset',
+  },
+  method: 'karachi',
+  madhab: 'shafi',
+  offsets: { ...DEFAULT_PRAYER_OFFSETS },
+};
+
+const PRAYER_METHODS: readonly PrayerCalculationMethodId[] = [
+  'karachi',
+  'mwl',
+  'umm_al_qura',
+  'egyptian',
+  'singapore',
+  'isna',
+];
+
+const ASR_MADHABS: readonly AsrMadhabId[] = ['shafi', 'hanafi'];
 
 export interface StoredRecitationSettings {
   detectMistakes: boolean;
@@ -62,6 +136,7 @@ export interface StoredPreferences {
    */
   reciterId: string | null;
   recitationSettings: StoredRecitationSettings;
+  prayerSettings: StoredPrayerSettings;
 }
 
 export interface ReciterCatalogueEntry {
@@ -146,6 +221,117 @@ export function parseRecitationSettings(
   }
 }
 
+export function clampPrayerOffset(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(
+    PRAYER_OFFSET_MAX,
+    Math.max(PRAYER_OFFSET_MIN, Math.round(value)),
+  );
+}
+
+function parseOffsetField(value: unknown): number {
+  return typeof value === 'number' ? clampPrayerOffset(value) : 0;
+}
+
+export function parsePrayerSettings(
+  raw: string | undefined,
+): StoredPrayerSettings {
+  if (raw == null || raw.trim() === '') {
+    return {
+      ...DEFAULT_STORED_PRAYER_SETTINGS,
+      location: { ...DEFAULT_STORED_PRAYER_SETTINGS.location },
+      offsets: { ...DEFAULT_PRAYER_OFFSETS },
+    };
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null) {
+      return {
+        ...DEFAULT_STORED_PRAYER_SETTINGS,
+        location: { ...DEFAULT_STORED_PRAYER_SETTINGS.location },
+        offsets: { ...DEFAULT_PRAYER_OFFSETS },
+      };
+    }
+    const obj = parsed as Record<string, unknown>;
+    const method = PRAYER_METHODS.includes(
+      obj.method as PrayerCalculationMethodId,
+    )
+      ? (obj.method as PrayerCalculationMethodId)
+      : DEFAULT_STORED_PRAYER_SETTINGS.method;
+    const madhab = ASR_MADHABS.includes(obj.madhab as AsrMadhabId)
+      ? (obj.madhab as AsrMadhabId)
+      : DEFAULT_STORED_PRAYER_SETTINGS.madhab;
+
+    const rawLoc =
+      typeof obj.location === 'object' && obj.location !== null
+        ? (obj.location as Record<string, unknown>)
+        : null;
+    const lat =
+      rawLoc &&
+      typeof rawLoc.latitude === 'number' &&
+      Number.isFinite(rawLoc.latitude) &&
+      rawLoc.latitude >= -90 &&
+      rawLoc.latitude <= 90
+        ? rawLoc.latitude
+        : DEFAULT_STORED_PRAYER_SETTINGS.location.latitude;
+    const lon =
+      rawLoc &&
+      typeof rawLoc.longitude === 'number' &&
+      Number.isFinite(rawLoc.longitude) &&
+      rawLoc.longitude >= -180 &&
+      rawLoc.longitude <= 180
+        ? rawLoc.longitude
+        : DEFAULT_STORED_PRAYER_SETTINGS.location.longitude;
+    const location: StoredPrayerLocation = {
+      id:
+        rawLoc && typeof rawLoc.id === 'string' && rawLoc.id.trim() !== ''
+          ? rawLoc.id
+          : DEFAULT_STORED_PRAYER_SETTINGS.location.id,
+      nameTamil:
+        rawLoc &&
+        typeof rawLoc.nameTamil === 'string' &&
+        rawLoc.nameTamil.trim() !== ''
+          ? rawLoc.nameTamil
+          : DEFAULT_STORED_PRAYER_SETTINGS.location.nameTamil,
+      nameLatin:
+        rawLoc &&
+        typeof rawLoc.nameLatin === 'string' &&
+        rawLoc.nameLatin.trim() !== ''
+          ? rawLoc.nameLatin
+          : DEFAULT_STORED_PRAYER_SETTINGS.location.nameLatin,
+      districtTamil:
+        rawLoc && typeof rawLoc.districtTamil === 'string'
+          ? rawLoc.districtTamil
+          : DEFAULT_STORED_PRAYER_SETTINGS.location.districtTamil,
+      latitude: lat,
+      longitude: lon,
+      source: rawLoc && rawLoc.source === 'gps' ? 'gps' : 'preset',
+    };
+
+    const rawOffsets =
+      typeof obj.offsets === 'object' && obj.offsets !== null
+        ? (obj.offsets as Record<string, unknown>)
+        : null;
+    const offsets: PrayerOffsets = {
+      fajr: rawOffsets ? parseOffsetField(rawOffsets.fajr) : 0,
+      dhuhr: rawOffsets ? parseOffsetField(rawOffsets.dhuhr) : 0,
+      asr: rawOffsets ? parseOffsetField(rawOffsets.asr) : 0,
+      maghrib: rawOffsets ? parseOffsetField(rawOffsets.maghrib) : 0,
+      isha: rawOffsets ? parseOffsetField(rawOffsets.isha) : 0,
+    };
+
+    return { location, method, madhab, offsets };
+  } catch {
+    return {
+      ...DEFAULT_STORED_PRAYER_SETTINGS,
+      location: { ...DEFAULT_STORED_PRAYER_SETTINGS.location },
+      offsets: { ...DEFAULT_PRAYER_OFFSETS },
+    };
+  }
+}
+
 export function clampFontSize(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.round(value)));
 }
@@ -199,5 +385,6 @@ export function parseStoredPreferences(
     recitationSettings: parseRecitationSettings(
       values.get(RECITATION_SETTINGS_KEY),
     ),
+    prayerSettings: parsePrayerSettings(values.get(PRAYER_SETTINGS_KEY)),
   };
 }

@@ -5,21 +5,30 @@ import React from 'react';
 import { ScrollView, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
-import { useAppTheme } from '../../app/providers/PreferencesProvider';
+import { useAppTheme, usePreferences } from '../../app/providers/PreferencesProvider';
 import { AppText } from '../../components/ui/AppText';
 import { Card } from '../../components/ui/Card';
 import { PrimaryButton } from '../../components/ui/PrimaryButton';
 import { SampleBadge } from '../../components/ui/SampleBadge';
 import { Screen } from '../../components/ui/Screen';
 import { ScreenHeader } from '../../components/ui/ScreenHeader';
-import { DEFAULT_LOCATION } from '../../data/mock/prayerTimes';
+import {
+  computeQiblaBearing,
+  getCompassDirectionLabel,
+} from '../prayer/prayerCalculator';
 import { Compass } from './components/Compass';
 import type { RootStackParamList } from '../../navigation/types';
 
 export function QiblaScreen() {
   const theme = useAppTheme();
+  const { prayerSettings } = usePreferences();
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const qiblaBearing = computeQiblaBearing(
+    prayerSettings.location.latitude,
+    prayerSettings.location.longitude,
+  );
+  const direction = getCompassDirectionLabel(qiblaBearing);
 
   return (
     <Screen>
@@ -64,10 +73,10 @@ export function QiblaScreen() {
           </View>
           <View style={{ flex: 1 }}>
             <AppText variant="subheading" style={{ fontSize: 15 }}>
-              {DEFAULT_LOCATION.nameTamil}
+              {prayerSettings.location.nameTamil}
             </AppText>
             <AppText variant="caption" style={{ fontSize: 10 }}>
-              {DEFAULT_LOCATION.districtTamil} · {DEFAULT_LOCATION.timezone}
+              {prayerSettings.location.districtTamil}
             </AppText>
           </View>
           <View style={{ alignItems: 'flex-end' }}>
@@ -79,7 +88,7 @@ export function QiblaScreen() {
               கிப்லா கோணம்
             </AppText>
             <AppText variant="subheading" style={{ fontSize: 15 }}>
-              {DEFAULT_LOCATION.qiblaBearing.toFixed(1)}°
+              {qiblaBearing.toFixed(1)}°
             </AppText>
           </View>
         </View>
@@ -91,20 +100,20 @@ export function QiblaScreen() {
             marginBottom: theme.spacing.lg,
           }}
         >
-          <Compass bearing={DEFAULT_LOCATION.qiblaBearing} size={286} />
+          <Compass bearing={qiblaBearing} size={286} />
           <AppText
             variant="heading"
             align="center"
             style={{ marginTop: theme.spacing.lg }}
           >
-            {DEFAULT_LOCATION.qiblaBearing.toFixed(1)}° வடமேற்கு
+            {qiblaBearing.toFixed(1)}° {direction.tamil}
           </AppText>
           <AppText
             variant="caption"
             align="center"
             style={{ fontSize: 10, marginTop: 2 }}
           >
-            மக்கத்துல் முகர்ரமா நோக்கிய திசை (மாதிரிக் கோணம்)
+            மக்கத்துல் முகர்ரமா நோக்கிய கணக்கிடப்பட்ட கோணம்
           </AppText>
         </View>
 
@@ -120,7 +129,7 @@ export function QiblaScreen() {
               அளவு
             </AppText>
             <AppText variant="heading" style={{ fontSize: 18 }}>
-              294.4°
+              {qiblaBearing.toFixed(1)}°
             </AppText>
           </Card>
           <Card
@@ -134,7 +143,7 @@ export function QiblaScreen() {
               திசை
             </AppText>
             <AppText variant="heading" style={{ fontSize: 18 }}>
-              WNW
+              {direction.code}
             </AppText>
           </Card>
         </View>
@@ -162,10 +171,9 @@ export function QiblaScreen() {
               color={theme.colors.goldText}
               style={{ marginTop: 3, fontSize: 10, lineHeight: 16 }}
             >
-              இந்தக் கோணம் வடிவமைப்புக்கான மாதிரி. அடுத்த கட்டத்தில்
-              இருப்பிட அனுமதி, காந்தமானி (magnetometer) மற்றும் சாதனச்
-              சுழற்சி ஆகியவை இணைக்கப்படும். சென்சார் துல்லியம் சாதனத்தைப்
-              பொறுத்து மாறுபடும்.
+              கிப்லா கோணம் உங்கள் இருப்பிடத்திற்காக ஆஃப்லைனில்
+              கணக்கிடப்பட்டுள்ளது. ஆனால் நேரடி காந்தமானி (magnetometer)
+              திசைகாட்டி சென்சார் இன்னும் இணைக்கப்படவில்லை.
             </AppText>
           </View>
         </Card>

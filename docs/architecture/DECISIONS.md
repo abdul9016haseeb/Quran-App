@@ -470,6 +470,30 @@ preserved as recorded; this addendum records the changes it now covers.
 
 ---
 
+## ADR-020 — Offline-first prayer time calculation (`adhan`) with per-prayer adjustments
+
+- **Date:** 30 December 2026
+- **Status:** Owner-approved (`user-approved: yes`; resolves `P-07`, extends `user_preferences.db` key/value rows)
+- **Decision:** Replace mock prayer timings with local astronomical calculations
+  using the **`adhan`** npm package (MIT, offline, zero network lag) as the
+  primary engine, paired with optional one-shot coarse location detection via
+  `expo-location` (`ACCESS_COARSE_LOCATION`) and an offline Tamil Nadu city
+  preset list (`src/data/tamilNaduCities.ts`, defaulting to Colachel).
+  - Default calculation: **University of Islamic Sciences, Karachi** (`18°/18°`)
+    or **Muslim World League** (`18°/17°`) — verified against the supplied
+    Colachel Nov 2026 mockup table — with **Shafi'i** Asr madhab.
+  - Users can change city/GPS, calculation method, Asr madhab, and **per-prayer
+    `+` / `−` minute offsets** (`-30` to `+30` min) saved in the existing
+    `user_preferences.db` (no new database).
+  - Real Qibla bearing is computed locally via `adhan.Qibla(coordinates)` while
+    the live compass sensor (`expo-sensors`) stays out of scope and clearly
+    labelled as static.
+- **Deferred (Phase 2):** Prayer notifications, alarms, `expo-notifications`,
+  `RECEIVE_BOOT_COMPLETED`, exact-alarm permissions and bundled Adhan audio.
+  The notification card remains visibly disabled until Phase 2 is approved.
+
+---
+
 ## Pending owner decisions
 
 Rows marked **RESOLVED** are settled and link to their ADR. Every other row is
@@ -484,7 +508,7 @@ carries `user-approved: no`.
 | P-04 | Backend: none vs Supabase vs Supabase + Node | No sync/accounts requirement confirmed; Quran Foundation OAuth needs a confidential client | Owner product decision |
 | P-05 | Accounts and cross-device sync | Not requested | Owner decision |
 | P-06 | Offline reading scope | **RESOLVED (18 Nov 2026)** | 100% offline text & translation in bundled SQLite (ADR-014) |
-| P-07 | Prayer calculation method and Asr madhab | Local mosque practice varies | Owner/locale decision; comparison with AlAdhan |
+| P-07 | Prayer calculation method and Asr madhab | **RESOLVED (30 Dec 2026)** — Offline `adhan` npm engine with configurable method, madhab and per-prayer `+`/`−` minute offsets (ADR-020) | Phase 2 notifications/alarms remain deferred |
 | P-08 | Persistence for bookmarks/progress | Theme is stored (ADR-015); the rest is not | Owner approves storage scope |
 | P-09 | App licence and public repository | **RESOLVED (19 Nov 2026)** | MIT licence, public GitHub repository (ADR-016) |
 | P-10 | AI execution model (on-device/server/hybrid) | No measured POC | Benchmark on target hardware |

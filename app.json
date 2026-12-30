@@ -20,7 +20,10 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.tamilquran.app"
+      "package": "com.tamilquran.app",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -38,6 +41,14 @@
           "recordAudioAndroid": false,
           "microphonePermission": false,
           "enableBackgroundPlayback": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "உங்கள் இடத்திற்கான துல்லியமான தொழுகை நேரங்களையும் கிப்லா கோணத்தையும் கணக்கிட இருப்பிடம் பயன்படுத்தப்படுகிறது.",
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": false
         }
       ]
     ]

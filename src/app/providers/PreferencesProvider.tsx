@@ -14,12 +14,15 @@ import {
   ARABIC_FONT_SIZE_MIN,
   DEFAULT_ARABIC_FONT_SIZE,
   DEFAULT_READING_MODE,
+  DEFAULT_STORED_PRAYER_SETTINGS,
   DEFAULT_STORED_RECITATION_SETTINGS,
   DEFAULT_TAMIL_FONT_SIZE,
   TAMIL_FONT_SIZE_MAX,
   TAMIL_FONT_SIZE_MIN,
   clampFontSize,
+  clampPrayerOffset,
   resolveReciterId,
+  type StoredPrayerSettings,
   type StoredRecitationSettings,
   type ThemePreference,
 } from '../../services/storage/preferenceSchema';
@@ -27,6 +30,7 @@ import {
   clearStoredPreferences,
   loadStoredPreferences,
   saveStoredArabicFontSize,
+  saveStoredPrayerSettings,
   saveStoredReadingMode,
   saveStoredRecitationSettings,
   saveStoredReciterId,
@@ -51,6 +55,7 @@ interface Preferences {
   readingMode: ReadingMode;
   reciterId: string;
   recitationSettings: StoredRecitationSettings;
+  prayerSettings: StoredPrayerSettings;
   bookmarks: Bookmark[];
   setThemePreference: (value: ThemePreference) => void;
   setArabicFontSize: (value: number) => void;
@@ -58,6 +63,7 @@ interface Preferences {
   setReadingMode: (value: ReadingMode) => void;
   setReciterId: (value: string) => void;
   setRecitationSettings: (value: StoredRecitationSettings) => void;
+  setPrayerSettings: (value: StoredPrayerSettings) => void;
   isBookmarked: (surahId: number, ayahNumber: number) => boolean;
   toggleBookmark: (bookmark: Bookmark) => void;
   removeBookmark: (id: string) => void;
@@ -98,6 +104,8 @@ export function PreferencesProvider({
   );
   const [recitationSettings, setRecitationSettingsState] =
     useState<StoredRecitationSettings>(storedPreferences.recitationSettings);
+  const [prayerSettings, setPrayerSettingsState] =
+    useState<StoredPrayerSettings>(storedPreferences.prayerSettings);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>(INITIAL_BOOKMARKS);
 
   const resolvedMode: ResolvedThemeMode =
@@ -151,6 +159,23 @@ export function PreferencesProvider({
     [],
   );
 
+  const setPrayerSettings = useCallback((value: StoredPrayerSettings) => {
+    const normalized: StoredPrayerSettings = {
+      location: { ...value.location },
+      method: value.method,
+      madhab: value.madhab,
+      offsets: {
+        fajr: clampPrayerOffset(value.offsets.fajr),
+        dhuhr: clampPrayerOffset(value.offsets.dhuhr),
+        asr: clampPrayerOffset(value.offsets.asr),
+        maghrib: clampPrayerOffset(value.offsets.maghrib),
+        isha: clampPrayerOffset(value.offsets.isha),
+      },
+    };
+    setPrayerSettingsState(normalized);
+    saveStoredPrayerSettings(normalized);
+  }, []);
+
   const isBookmarked = useCallback(
     (surahId: number, ayahNumber: number) =>
       bookmarks.some(
@@ -180,6 +205,11 @@ export function PreferencesProvider({
     setReadingModeState(DEFAULT_READING_MODE);
     setReciterIdState(DEFAULT_RECITER_ID);
     setRecitationSettingsState({ ...DEFAULT_STORED_RECITATION_SETTINGS });
+    setPrayerSettingsState({
+      ...DEFAULT_STORED_PRAYER_SETTINGS,
+      location: { ...DEFAULT_STORED_PRAYER_SETTINGS.location },
+      offsets: { ...DEFAULT_STORED_PRAYER_SETTINGS.offsets },
+    });
     setBookmarks(INITIAL_BOOKMARKS);
     clearStoredPreferences();
   }, []);
@@ -194,6 +224,7 @@ export function PreferencesProvider({
       readingMode,
       reciterId,
       recitationSettings,
+      prayerSettings,
       bookmarks,
       setThemePreference,
       setArabicFontSize,
@@ -201,6 +232,7 @@ export function PreferencesProvider({
       setReadingMode,
       setReciterId,
       setRecitationSettings,
+      setPrayerSettings,
       isBookmarked,
       toggleBookmark,
       removeBookmark,
@@ -215,6 +247,7 @@ export function PreferencesProvider({
       readingMode,
       reciterId,
       recitationSettings,
+      prayerSettings,
       bookmarks,
       setThemePreference,
       setArabicFontSize,
@@ -222,6 +255,7 @@ export function PreferencesProvider({
       setReadingMode,
       setReciterId,
       setRecitationSettings,
+      setPrayerSettings,
       isBookmarked,
       toggleBookmark,
       removeBookmark,

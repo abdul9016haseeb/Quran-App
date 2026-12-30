@@ -2,12 +2,14 @@ import { openDatabaseSync } from 'expo-sqlite';
 
 import {
   ARABIC_FONT_SIZE_KEY,
+  PRAYER_SETTINGS_KEY,
   READING_MODE_KEY,
   RECITATION_SETTINGS_KEY,
   RECITER_ID_KEY,
   TAMIL_FONT_SIZE_KEY,
   THEME_PREFERENCE_KEY,
   parseStoredPreferences,
+  type StoredPrayerSettings,
   type StoredPreferences,
   type StoredRecitationSettings,
   type ThemePreference,
@@ -22,7 +24,8 @@ type PreferenceKey =
   | typeof TAMIL_FONT_SIZE_KEY
   | typeof READING_MODE_KEY
   | typeof RECITER_ID_KEY
-  | typeof RECITATION_SETTINGS_KEY;
+  | typeof RECITATION_SETTINGS_KEY
+  | typeof PRAYER_SETTINGS_KEY;
 
 let cachedDb: ReturnType<typeof openDatabaseSync> | null = null;
 
@@ -119,6 +122,13 @@ export function saveStoredRecitationSettings(
   settings: StoredRecitationSettings
 ): void {
   writeStoredValue(RECITATION_SETTINGS_KEY, JSON.stringify(settings));
+}
+
+/** Persists offline prayer location, method, madhab and minute offsets. */
+export function saveStoredPrayerSettings(
+  settings: StoredPrayerSettings
+): void {
+  writeStoredValue(PRAYER_SETTINGS_KEY, JSON.stringify(settings));
 }
 
 /**

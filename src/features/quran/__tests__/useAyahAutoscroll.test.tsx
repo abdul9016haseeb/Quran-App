@@ -53,7 +53,7 @@ describe('useAyahAutoscroll', () => {
     expect(scrollToIndex).toHaveBeenCalledTimes(1);
     expect(scrollToIndex).toHaveBeenLastCalledWith({
       index: 1,
-      animated: true,
+      animated: false,
       viewPosition: 0,
       viewOffset: 12,
     });
@@ -79,7 +79,7 @@ describe('useAyahAutoscroll', () => {
     expect(scrollToIndex).toHaveBeenCalledTimes(2);
     expect(scrollToIndex).toHaveBeenLastCalledWith({
       index: 1,
-      animated: true,
+      animated: false,
       viewPosition: 0,
       viewOffset: 12,
     });

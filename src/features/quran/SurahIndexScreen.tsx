@@ -120,50 +120,21 @@ export function SurahIndexScreen() {
           <SegmentedControl options={MODES} value={mode} onChange={setMode} />
         </View>
 
-        {mode === 'surah' ? (
-          <View style={[styles.rowBetween, { marginTop: theme.spacing.lg, marginBottom: 4 }]}>
+        {mode === 'surah' && query ? (
+          <View
+            style={[
+              styles.rowBetween,
+              { marginTop: theme.spacing.lg, marginBottom: 6 },
+            ]}
+          >
             <AppText variant="caption">
-              {query
-                ? `${filtered.length} முடிவுகள்`
-                : `${TOTAL_SURAH_COUNT} அத்தியாயங்கள்`}
-            </AppText>
-            <AppText variant="caption" style={{ fontSize: 10 }}>
-              அனைத்தும் (114)
+              {`${filtered.length} முடிவுகள்`}
             </AppText>
           </View>
         ) : null}
       </View>
     ),
     [query, navigation, mode, filtered.length, theme]
-  );
-
-  const renderFooter = useMemo(
-    () => (
-      <View
-        style={{
-          marginTop: theme.spacing.lg,
-          flexDirection: 'row',
-          alignItems: 'flex-start',
-          paddingHorizontal: 4,
-          paddingBottom: theme.spacing.xxxl,
-        }}
-      >
-        <Ionicons
-          name="information-circle-outline"
-          size={15}
-          color={theme.colors.textMuted}
-          style={{ marginTop: 1, marginRight: 6 }}
-        />
-        <AppText
-          variant="caption"
-          style={{ flex: 1, fontSize: 10, lineHeight: 16 }}
-        >
-          அனைத்து 114 அத்தியாயங்களும் உத்மானி அரபு மூலத்துடனும் ஷேக் உமர்
-          ஷரீஃப் அவர்களின் தமிழாக்கத்துடனும் ஆஃப்லைனில் வாசிக்கக் கிடைக்கின்றன.
-        </AppText>
-      </View>
-    ),
-    [theme]
   );
 
   const handleSelectSurah = useCallback(
@@ -238,7 +209,18 @@ export function SurahIndexScreen() {
         >
           {renderHeader}
           {surahRows.length > 0 ? (
-            surahRows
+            <View
+              style={[
+                styles.listCard,
+                {
+                  borderRadius: theme.radii.lg,
+                  borderColor: theme.colors.border,
+                  backgroundColor: theme.colors.surface,
+                },
+              ]}
+            >
+              {surahRows}
+            </View>
           ) : (
             <Card style={{ marginTop: theme.spacing.md }}>
               <EmptyState
@@ -248,7 +230,6 @@ export function SurahIndexScreen() {
               />
             </Card>
           )}
-          {renderFooter}
         </ScrollView>
       ) : (
         <View style={{ paddingHorizontal: theme.spacing.lg }}>
@@ -273,5 +254,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  listCard: {
+    borderWidth: 1,
+    overflow: 'hidden',
   },
 });
