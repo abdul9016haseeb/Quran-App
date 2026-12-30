@@ -37,10 +37,24 @@ jest.mock('../../../../modules/tajweed-engine/src', () => ({
   prepareModel: jest.fn(),
   fetchReferencePack: jest.fn(),
   startListening: jest.fn().mockResolvedValue({ takeId: 1 }),
+  rotateSession: jest.fn().mockResolvedValue({
+    rotated: false,
+    segmentIndex: 0,
+    bufferedReplayMs: 0,
+  }),
   stopListening: jest.fn().mockResolvedValue({ takeId: 1, reason: 'STOP' }),
   cancelListening: jest.fn().mockResolvedValue(undefined),
   analyzeWholeTake: jest.fn(),
   saveWholeTakeResultsToDownloads: jest.fn(),
+  saveSurahSessionLog: jest.fn().mockResolvedValue({
+    saved: true,
+    fileName: 'surah_session_test.jsonl',
+    relativePath: 'Download/TamilQuranExperiments/surah_session_test.jsonl',
+    uri: 'content://test',
+    lineCount: 1,
+    bytes: 64,
+    sha256: 'abc12345',
+  }),
   parseTajweedAlignmentError: (err: unknown) => ({
     code: 'alignment_failed',
     message: String(err),
@@ -725,6 +739,187 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
     } finally {
       tajweedMock.addTakeCompletedListener = origCompleted;
       tajweedMock.analyzeWholeTake = origAnalyze;
+    }
+  });
+
+  test('shows partial-recording notice without bogus omission cards when stopped early mid-ayah', async () => {
+    const tajweedMock = jest.requireMock(
+      '../../../../modules/tajweed-engine/src',
+    ) as {
+      addTakeCompletedListener: jest.Mock;
+      analyzeWholeTake: jest.Mock;
+    };
+    let onCompleted: ((ev: unknown) => void) | null = null;
+    const origCompleted = tajweedMock.addTakeCompletedListener;
+    const origAnalyze = tajweedMock.analyzeWholeTake;
+
+    tajweedMock.addTakeCompletedListener = jest.fn((cb: (ev: unknown) => void) => {
+      onCompleted = cb;
+      return { remove: jest.fn() };
+    });
+    tajweedMock.analyzeWholeTake = jest.fn().mockResolvedValue({
+      recordId: 'rec-partial',
+      sessionId: 'sess-partial',
+      takeKey: 'sess-partial:1',
+      takeId: 1,
+      surah: 76,
+      ayah: 7,
+      frameCount: 461,
+      frameMs: 20,
+      decoderHypothesis: {
+        version: 'decoder-hyp-v1',
+        recordId: 'rec-partial',
+        surah: 76,
+        ayah: 7,
+        exactMatch: false,
+        ambiguousAlignment: false,
+        tiedStepCount: 0,
+        editDistance: 44,
+        referenceUnitCount: 48,
+        decodedUnitCount: 4,
+        substitutions: 0,
+        omissions: 44,
+        insertions: 0,
+        filteredNonAcousticCount: 0,
+        leadingInsertions: 0,
+        changedWords: [
+          {
+            sdkWordIndex: 0,
+            referenceUnits: [29, 36, 21, 36, 26, 31],
+            decodedUnits: [29, 36],
+            substitutions: 0,
+            omissions: 4,
+            insertions: 0,
+            firstMs: 0,
+            lastMs: 400,
+            minConfidence: 0.9,
+          },
+        ],
+        edits: [],
+      },
+    });
+
+    try {
+      setMockAyahRows([
+        ayahRow(76, 7, 'يُوفُونَ بِٱلنَّذْرِ وَيَخَافُونَ يَوْمًا كَانَ شَرُّهُۥ مُسْتَطِيرًا', 't7'),
+      ]);
+
+      await renderExperience(76, 7);
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'மைக் பதிவைத் தொடங்கு' }),
+      );
+      await act(async () => {
+        onCompleted?.({
+          takeId: 1,
+          reason: 'STOP',
+          finalText: 'ي uu ف u',
+          settledCount: 4,
+          durationMs: 2000,
+        });
+      });
+
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'பகுப்பாய்வு செய்' }),
+      );
+
+      expect(
+        await screen.findByText(
+          'பகுப்பாய்வு (76:7) · பகுதிப் பதிவு (4/48 அலகுகள் · முழு வசன மதிப்பீடு பொருந்தாது)',
+        ),
+      ).toBeOnTheScreen();
+      expect(screen.queryByText(/பிழை/)).toBeNull();
+    } finally {
+      tajweedMock.addTakeCompletedListener = origCompleted;
+      tajweedMock.analyzeWholeTake = origAnalyze;
+    }
+  });
+
+  test('preserves previous take mismatch markers when tapping another verse while stopped, and clears them on new recording', async () => {
+    const tajweedMock = jest.requireMock(
+      '../../../../modules/tajweed-engine/src',
+    ) as {
+      addRecognitionChunkListener: jest.Mock;
+      addTakeCompletedListener: jest.Mock;
+      inspectReferenceAyah: jest.Mock;
+    };
+    let onChunk: ((ev: unknown) => void) | null = null;
+    let onCompleted: ((ev: unknown) => void) | null = null;
+    const origChunk = tajweedMock.addRecognitionChunkListener;
+    const origCompleted = tajweedMock.addTakeCompletedListener;
+    const origInspect = tajweedMock.inspectReferenceAyah;
+
+    tajweedMock.addRecognitionChunkListener = jest.fn((cb: (ev: unknown) => void) => {
+      onChunk = cb;
+      return { remove: jest.fn() };
+    });
+    tajweedMock.addTakeCompletedListener = jest.fn((cb: (ev: unknown) => void) => {
+      onCompleted = cb;
+      return { remove: jest.fn() };
+    });
+    tajweedMock.inspectReferenceAyah = jest.fn().mockImplementation(
+      ({ ayah }: { surah: number; ayah: number }) =>
+        Promise.resolve({
+          surah: 88,
+          ayah,
+          words:
+            ayah === 1
+              ? [
+                  { index: 0, units: [2, 3] },
+                  { index: 1, units: [4, 5] },
+                ]
+              : [{ index: 0, units: [6, 7] }],
+        }),
+    );
+
+    try {
+      setMockAyahRows([
+        ayahRow(88, 1, 'كَلِمَة1 كَلِمَة2', 't1'),
+        ayahRow(88, 2, 'كَلِمَة3', 't2'),
+      ]);
+      await renderExperience(88, 1);
+
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'மைக் பதிவைத் தொடங்கு' }),
+      );
+      await act(async () => {
+        onChunk?.({
+          takeId: 1,
+          segmentIndex: 0,
+          index: 0,
+          speech: true,
+          settledCount: 1,
+          newlySettledTokens: [{ id: 9, lastMs: 120 }], // mismatch on ayah 1 word 0!
+          tentativeTokens: [],
+          text: 'x',
+        });
+      });
+      await act(async () => {
+        onCompleted?.({
+          takeId: 1,
+          reason: 'STOP',
+          finalText: 'x',
+          settledCount: 1,
+          durationMs: 1000,
+        });
+      });
+
+      // Tapping verse 2 while stopped MUST preserve verse 1's red mismatch marker.
+      await fireEvent.press(screen.getByTestId('recitation-ayah-row-2'));
+      expect(
+        screen.getByLabelText('பிழை குறிக்கப்பட்ட சொல் 1'),
+      ).toBeOnTheScreen();
+
+      // Starting a new recording clears the preserved marker.
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'மைக் பதிவைத் தொடங்கு' }),
+      );
+      expect(
+        screen.queryByLabelText('பிழை குறிக்கப்பட்ட சொல் 1'),
+      ).toBeNull();
+    } finally {
+      tajweedMock.addRecognitionChunkListener = origChunk;
+      tajweedMock.addTakeCompletedListener = origCompleted;
+      tajweedMock.inspectReferenceAyah = origInspect;
     }
   });
 });

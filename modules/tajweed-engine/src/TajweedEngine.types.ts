@@ -184,6 +184,7 @@ export interface TajweedTakeSnapshotReport {
 
 export interface TajweedRecognitionChunkEvent {
   takeId: number;
+  segmentIndex?: number;
   index: number;
   startMs: number;
   endMs: number;
@@ -473,6 +474,16 @@ export interface WholeTakeSaveResult {
   sourcePath: string;
 }
 
+export interface SurahSessionLogSaveResult {
+  saved: boolean;
+  fileName: string;
+  relativePath: string;
+  uri: string;
+  lineCount: number;
+  bytes: number;
+  sha256: string;
+}
+
 export interface WholeTakeClearResult extends WholeTakeLogSummary {
   cleared: boolean;
 }
@@ -485,6 +496,21 @@ export interface StartListeningOptions {
   context?: string;
   endOnSilenceMs?: number;
   sampleClipName?: string;
+  /** Uses an app-owned 16 kHz AudioRecord + ring buffer so sessions can rotate silently per ayah. */
+  useManagedMic?: boolean;
+}
+
+export interface RotateSessionOptions {
+  /** Offset in ms within the current segment after which buffered PCM should be replayed into the new session. */
+  cutAfterSessionMs: number;
+  expectedSegmentIndex?: number;
+}
+
+export interface RotateSessionResult {
+  rotated: boolean;
+  segmentIndex: number;
+  bufferedReplayMs: number;
+  reason?: string;
 }
 
 export interface StartListeningResult {

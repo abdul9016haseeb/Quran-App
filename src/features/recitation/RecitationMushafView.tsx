@@ -263,7 +263,7 @@ export function RecitationMushafView({
                     : liveMismatchWordIndex === wordIdx);
                 const isPastLiveMismatch =
                   !isDemoMode &&
-                  !isCurrent &&
+                  (!isCurrent || phase === 'idle') &&
                   (pastLiveMismatches?.includes(wordIdx) ?? false);
                 const isDemoRecited =
                   isDemoMode &&

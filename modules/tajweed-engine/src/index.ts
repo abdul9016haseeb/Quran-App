@@ -6,8 +6,11 @@ import type {
   AlignTakeSnapshotOptions,
   AnalyzeWholeTakeOptions,
   PrepareModelOptions,
+  RotateSessionOptions,
+  RotateSessionResult,
   StartListeningOptions,
   StartListeningResult,
+  SurahSessionLogSaveResult,
   TajweedAlignmentError,
   TajweedEngineErrorEvent,
   TajweedEngineStatus,
@@ -122,6 +125,12 @@ export async function saveWholeTakeResultsToDownloads(): Promise<WholeTakeSaveRe
   return assertAndroidModule().saveWholeTakeResultsToDownloadsAsync();
 }
 
+export async function saveSurahSessionLog(
+  lines: string[],
+): Promise<SurahSessionLogSaveResult> {
+  return assertAndroidModule().saveSurahSessionLogAsync({ lines });
+}
+
 export async function clearWholeTakeResults(): Promise<WholeTakeClearResult> {
   return assertAndroidModule().clearWholeTakeResultsAsync();
 }
@@ -173,6 +182,16 @@ export async function startListening(
   options?: StartListeningOptions,
 ): Promise<StartListeningResult> {
   return assertAndroidModule().startListeningAsync(options ?? null);
+}
+
+/**
+ * Seamlessly rotates the active managed-mic `TajweedSession` at an ayah boundary
+ * while replaying buffered PCM from `cutAfterSessionMs` with zero dropped audio.
+ */
+export async function rotateSession(
+  options: RotateSessionOptions,
+): Promise<RotateSessionResult> {
+  return assertAndroidModule().rotateSessionAsync(options);
 }
 
 export async function stopListening(): Promise<TajweedStopListeningResult> {

@@ -25,6 +25,8 @@ import {
   isTajweedEngineAvailable,
   parseTajweedAlignmentError,
   prepareModel,
+  rotateSession,
+  saveSurahSessionLog,
   saveWholeTakeResultsToDownloads,
   startListening,
   stopListening,
@@ -33,6 +35,7 @@ import {
   type TajweedTakeCompletedEvent,
   type WholeTakeAnalysisResult,
   type WholeTakeSaveResult,
+  type SurahSessionLogSaveResult,
 } from '../../../modules/tajweed-engine/src';
 import type { ReferenceWordUnits } from './recitationLogic';
 
@@ -65,6 +68,9 @@ export interface UseRecitationSessionResult {
   speechActive: boolean;
   settledCount: number;
   settledTokenIds: readonly number[];
+  /** `lastMs` per acoustic (non-blank, non-word-bar) settled token in the active segment. */
+  settledAcousticLastMs: readonly number[];
+  segmentIndex: number;
   tentativeCount: number;
   lastText: string;
   blankTokenId: number;
@@ -72,6 +78,7 @@ export interface UseRecitationSessionResult {
   elapsedSec: number;
   analysisResult: WholeTakeAnalysisResult | null;
   lastSaveResult: WholeTakeSaveResult | null;
+  lastSessionLogSaveResult: SurahSessionLogSaveResult | null;
   error: RecitationSessionError | null;
   refreshStatus: () => Promise<void>;
   loadReferenceWords: (
@@ -85,14 +92,20 @@ export interface UseRecitationSessionResult {
   ) => Promise<Record<number, ReferenceWordUnits[]>>;
   handlePrepareModel: () => Promise<void>;
   handleFetchReferencePack: () => Promise<void>;
-  handleStartMic: (endOnSilenceMs?: number) => Promise<boolean>;
+  handleStartMic: (
+    endOnSilenceMs?: number,
+    options?: { useManagedMic?: boolean },
+  ) => Promise<boolean>;
+  handleRotateSession: (cutAfterSessionMs: number) => Promise<boolean>;
   handleStopMic: () => Promise<void>;
   handleCancelMic: () => Promise<void>;
   handleAnalyzeTake: (
     surah: number,
     ayah: number,
   ) => Promise<WholeTakeAnalysisResult | null>;
-  handleSaveCopy: () => Promise<WholeTakeSaveResult | null>;
+  handleSaveCopy: (
+    sessionLogLines?: string[],
+  ) => Promise<WholeTakeSaveResult | null>;
   clearTakeState: () => void;
   clearError: () => void;
 }
@@ -102,6 +115,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
   const mountedRef = useRef(true);
   const activeTakeIdRef = useRef<number | null>(null);
   const lastClosedTakeIdRef = useRef<number | null>(null);
+  const segmentIndexRef = useRef<number>(0);
   const lastChunkIndexRef = useRef<number>(-1);
   const isListeningRef = useRef(false);
   const startingRef = useRef(false);
@@ -124,6 +138,8 @@ export function useRecitationSession(): UseRecitationSessionResult {
   const [speechActive, setSpeechActive] = useState(false);
   const [settledCount, setSettledCount] = useState(0);
   const [settledTokenIds, setSettledTokenIds] = useState<number[]>([]);
+  const [settledAcousticLastMs, setSettledAcousticLastMs] = useState<number[]>([]);
+  const [segmentIndex, setSegmentIndex] = useState(0);
   const [tentativeCount, setTentativeCount] = useState(0);
   const [lastText, setLastText] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -131,6 +147,8 @@ export function useRecitationSession(): UseRecitationSessionResult {
     useState<WholeTakeAnalysisResult | null>(null);
   const [lastSaveResult, setLastSaveResult] =
     useState<WholeTakeSaveResult | null>(null);
+  const [lastSessionLogSaveResult, setLastSessionLogSaveResult] =
+    useState<SurahSessionLogSaveResult | null>(null);
   const [error, setError] = useState<RecitationSessionError | null>(null);
 
   useEffect(() => {
@@ -213,6 +231,8 @@ export function useRecitationSession(): UseRecitationSessionResult {
           return;
         }
         activeTakeIdRef.current = chunk.takeId;
+        segmentIndexRef.current = chunk.segmentIndex ?? 0;
+        setSegmentIndex(chunk.segmentIndex ?? 0);
         lastChunkIndexRef.current = -1;
         setActiveTakeId(chunk.takeId);
         // Never silently stream chunks while showing the mic as stopped.
@@ -220,6 +240,18 @@ export function useRecitationSession(): UseRecitationSessionResult {
           isListeningRef.current = true;
           setIsListening(true);
         }
+      }
+      const chunkSeg = chunk.segmentIndex ?? 0;
+      if (chunkSeg < segmentIndexRef.current) {
+        return;
+      }
+      const rotatedForward = chunkSeg > segmentIndexRef.current;
+      if (rotatedForward) {
+        segmentIndexRef.current = chunkSeg;
+        setSegmentIndex(chunkSeg);
+        lastChunkIndexRef.current = -1;
+        setSettledTokenIds([]);
+        setSettledAcousticLastMs([]);
       }
       setSpeechActive(chunk.speech);
       setSettledCount(chunk.settledCount);
@@ -230,7 +262,13 @@ export function useRecitationSession(): UseRecitationSessionResult {
       ) {
         lastChunkIndexRef.current = chunk.index;
         const added = chunk.newlySettledTokens.map((tok) => tok.id);
-        setSettledTokenIds((prev) => prev.concat(added));
+        const addedLastMs = chunk.newlySettledTokens
+          .filter((tok) => tok.id !== 0 && tok.id !== 1)
+          .map((tok) => tok.lastMs ?? 0);
+        setSettledTokenIds((prev) => (rotatedForward ? added : prev.concat(added)));
+        setSettledAcousticLastMs((prev) =>
+          rotatedForward ? addedLastMs : prev.concat(addedLastMs),
+        );
       } else if (chunk.index > lastChunkIndexRef.current) {
         lastChunkIndexRef.current = chunk.index;
       }
@@ -332,7 +370,10 @@ export function useRecitationSession(): UseRecitationSessionResult {
   }, [available, fetchingReference]);
 
   const handleStartMic = useCallback(
-    async (endOnSilenceMs?: number): Promise<boolean> => {
+    async (
+      endOnSilenceMs?: number,
+      options?: { useManagedMic?: boolean },
+    ): Promise<boolean> => {
       if (
         !available ||
         fetchingReference ||
@@ -350,14 +391,22 @@ export function useRecitationSession(): UseRecitationSessionResult {
       setSpeechActive(false);
       setSettledCount(0);
       setSettledTokenIds([]);
+      setSettledAcousticLastMs([]);
+      segmentIndexRef.current = 0;
+      setSegmentIndex(0);
       setTentativeCount(0);
       setLastText('');
       setElapsedSec(0);
       lastChunkIndexRef.current = -1;
       try {
-        const res = await startListening(
-          endOnSilenceMs != null ? { endOnSilenceMs } : undefined,
-        );
+        const startOpts =
+          endOnSilenceMs != null || options?.useManagedMic
+            ? {
+                ...(endOnSilenceMs != null ? { endOnSilenceMs } : {}),
+                ...(options?.useManagedMic ? { useManagedMic: true } : {}),
+              }
+            : undefined;
+        const res = await startListening(startOpts);
         if (!mountedRef.current) return false;
         if (lastClosedTakeIdRef.current === res.takeId) {
           lastClosedTakeIdRef.current = null;
@@ -384,6 +433,32 @@ export function useRecitationSession(): UseRecitationSessionResult {
       }
     },
     [available, fetchingReference, referenceFetchInProgress, refreshStatus],
+  );
+
+  const handleRotateSession = useCallback(
+    async (cutAfterSessionMs: number): Promise<boolean> => {
+      if (!available || !isListeningRef.current) return false;
+      try {
+        const res = await rotateSession({
+          cutAfterSessionMs: Math.max(0, Math.round(cutAfterSessionMs)),
+          expectedSegmentIndex: segmentIndexRef.current,
+        });
+        if (!mountedRef.current || !res.rotated) return false;
+        segmentIndexRef.current = res.segmentIndex;
+        setSegmentIndex(res.segmentIndex);
+        lastChunkIndexRef.current = -1;
+        setSettledCount(0);
+        setSettledTokenIds([]);
+        setSettledAcousticLastMs([]);
+        setTentativeCount(0);
+        setLastText('');
+        return true;
+      } catch {
+        // Silent best-effort rotation; never disturb the active take.
+        return false;
+      }
+    },
+    [available],
   );
 
   const handleStopMic = useCallback(async () => {
@@ -534,30 +609,56 @@ export function useRecitationSession(): UseRecitationSessionResult {
     [available, lastCompletedTake, referenceDownloaded],
   );
 
-  const handleSaveCopy = useCallback(async (): Promise<WholeTakeSaveResult | null> => {
-    if (!available || savingCopy) return null;
-    setSavingCopy(true);
-    setError(null);
-    try {
-      const saved = await saveWholeTakeResultsToDownloads();
-      if (!mountedRef.current) return null;
-      setLastSaveResult(saved);
-      return saved;
-    } catch (err: unknown) {
-      if (!mountedRef.current) return null;
-      setError(parseTajweedAlignmentError(err));
-      return null;
-    } finally {
-      if (mountedRef.current) {
-        setSavingCopy(false);
+  const handleSaveCopy = useCallback(
+    async (sessionLogLines?: string[]): Promise<WholeTakeSaveResult | null> => {
+      if (!available || savingCopy) return null;
+      setSavingCopy(true);
+      setError(null);
+      try {
+        let saved: WholeTakeSaveResult | null = null;
+        if (sessionLogLines && sessionLogLines.length > 0) {
+          try {
+            const logSaved = await saveSurahSessionLog(sessionLogLines);
+            if (mountedRef.current) {
+              setLastSessionLogSaveResult(logSaved);
+            }
+          } catch {
+            // Keep whole-take export independent if session log write fails.
+          }
+        }
+        try {
+          saved = await saveWholeTakeResultsToDownloads();
+          if (mountedRef.current) {
+            setLastSaveResult(saved);
+          }
+        } catch (err: unknown) {
+          // If only the per-ayah session log succeeded, don't surface export_empty as an error.
+          const parsed = parseTajweedAlignmentError(err);
+          if (!(sessionLogLines && sessionLogLines.length > 0 && parsed.code === 'export_empty')) {
+            throw err;
+          }
+        }
+        return saved;
+      } catch (err: unknown) {
+        if (!mountedRef.current) return null;
+        setError(parseTajweedAlignmentError(err));
+        return null;
+      } finally {
+        if (mountedRef.current) {
+          setSavingCopy(false);
+        }
       }
-    }
-  }, [available, savingCopy]);
+    },
+    [available, savingCopy],
+  );
 
   const clearTakeState = useCallback(() => {
     setSpeechActive(false);
     setSettledCount(0);
     setSettledTokenIds([]);
+    setSettledAcousticLastMs([]);
+    segmentIndexRef.current = 0;
+    setSegmentIndex(0);
     setTentativeCount(0);
     setLastText('');
     setElapsedSec(0);
@@ -588,6 +689,8 @@ export function useRecitationSession(): UseRecitationSessionResult {
     speechActive,
     settledCount,
     settledTokenIds,
+    settledAcousticLastMs,
+    segmentIndex,
     tentativeCount,
     lastText,
     blankTokenId: engineStatus?.tokens?.blank ?? 0,
@@ -595,6 +698,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
     elapsedSec,
     analysisResult,
     lastSaveResult,
+    lastSessionLogSaveResult,
     error,
     refreshStatus,
     loadReferenceWords,
@@ -602,6 +706,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
     handlePrepareModel,
     handleFetchReferencePack,
     handleStartMic,
+    handleRotateSession,
     handleStopMic,
     handleCancelMic,
     handleAnalyzeTake,

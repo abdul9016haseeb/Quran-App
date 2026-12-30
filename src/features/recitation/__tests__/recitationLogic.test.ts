@@ -802,4 +802,71 @@ describe('recitationLogic', () => {
     expect(res.activeOffset).toBe(0);
     expect(res.skippedAyahNumbers).toEqual([]);
   });
+
+  test('skips wasl tanween nasal (izhar ن / ikhfa ں / iqlab م) after -ًا ayah endings so إِنَّا matches cleanly (Surah 76:1 -> 76:2 -> 76:3)', () => {
+    const ayah1 = {
+      ayahNumber: 1,
+      mushafWordCount: 2,
+      referenceWords: [
+        { index: 0, units: [14, 31, 29, 2, 31] }, // شَيْـًٔا
+        { index: 1, units: [25, 31, 10, 23, 36, 11, 34] }, // مَّذْكُورًا (waqf ends in aa=34)
+      ],
+    };
+    const ayah2 = {
+      ayahNumber: 2,
+      mushafWordCount: 2,
+      referenceWords: [
+        { index: 0, units: [2, 32, 26, 34] }, // إِنَّا
+        { index: 1, units: [3, 31, 15, 35, 11, 34] }, // بَصِيرًا (waqf ends in aa=34)
+      ],
+    };
+    const ayah3 = {
+      ayahNumber: 3,
+      mushafWordCount: 2,
+      referenceWords: [
+        { index: 0, units: [2, 32, 26, 34] }, // إِنَّا
+        { index: 1, units: [27, 31, 9, 31, 29, 26, 34] }, // هَدَيْنَٰهُ (abbreviated)
+      ],
+    };
+
+    // Exact Row 105 / 107 pattern: imam connects `-ًا` straight into `إِنَّا` -> `aa ن ء i ن aa`!
+    const waslStream = [
+      14, 31, 29, 2, 31, 25, 31, 10, 23, 36, 11, 34, // 76:1
+      26, // *izhar halqi* tanween `ن`
+      2, 32, 26, 34, 3, 31, 15, 35, 11, 34, // 76:2
+      26, // *izhar halqi* tanween `ن`
+      2, 32, 26, 34, 27, 31, 9, 31, 29, 26, 34, // 76:3
+    ];
+    const res = matchContinuousAyahStream([ayah1, ayah2, ayah3], waslStream);
+    expect(res.completedAyahNumbers).toEqual([1, 2, 3]);
+    expect(res.completedWithMismatchAyahNumbers).toEqual([]);
+    expect(res.skippedAyahNumbers).toEqual([]);
+    expect(res.mismatchedWordsByAyah).toEqual({});
+    expect(res.allLoadedComplete).toBe(true);
+
+    // Safety guard: MUST NOT skip `ن` if the next ayah genuinely starts with `ن`!
+    const nextStartsWithNun = {
+      ayahNumber: 2,
+      mushafWordCount: 1,
+      referenceWords: [{ index: 0, units: [26, 31, 14, 31, 11, 34] }],
+    };
+    const nunSafe = matchContinuousAyahStream(
+      [ayah1, nextStartsWithNun],
+      [14, 31, 29, 2, 31, 25, 31, 10, 23, 36, 11, 34, 26, 31, 14, 31, 11, 34],
+    );
+    expect(nunSafe.completedAyahNumbers).toEqual([1, 2]);
+    expect(nunSafe.mismatchedWordsByAyah).toEqual({});
+
+    // Across a silent session rotation after `-ًا`, leading `ن` (26) before `إِنَّآ` is skipped cleanly.
+    const rotated = matchContinuousAyahStream(
+      [ayah2],
+      [26, 2, 32, 26, 34, 3, 31, 15, 35, 11, 34],
+      0,
+      1,
+      { prevAyahEndsWithTanweenIwad: true },
+    );
+    expect(rotated.completedAyahNumbers).toEqual([2]);
+    expect(rotated.mismatchedWordsByAyah).toEqual({});
+    expect(rotated.allLoadedComplete).toBe(true);
+  });
 });

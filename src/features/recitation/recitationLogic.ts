@@ -265,6 +265,9 @@ export interface LiveTokenMatchResult {
  */
 const HAMZA_TOKEN_ID = 2;
 const SHORT_VOWEL_IDS: ReadonlySet<number> = new Set([31, 32, 33]);
+const LONG_ALIF_ID = 34;
+/** Nasal consonants produced when a `-ًا` (*madd al-'iwad*) ayah connects in *wasl* (`م` iqlab, `ن` izhar, `ں` ikhfa'). */
+const TANWEEN_NASAL_IDS: ReadonlySet<number> = new Set([25, 26, 30]);
 
 /**
  * Bounded resynchronization parameters:
@@ -374,6 +377,12 @@ export interface LiveMatchOptions {
    * Never relaxes intra-ayah *hamzat al-qat'*.
    */
   allowOptionalOpeningHamza?: boolean;
+  /**
+   * When the immediately preceding completed ayah ended in `-ًا` (*madd al-'iwad*, `aa=34`)
+   * in a rotated session, skips a single connecting *wasl tanwīn* nasal (`ن=26`, `ں=30`,
+   * `م=25`) if the following token starts this ayah.
+   */
+  allowLeadingWaslTanween?: boolean;
 }
 
 /**
@@ -465,12 +474,35 @@ export function matchLiveTokensToReference(
     }
   };
 
+  // Leading *wasl tanwīn* nasal carried over from a previous `-ًا` (*madd al-'iwad*) ayah
+  // right across a silent session rotation (e.g., 76:3 `كَفُورًا` + 76:4 `إِنَّآ` -> `ن ء i ن aa`).
+  let leadingWaslSkipped = 0;
+  if (
+    options?.allowLeadingWaslTanween &&
+    acousticDecoded.length >= 2 &&
+    totalRefUnits >= 1
+  ) {
+    const dec0 = acousticDecoded[0];
+    const dec1 = acousticDecoded[1];
+    const dec2 = acousticDecoded[2];
+    const refOpening = [flatRef[0]?.unitId ?? -1, flatRef[1]?.unitId ?? -1];
+    if (
+      dec0 != null &&
+      TANWEEN_NASAL_IDS.has(dec0) &&
+      !matchesAyahStartToken(refOpening, dec0, dec1) &&
+      matchesAyahStartToken(refOpening, dec1, dec2)
+    ) {
+      decCursor = 1;
+      leadingWaslSkipped = 1;
+    }
+  }
+
   // Ayah-start *hamzat al-wasl* onset tolerance (soft vowel vs crisp glottal stop).
   if (options?.allowOptionalOpeningHamza && totalRefUnits >= 2) {
     const ref0 = flatRef[0]?.unitId;
     const ref1 = flatRef[1]?.unitId;
-    const dec0 = acousticDecoded[0];
-    const dec1 = acousticDecoded[1];
+    const dec0 = acousticDecoded[decCursor];
+    const dec1 = acousticDecoded[decCursor + 1];
     if (
       ref0 === HAMZA_TOKEN_ID &&
       ref1 != null &&
@@ -487,9 +519,10 @@ export function matchLiveTokensToReference(
       dec1 === ref0
     ) {
       // Crisp ibtida' onset: speaker pronounced a glottal stop before the opening vowel.
-      decCursor = 1;
+      decCursor += 1;
     }
   }
+  void leadingWaslSkipped;
 
   while (refCursor < totalRefUnits && decCursor < acousticDecoded.length) {
     const refEntry = flatRef[refCursor];
@@ -657,6 +690,10 @@ export interface ContinuousStreamMatchResult {
   activeMatch: LiveTokenMatchResult;
   /** True when every loaded ayah in `ayahRefs` matched completely. */
   allLoadedComplete: boolean;
+  /** Acoustic decoded-unit index right after the most recently completed ayah (used for seamless session rotation). */
+  lastCompletedEndAcousticIndex: number | null;
+  /** True when the most recently completed ayah ended in `aa` (34, *madd al-'iwad* `-ًا`). */
+  lastCompletedEndedWithTanweenIwad: boolean;
 }
 
 const MAX_AYAH_LOOKAHEAD = 3;
@@ -1019,6 +1056,7 @@ export function matchContinuousAyahStream(
   decodedTokenIds: readonly number[],
   blankTokenId = 0,
   wordBarTokenId = 1,
+  options?: { prevAyahEndsWithTanweenIwad?: boolean },
 ): ContinuousStreamMatchResult {
   const acousticDecoded: number[] = [];
   for (const tokenId of decodedTokenIds) {
@@ -1042,10 +1080,14 @@ export function matchContinuousAyahStream(
         wordBarTokenId,
       ),
       allLoadedComplete: false,
+      lastCompletedEndAcousticIndex: null,
+      lastCompletedEndedWithTanweenIwad: false,
     };
   }
 
   let cursor = 0;
+  let lastCompletedEndAcousticIndex: number | null = null;
+  let lastCompletedEndedWithTanweenIwad = false;
   const completedAyahNumbers: number[] = [];
   const completedWithMismatchAyahNumbers: number[] = [];
   const skippedAyahNumbers: number[] = [];
@@ -1059,13 +1101,17 @@ export function matchContinuousAyahStream(
     if (!entry) break;
 
     const remaining = acousticDecoded.slice(cursor);
+    const matchOptions: LiveMatchOptions =
+      offset === 0 && options?.prevAyahEndsWithTanweenIwad
+        ? { allowOptionalOpeningHamza: true, allowLeadingWaslTanween: true }
+        : hamzaOptions;
     const match = matchLiveTokensToReference(
       entry.referenceWords,
       remaining,
       entry.mushafWordCount,
       blankTokenId,
       wordBarTokenId,
-      hamzaOptions,
+      matchOptions,
     );
 
     if (match.mismatchedWordIndices.length > 0) {
@@ -1089,14 +1135,16 @@ export function matchContinuousAyahStream(
         completedWithMismatchAyahNumbers.push(entry.ayahNumber);
       }
       cursor += match.decodedUnitsConsumed;
+      const prevLastUnit = getBoundaryUnit(
+        entry.referenceWords,
+        'last',
+        blankTokenId,
+        wordBarTokenId,
+      );
+      lastCompletedEndAcousticIndex = cursor;
+      lastCompletedEndedWithTanweenIwad = prevLastUnit === LONG_ALIF_ID;
       if (hasNext) {
         const nextEntry = ayahRefs[offset + 1];
-        const prevLastUnit = getBoundaryUnit(
-          entry.referenceWords,
-          'last',
-          blankTokenId,
-          wordBarTokenId,
-        );
         const nextOpening = nextEntry
           ? getOpeningUnits(
               nextEntry.referenceWords,
@@ -1114,9 +1162,17 @@ export function matchContinuousAyahStream(
         );
         const isWaqfEcho = prevLastUnit != null && curTok === prevLastUnit;
         const isWaslVowel = curTok != null && SHORT_VOWEL_IDS.has(curTok);
+        // *Wasl* *tanwīn fathah* (`-ًا`): in *waqf* the reference ends in `aa` (34),
+        // but when connecting without pause, Tajweed emits `ن` (26, izhar), `ں` (30,
+        // ikhfa'), or `م` (25, iqlab) right before the next ayah's opening token
+        // (e.g., 76:1 `مَّذْكُورًا` + 76:2 `إِنَّا` -> `ر aa ن ء i ن aa`).
+        const isWaslTanween =
+          prevLastUnit === LONG_ALIF_ID &&
+          curTok != null &&
+          TANWEEN_NASAL_IDS.has(curTok);
         if (
           !curStartsNext &&
-          (isWaqfEcho || isWaslVowel) &&
+          (isWaqfEcho || isWaslVowel || isWaslTanween) &&
           (nextTok == null ||
             matchesAyahStartToken(nextOpening, nextTok, afterNextTok))
         ) {
@@ -1135,6 +1191,8 @@ export function matchContinuousAyahStream(
         mismatchSeveritiesByAyah,
         activeMatch: match,
         allLoadedComplete: true,
+        lastCompletedEndAcousticIndex,
+        lastCompletedEndedWithTanweenIwad,
       };
     }
 
@@ -1264,6 +1322,8 @@ export function matchContinuousAyahStream(
       mismatchSeveritiesByAyah,
       activeMatch: match,
       allLoadedComplete: false,
+      lastCompletedEndAcousticIndex,
+      lastCompletedEndedWithTanweenIwad,
     };
   }
 
@@ -1284,6 +1344,8 @@ export function matchContinuousAyahStream(
       wordBarTokenId,
     ),
     allLoadedComplete: completedAyahNumbers.length === ayahRefs.length,
+    lastCompletedEndAcousticIndex,
+    lastCompletedEndedWithTanweenIwad,
   };
 }
 
