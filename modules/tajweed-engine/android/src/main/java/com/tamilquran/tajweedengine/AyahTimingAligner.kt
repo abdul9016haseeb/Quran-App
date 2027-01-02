@@ -416,14 +416,50 @@ object AyahTimingAligner {
     prevScores[0] = timingLogProbs[stateTokens[0]].toDouble()
     prevScores[1] = timingLogProbs[stateTokens[1]].toDouble()
 
+    val stateTokenCount = stateTokens.size
     for (t in 1 until frameCount) {
       val matrixRowOffset = t * classCount
       val bpRowOffset = t * stateCount
-      for (s in 0 until stateCount) {
+
+      // State 0 (leading/inter-word blank): only stay transition is possible.
+      val emit0 = timingLogProbs[matrixRowOffset + stateTokens[0]].toDouble()
+      val stay0 = prevScores[0]
+      currScores[0] = if (emit0 == Double.NEGATIVE_INFINITY || stay0 == Double.NEGATIVE_INFINITY) {
+        Double.NEGATIVE_INFINITY
+      } else {
+        stay0 + emit0
+      }
+
+      // State 1 (first acoustic unit): stay or move from state 0.
+      val emit1 = timingLogProbs[matrixRowOffset + stateTokens[1]].toDouble()
+      if (emit1 == Double.NEGATIVE_INFINITY) {
+        currScores[1] = Double.NEGATIVE_INFINITY
+      } else {
+        var best1 = prevScores[1]
+        var trans1 = TRANSITION_STAY
+        val move1 = prevScores[0]
+        if (move1 > best1) {
+          best1 = move1
+          trans1 = TRANSITION_MOVE
+        }
+        if (best1 == Double.NEGATIVE_INFINITY) {
+          currScores[1] = Double.NEGATIVE_INFINITY
+        } else {
+          currScores[1] = best1 + emit1
+          backpointers[bpRowOffset + 1] = trans1
+        }
+      }
+
+      var previousToken = stateTokens[1]
+      var s = 2
+      while (s < stateTokenCount) {
         val stateToken = stateTokens[s]
+        val canJump = previousToken == BLANK_TOKEN_ID && stateToken != BLANK_TOKEN_ID
+        previousToken = stateToken
         val emit = timingLogProbs[matrixRowOffset + stateToken].toDouble()
         if (emit == Double.NEGATIVE_INFINITY) {
           currScores[s] = Double.NEGATIVE_INFINITY
+          s++
           continue
         }
 
@@ -432,16 +468,14 @@ object AyahTimingAligner {
         var bestTransition = TRANSITION_STAY
 
         // Priority 2: Move (p = s - 1)
-        if (s >= 1) {
-          val moveScore = prevScores[s - 1]
-          if (moveScore > bestPrev) {
-            bestPrev = moveScore
-            bestTransition = TRANSITION_MOVE
-          }
+        val moveScore = prevScores[s - 1]
+        if (moveScore > bestPrev) {
+          bestPrev = moveScore
+          bestTransition = TRANSITION_MOVE
         }
 
         // Priority 3: Jump over intermediate blank to the unit after it (p = s - 2)
-        if (s >= 2 && stateTokens[s - 1] == BLANK_TOKEN_ID && stateToken != BLANK_TOKEN_ID) {
+        if (canJump) {
           val jumpScore = prevScores[s - 2]
           if (jumpScore > bestPrev) {
             bestPrev = jumpScore
@@ -455,6 +489,7 @@ object AyahTimingAligner {
           currScores[s] = bestPrev + emit
           backpointers[bpRowOffset + s] = bestTransition
         }
+        s++
       }
 
       val swap = prevScores
