@@ -51,89 +51,52 @@ function writeSurahMemoryCache(surahId: number, ayahs: Ayah[]): void {
   }
 }
 
-interface UseSurahAyahsOptions {
-  /**
-   * When true and the Surah is not yet in the LRU memory cache, defer the
-   * synchronous SQLite read until the navigation push animation completes so
-   * stack transitions stay smooth on low-end Android devices.
-   */
-  deferIfUncached?: boolean;
-}
-
-function loadSurahAyahsFromDb(
-  db: ReturnType<typeof useSQLiteContext>,
-  surahId: number,
-): Ayah[] {
-  const cached = readSurahMemoryCache(surahId);
-  if (cached && cached.length > 0) {
-    return cached;
-  }
-
-  try {
-    const rows = db.getAllSync<AyahRow>(
-      'SELECT id, surah_id, ayah_number, arabic_uthmani, tamil_translation, footnotes, juz, page FROM ayahs WHERE surah_id = ? ORDER BY ayah_number ASC;',
-      [surahId]
-    );
-    if (rows && rows.length > 0) {
-      const mapped = rows.map((row) => ({
-        id: row.id,
-        surahId: row.surah_id,
-        ayahNumber: row.ayah_number,
-        arabic: row.arabic_uthmani,
-        tamil: row.tamil_translation,
-        footnotes: row.footnotes ?? undefined,
-        juz: row.juz,
-        page: row.page,
-        isPlaceholder: false,
-      }));
-      writeSurahMemoryCache(surahId, mapped);
-      return mapped;
-    }
-  } catch {
-    // Fallback below
-  }
-
-  const fallbackSurah = findCanonicalSurah(surahId);
-  return fallbackSurah ? getPlaceholderAyahs(fallbackSurah) : [];
-}
-
 /**
  * Hook to retrieve all Ayahs for a given Surah from the offline SQLite database.
  * Returns authentic Tanzil Uthmani text and Shaykh Omar Sharif's Tamil translation.
  */
-export function useSurahAyahs(
-  surahId: number,
-  options?: UseSurahAyahsOptions,
-): {
+export function useSurahAyahs(surahId: number): {
   ayahs: Ayah[];
   loading: boolean;
   error: Error | null;
 } {
   const db = useSQLiteContext();
-  const deferIfUncached = options?.deferIfUncached === true;
-
-  const cachedAyahs = useMemo(
-    () => readSurahMemoryCache(surahId),
-    [surahId],
-  );
-  const shouldDefer =
-    deferIfUncached && !(cachedAyahs && cachedAyahs.length > 0);
 
   const ayahs = useMemo(() => {
-    if (cachedAyahs && cachedAyahs.length > 0) {
-      return cachedAyahs;
+    const cached = readSurahMemoryCache(surahId);
+    if (cached && cached.length > 0) {
+      return cached;
     }
-    if (shouldDefer) {
-      return null;
+
+    try {
+      const rows = db.getAllSync<AyahRow>(
+        'SELECT id, surah_id, ayah_number, arabic_uthmani, tamil_translation, footnotes, juz, page FROM ayahs WHERE surah_id = ? ORDER BY ayah_number ASC;',
+        [surahId]
+      );
+      if (rows && rows.length > 0) {
+        const mapped = rows.map((row) => ({
+          id: row.id,
+          surahId: row.surah_id,
+          ayahNumber: row.ayah_number,
+          arabic: row.arabic_uthmani,
+          tamil: row.tamil_translation,
+          footnotes: row.footnotes ?? undefined,
+          juz: row.juz,
+          page: row.page,
+          isPlaceholder: false,
+        }));
+        writeSurahMemoryCache(surahId, mapped);
+        return mapped;
+      }
+    } catch {
+      // Fallback below
     }
-    return loadSurahAyahsFromDb(db, surahId);
-  }, [cachedAyahs, db, shouldDefer, surahId]);
 
-  if (ayahs != null) {
-    return { ayahs, loading: false, error: null };
-  }
+    const fallbackSurah = findCanonicalSurah(surahId);
+    return fallbackSurah ? getPlaceholderAyahs(fallbackSurah) : [];
+  }, [db, surahId]);
 
-  return { ayahs: [], loading: true, error: null };
+  return { ayahs, loading: false, error: null };
 }
 
 const ARABIC_STRIP_MARKS_RE =

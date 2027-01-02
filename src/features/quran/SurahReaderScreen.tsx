@@ -33,6 +33,7 @@ import {
   MOCK_SURAHS,
 } from '../../data/mock/surahs';
 import { useSurahAyahs } from '../../data/quranRepository';
+import { isReciterAudioAvailable } from '../audio/audioSource';
 import { AudioDock } from '../audio/components/AudioDock';
 import { useAyahAudio } from '../audio/useAyahAudio';
 import { AyahCard } from './components/AyahCard';
@@ -49,7 +50,18 @@ const READING_MODES: readonly SegmentOption<ReadingMode>[] = [
 const PREPEND_INITIAL_BUFFER = 6;
 const PREPEND_BATCH_SIZE = 15;
 const PREPEND_THRESHOLD_PX = 600;
-const EMPTY_AYAHS: readonly Ayah[] = [];
+
+interface AudioSnapshot {
+  activeAyah: number | null;
+  isPlaying: boolean;
+  isBuffering: boolean;
+}
+
+const INITIAL_AUDIO_SNAPSHOT: AudioSnapshot = {
+  activeAyah: null,
+  isPlaying: false,
+  isBuffering: false,
+};
 
 export function SurahReaderScreen() {
   const theme = useAppTheme();
@@ -76,49 +88,13 @@ export function SurahReaderScreen() {
     requestedAyah > 0
       ? requestedAyah
       : null;
-  const [transitionDoneFor, setTransitionDoneFor] = useState<number | null>(
-    null,
-  );
-  const transitionDone =
-    targetAyah != null || transitionDoneFor === surah.id;
 
-  useEffect(() => {
-    if (targetAyah != null || transitionDoneFor === surah.id) {
-      return undefined;
-    }
-    let finished = false;
-    const markDone = () => {
-      if (finished) return;
-      finished = true;
-      setTransitionDoneFor(surah.id);
-    };
-    const unsubscribe = navigation.addListener('transitionEnd', (e) => {
-      if (!e.data.closing) {
-        markDone();
-      }
-    });
-    const fallbackTimer = setTimeout(markDone, 320);
-    return () => {
-      finished = true;
-      unsubscribe();
-      clearTimeout(fallbackTimer);
-    };
-  }, [navigation, surah.id, targetAyah, transitionDoneFor]);
-
-  const { ayahs: dbAyahs, loading: loadingAyahs } = useSurahAyahs(surah.id, {
-    deferIfUncached: !transitionDone,
-  });
+  const { ayahs: dbAyahs } = useSurahAyahs(surah.id);
   const ayahs = useMemo(
-    () =>
-      dbAyahs.length > 0
-        ? dbAyahs
-        : loadingAyahs
-          ? EMPTY_AYAHS
-          : getPlaceholderAyahs(surah),
-    [dbAyahs, loadingAyahs, surah],
+    () => (dbAyahs.length > 0 ? dbAyahs : getPlaceholderAyahs(surah)),
+    [dbAyahs, surah],
   );
-  const isPlaceholder =
-    !loadingAyahs && (ayahs.length === 0 || ayahs[0]?.isPlaceholder);
+  const isPlaceholder = ayahs.length === 0 || ayahs[0]?.isPlaceholder;
   const reciter =
     MOCK_RECITERS.find((item) => item.id === reciterId) ?? MOCK_RECITERS[0]!;
 
@@ -136,14 +112,46 @@ export function SurahReaderScreen() {
     () => ayahs.map((item) => item.ayahNumber),
     [ayahs],
   );
-  const audio = useAyahAudio({ surahId: surah.id, reciterId, ayahNumbers });
-  const activeAyah = audio.activeAyah;
-  const {
-    toggle: toggleAyahAudio,
-    isPlaying: isAyahPlaying,
-    isBuffering: isAyahBuffering,
-    audioAvailable: isAyahAudioAvailable,
-  } = audio;
+  const [audioSession, setAudioSession] = useState<{
+    initialAyah: number;
+    seq: number;
+  } | null>(null);
+  const [audioSnapshot, setAudioSnapshot] = useState<AudioSnapshot>(
+    INITIAL_AUDIO_SNAPSHOT,
+  );
+  const audioToggleRef = useRef<((ayahNumber: number) => void) | null>(null);
+  const isAyahAudioAvailable = isReciterAudioAvailable(reciterId);
+
+  const activeAyah = audioSession ? audioSnapshot.activeAyah : null;
+  const isAyahPlaying = audioSession ? audioSnapshot.isPlaying : false;
+  const isAyahBuffering = audioSession ? audioSnapshot.isBuffering : false;
+
+  const toggleAyahAudio = useCallback((ayahNumber: number) => {
+    if (audioToggleRef.current) {
+      audioToggleRef.current(ayahNumber);
+      return;
+    }
+    setAudioSession((prev) => ({
+      initialAyah: ayahNumber,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+  }, []);
+
+  const handleAudioSnapshot = useCallback((next: AudioSnapshot) => {
+    setAudioSnapshot((prev) =>
+      prev.activeAyah === next.activeAyah &&
+      prev.isPlaying === next.isPlaying &&
+      prev.isBuffering === next.isBuffering
+        ? prev
+        : next,
+    );
+  }, []);
+
+  const handleAudioClosed = useCallback(() => {
+    audioToggleRef.current = null;
+    setAudioSession(null);
+    setAudioSnapshot(INITIAL_AUDIO_SNAPSHOT);
+  }, []);
 
   const targetIndex = useMemo(() => {
     if (targetAyah == null) {
@@ -261,12 +269,6 @@ export function SurahReaderScreen() {
     // When sliced directly to targetAyah, it is already at index 0 on frame 1.
     targetAyah: effectiveWindowStart > 0 ? null : targetAyah,
   });
-
-  const handleAudioDockToggle = useCallback(() => {
-    if (activeAyah != null) {
-      toggleAyahAudio(activeAyah);
-    }
-  }, [activeAyah, toggleAyahAudio]);
 
   const handleReciteAyah = useCallback(
     (ayahNumber: number) => {
@@ -575,26 +577,113 @@ export function SurahReaderScreen() {
         bottomInset={insets.bottom}
       />
 
-      {activeAyah != null ? (
-        <AudioDock
-          player={audio.player}
+      {audioSession ? (
+        <SurahAudioController
+          surahId={surah.id}
+          surahName={surah.nameTamil}
+          reciterId={reciterId}
           reciterName={reciter.name}
-          activeLabel={`${surah.nameTamil} · வசனம் ${activeAyah}`}
-          isPlaying={audio.isPlaying}
-          isBuffering={audio.isBuffering}
-          error={audio.error}
+          ayahNumbers={ayahNumbers}
+          initialAyah={audioSession.initialAyah}
+          initialSeq={audioSession.seq}
           bottomInset={insets.bottom}
-          getRepeatOne={audio.getRepeatOne}
-          subscribeRepeatOne={audio.subscribeRepeatOne}
-          onToggleRepeatOne={audio.toggleRepeatOne}
-          onTogglePlay={handleAudioDockToggle}
-          onNext={audio.next}
-          onPrevious={audio.previous}
+          toggleRef={audioToggleRef}
+          onSnapshot={handleAudioSnapshot}
           onOpenReciters={handleOpenReciters}
-          onClose={audio.close}
+          onClosed={handleAudioClosed}
         />
       ) : null}
     </Screen>
+  );
+}
+
+/**
+ * Lazily mounts `useAyahAudio` only after the user presses Play so opening a
+ * Surah never creates a native ExoPlayer instance during the push transition.
+ */
+function SurahAudioController({
+  surahId,
+  surahName,
+  reciterId,
+  reciterName,
+  ayahNumbers,
+  initialAyah,
+  initialSeq,
+  bottomInset,
+  toggleRef,
+  onSnapshot,
+  onOpenReciters,
+  onClosed,
+}: {
+  surahId: number;
+  surahName: string;
+  reciterId: string;
+  reciterName: string;
+  ayahNumbers: readonly number[];
+  initialAyah: number;
+  initialSeq: number;
+  bottomInset: number;
+  toggleRef: React.MutableRefObject<((ayahNumber: number) => void) | null>;
+  onSnapshot: (snapshot: AudioSnapshot) => void;
+  onOpenReciters: () => void;
+  onClosed: () => void;
+}) {
+  const audio = useAyahAudio({ surahId, reciterId, ayahNumbers });
+  const { toggle, activeAyah, isPlaying, isBuffering, close } = audio;
+  const lastSeqRef = useRef(0);
+
+  useEffect(() => {
+    toggleRef.current = toggle;
+    return () => {
+      if (toggleRef.current === toggle) {
+        toggleRef.current = null;
+      }
+    };
+  }, [toggle, toggleRef]);
+
+  useEffect(() => {
+    if (lastSeqRef.current === initialSeq) return;
+    lastSeqRef.current = initialSeq;
+    toggle(initialAyah);
+  }, [initialAyah, initialSeq, toggle]);
+
+  useEffect(() => {
+    onSnapshot({ activeAyah, isPlaying, isBuffering });
+  }, [activeAyah, isBuffering, isPlaying, onSnapshot]);
+
+  const handleToggle = useCallback(() => {
+    if (activeAyah != null) {
+      toggle(activeAyah);
+    }
+  }, [activeAyah, toggle]);
+
+  const handleClose = useCallback(() => {
+    close();
+    onClosed();
+  }, [close, onClosed]);
+
+  if (activeAyah == null) {
+    return null;
+  }
+
+  return (
+    <AudioDock
+      player={audio.player}
+      reciterName={reciterName}
+      activeLabel={`${surahName} · வசனம் ${activeAyah}`}
+      isPlaying={isPlaying}
+      isBuffering={isBuffering}
+      error={audio.error}
+      bottomInset={bottomInset}
+      getRepeatOne={audio.getRepeatOne}
+      subscribeRepeatOne={audio.subscribeRepeatOne}
+      onToggleRepeatOne={audio.toggleRepeatOne}
+      onTogglePlay={handleToggle}
+      onNext={audio.next}
+      onPrevious={audio.previous}
+      onOpenReciters={onOpenReciters}
+      onClose={handleClose}
+    />
   );
 }
 
