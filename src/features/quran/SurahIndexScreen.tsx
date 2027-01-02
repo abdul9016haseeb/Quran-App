@@ -2,7 +2,13 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import {
+  FlatList,
+  Pressable,
+  StyleSheet,
+  View,
+  type ListRenderItemInfo,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
 import { useAppTheme } from '../../app/providers/PreferencesProvider';
@@ -17,6 +23,7 @@ import {
   type SegmentOption,
 } from '../../components/ui/SegmentedControl';
 import { MOCK_SURAHS, TOTAL_SURAH_COUNT } from '../../data/mock/surahs';
+import type { Surah } from '../../types/content';
 import { SurahRow } from './components/SurahRow';
 import type { RootStackParamList } from '../../navigation/types';
 
@@ -144,18 +151,38 @@ export function SurahIndexScreen() {
     [navigation]
   );
 
-  const surahRows = useMemo(
-    () =>
-      filtered.map((item, index) => (
-        <SurahRow
-          key={item.id}
-          surah={item}
-          showDivider={index !== filtered.length - 1}
-          onSelect={handleSelectSurah}
-        />
-      )),
-    [filtered, handleSelectSurah]
+  const renderSurahRow = useCallback(
+    ({ item, index }: ListRenderItemInfo<Surah>) => {
+      const isFirst = index === 0;
+      const isLast = index === filtered.length - 1;
+      return (
+        <View
+          style={[
+            styles.rowFrame,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+              borderTopWidth: isFirst ? 1 : 0,
+              borderBottomWidth: isLast ? 1 : 0,
+              borderTopLeftRadius: isFirst ? theme.radii.lg : 0,
+              borderTopRightRadius: isFirst ? theme.radii.lg : 0,
+              borderBottomLeftRadius: isLast ? theme.radii.lg : 0,
+              borderBottomRightRadius: isLast ? theme.radii.lg : 0,
+            },
+          ]}
+        >
+          <SurahRow
+            surah={item}
+            showDivider={!isLast}
+            onSelect={handleSelectSurah}
+          />
+        </View>
+      );
+    },
+    [filtered.length, handleSelectSurah, theme]
   );
+
+  const keyExtractor = useCallback((item: Surah) => String(item.id), []);
 
   const contentContainerStyle = useMemo(
     () => ({
@@ -163,6 +190,20 @@ export function SurahIndexScreen() {
       paddingBottom: theme.spacing.xxxl,
     }),
     [theme.spacing.lg, theme.spacing.xxxl]
+  );
+
+  const emptyListFooter = useMemo(
+    () =>
+      mode === 'surah' && filtered.length === 0 ? (
+        <Card style={{ marginTop: theme.spacing.md }}>
+          <EmptyState
+            icon="search-outline"
+            title="முடிவுகள் இல்லை"
+            description="வேறு அத்தியாயப் பெயர் அல்லது எண்ணை முயலுங்கள்."
+          />
+        </Card>
+      ) : undefined,
+    [filtered.length, mode, theme.spacing.md]
   );
 
   return (
@@ -201,36 +242,16 @@ export function SurahIndexScreen() {
       </View>
 
       {mode === 'surah' ? (
-        <ScrollView
+        <FlatList<Surah>
+          data={filtered}
+          keyExtractor={keyExtractor}
+          renderItem={renderSurahRow}
+          ListHeaderComponent={renderHeader}
+          ListFooterComponent={emptyListFooter}
           contentContainerStyle={contentContainerStyle}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          removeClippedSubviews
-        >
-          {renderHeader}
-          {surahRows.length > 0 ? (
-            <View
-              style={[
-                styles.listCard,
-                {
-                  borderRadius: theme.radii.lg,
-                  borderColor: theme.colors.border,
-                  backgroundColor: theme.colors.surface,
-                },
-              ]}
-            >
-              {surahRows}
-            </View>
-          ) : (
-            <Card style={{ marginTop: theme.spacing.md }}>
-              <EmptyState
-                icon="search-outline"
-                title="முடிவுகள் இல்லை"
-                description="வேறு அத்தியாயப் பெயர் அல்லது எண்ணை முயலுங்கள்."
-              />
-            </Card>
-          )}
-        </ScrollView>
+        />
       ) : (
         <View style={{ paddingHorizontal: theme.spacing.lg }}>
           {renderHeader}
@@ -255,8 +276,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  listCard: {
-    borderWidth: 1,
+  rowFrame: {
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
     overflow: 'hidden',
   },
 });

@@ -242,6 +242,10 @@ export function SurahReaderScreen() {
     navigation.navigate('ReciterPicker');
   }, [navigation]);
 
+  const handleOpenAppearance = useCallback(() => {
+    navigation.navigate('Appearance');
+  }, [navigation]);
+
   const handleToggleAyahBookmark = useCallback(
     (ayah: Ayah) => {
       toggleBookmark({
@@ -503,7 +507,7 @@ export function SurahReaderScreen() {
             <IconButton
               name="text-outline"
               label="வாசிப்பு அமைப்புகள்"
-              onPress={() => navigation.navigate('Appearance')}
+              onPress={handleOpenAppearance}
             />
           </>
         }
