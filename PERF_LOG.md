@@ -14,6 +14,12 @@
 | 10 | `TajweedEngineModule.kt` (`emitRecognitionChunk`, `mapToken`) | Kotlin | Replaced `mapOf` vararg pair maps with pre-sized `LinkedHashMap(11)` event payload and `LinkedHashMap(6)` token maps; replaced `.map(::mapToken)` with pre-sized `mapTokens` loop (same keys, order, value types) | JVM map harness (1 newly-settled + 5 tentative tokens/chunk): 4,832 → 3,208 B alloc/chunk (−1,624 B, −34%), 1.73 → 0.59 µs; removes 17 event Pair objects + 6 Pair/token + callable refs per chunk | `./gradlew :tajweed-engine:compileDebugKotlin :tajweed-engine:testDebugUnitTest`, `git diff --check` | No |
 | 11 | `TakeSnapshot.kt` (`capture`) | Kotlin | Added optional `headNames: List<String> = RETAINED_HEADS` filtering (callers can copy only e.g. `timing_log_probs`); default full-head behavior unchanged; pre-sized `sources`/`missing` and tracked heads directly (removed `Pair` wrappers) | Default capture still copies all 5 `RETAINED_HEADS`; opt-in `headNames=[timing_log_probs]` copies 1 head matrix instead of 5 and reports only requested heads in `missingHeads`/wire map; up to 5 `Pair` allocations removed per capture | `./gradlew :tajweed-engine:compileDebugKotlin :tajweed-engine:testDebugUnitTest`, `git diff --check` | No |
 
+## Round 2 (30-Min Sprint)
+
+| # | Area | Language | Change | Before → After | Verification | Rust/C++ Needed? |
+|---|---|---|---|---|---|---|
+| R2-1 | `AlignmentHypothesisScorer.kt` (`scorePrepared`) | Kotlin | Specialized 2/3-term log-sum-exp with one-term/`NEG_INF` fast paths, skipped `exp(0)` for the max term while preserving addition order, handled states 0/1 directly, removed redundant `NEG_INF` emission checks, inlined Viterbi predecessor selection | JVM harness (1000 frames × 38 classes, 300-token hypothesis): 13.05–13.25 → 10.05–10.11 ms/call (~23% faster), 0 KB alloc/call; forward/viterbi scores bit-identical (`-2760.1585853257375`, `-3335.620276927948`) | `./gradlew :tajweed-engine:compileDebugKotlin :tajweed-engine:testDebugUnitTest`, `git diff --check` | No |
+
 ## Dead Ends
 
 _None yet._

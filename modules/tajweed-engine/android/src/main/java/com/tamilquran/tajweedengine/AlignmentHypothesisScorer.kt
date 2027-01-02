@@ -186,25 +186,36 @@ object AlignmentHypothesisScorer {
 
       for (frame in 1 until frameCount) {
         val rowOffset = frame * classCount
-        for (state in 0 until stateCount) {
-          val skip = skipAllowed[state]
-          val forwardSkip = if (skip) forwardPrev[state - 2] else NEG_INF
-          val previousForward = logSumExp(
-            forwardPrev[state],
-            if (state > 0) forwardPrev[state - 1] else NEG_INF,
-            forwardSkip,
-          )
-          val previousViterbi = max(
-            viterbiPrev[state],
-            max(
-              if (state > 0) viterbiPrev[state - 1] else NEG_INF,
-              if (skip) viterbiPrev[state - 2] else NEG_INF,
-            ),
-          )
+        // State 0 (leading blank) only transitions from itself.
+        val previousForward0 = forwardPrev[0]
+        val forward0 = if (previousForward0 == 0.0) 0.0 else previousForward0
+        val emission0 = logValues[rowOffset + emissionClass[0]].toDouble()
+        forwardCurr[0] = forward0 + emission0
+        viterbiCurr[0] = viterbiPrev[0] + emission0
 
+        // State 1 (first label) transitions from state 0 or itself; skip is never allowed.
+        if (stateCount > 1) {
+          val previousForward1 = logSumExp2(forwardPrev[1], forwardPrev[0])
+          val previousViterbi1 = max(viterbiPrev[1], viterbiPrev[0])
+          val emission1 = logValues[rowOffset + emissionClass[1]].toDouble()
+          forwardCurr[1] = previousForward1 + emission1
+          viterbiCurr[1] = previousViterbi1 + emission1
+        }
+
+        for (state in 2 until stateCount) {
+          val previousForward = if (skipAllowed[state]) {
+            logSumExp3(forwardPrev[state], forwardPrev[state - 1], forwardPrev[state - 2])
+          } else {
+            logSumExp2(forwardPrev[state], forwardPrev[state - 1])
+          }
+          val previousViterbi = if (skipAllowed[state]) {
+            max(viterbiPrev[state], max(viterbiPrev[state - 1], viterbiPrev[state - 2]))
+          } else {
+            max(viterbiPrev[state], viterbiPrev[state - 1])
+          }
           val emission = logValues[rowOffset + emissionClass[state]].toDouble()
-          forwardCurr[state] = if (previousForward == NEG_INF) NEG_INF else previousForward + emission
-          viterbiCurr[state] = if (previousViterbi == NEG_INF) NEG_INF else previousViterbi + emission
+          forwardCurr[state] = previousForward + emission
+          viterbiCurr[state] = previousViterbi + emission
         }
         val swapForward = forwardPrev
         forwardPrev = forwardCurr
@@ -216,7 +227,7 @@ object AlignmentHypothesisScorer {
 
       val lastBlank = stateCount - 1
       val lastLabel = stateCount - 2
-      val forward = logSumExp(forwardPrev[lastBlank], forwardPrev[lastLabel], NEG_INF)
+      val forward = logSumExp2(forwardPrev[lastBlank], forwardPrev[lastLabel])
       val viterbi = max(viterbiPrev[lastBlank], viterbiPrev[lastLabel])
       if (forward == NEG_INF || viterbi == NEG_INF) {
         return@synchronized HypothesisScoreOutcome.Failure(
@@ -313,13 +324,37 @@ object AlignmentHypothesisScorer {
     )
   }
 
-  private fun logSumExp(a: Double, b: Double, c: Double): Double {
+  private fun normalizeSingle(value: Double): Double =
+    if (value == 0.0) 0.0 else value
+
+  private fun logSumExp2(a: Double, b: Double): Double {
+    if (b == NEG_INF) return normalizeSingle(a)
+    if (a == NEG_INF) return normalizeSingle(b)
+    return if (a >= b) {
+      a + ln(1.0 + exp(b - a))
+    } else {
+      b + ln(1.0 + exp(a - b))
+    }
+  }
+
+  private fun logSumExp3(a: Double, b: Double, c: Double): Double {
+    if (a == NEG_INF) {
+      if (b == NEG_INF) return normalizeSingle(c)
+      if (c == NEG_INF) return normalizeSingle(b)
+      return logSumExp2(b, c)
+    }
+    if (b == NEG_INF) {
+      if (c == NEG_INF) return normalizeSingle(a)
+      return logSumExp2(a, c)
+    }
+    if (c == NEG_INF) return logSumExp2(a, b)
     val maximum = max(a, max(b, c))
-    if (maximum == NEG_INF) return NEG_INF
-    var sum = 0.0
-    if (a != NEG_INF) sum += exp(a - maximum)
-    if (b != NEG_INF) sum += exp(b - maximum)
-    if (c != NEG_INF) sum += exp(c - maximum)
+    // Avoid exp(0) for whichever term holds the maximum; keep original addition order.
+    val sum = when (maximum) {
+      a -> 1.0 + exp(b - maximum) + exp(c - maximum)
+      b -> exp(a - maximum) + 1.0 + exp(c - maximum)
+      else -> exp(a - maximum) + exp(b - maximum) + 1.0
+    }
     return maximum + ln(sum)
   }
 }
