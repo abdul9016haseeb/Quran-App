@@ -20,6 +20,7 @@ import { getPlaceholderAyahs } from '../../data/mock/sampleAyahs';
 import { findSurah, MOCK_SURAHS } from '../../data/mock/surahs';
 import { useSurahAyahs } from '../../data/quranRepository';
 import type { RootStackParamList } from '../../navigation/types';
+import type { AppTheme } from '../../theme/tokens';
 import { MistakesSheet } from './MistakesSheet';
 import { RecitationDock } from './RecitationDock';
 import {
@@ -81,6 +82,99 @@ function isPartialDecoderHypothesis(
     hyp.decodedUnitCount < hyp.referenceUnitCount * 0.4
   );
 }
+
+interface RecitationToolbarProps {
+  theme: AppTheme;
+  surahNameTamil: string;
+  surahId: number;
+  displayedAyahNumber: number;
+  completedCount: number;
+  onOpenReader: () => void;
+  onOpenSearch: () => void;
+  onOpenPicker: () => void;
+  onOpenSettings: () => void;
+}
+
+const RecitationToolbar = React.memo(function RecitationToolbar({
+  theme,
+  surahNameTamil,
+  surahId,
+  displayedAyahNumber,
+  completedCount,
+  onOpenReader,
+  onOpenSearch,
+  onOpenPicker,
+  onOpenSettings,
+}: RecitationToolbarProps) {
+  return (
+    <>
+      {/* Tarteel-style minimal Mushaf toolbar */}
+      <View
+        style={[
+          styles.toolbar,
+          {
+            backgroundColor: theme.colors.surface,
+            borderBottomColor: theme.colors.divider,
+            paddingHorizontal: theme.spacing.sm,
+          },
+        ]}
+      >
+        <View style={styles.toolbarLeft}>
+          <IconButton
+            name="book-outline"
+            label="வாசிப்பில் திற"
+            onPress={() => onOpenReader()}
+          />
+          <IconButton
+            name="search-outline"
+            label="குரல் தேடல்"
+            onPress={onOpenSearch}
+          />
+        </View>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="அத்தியாயம் மற்றும் வசனத்தைத் தேர்ந்தெடு"
+          onPress={onOpenPicker}
+          style={styles.toolbarCenter}
+        >
+          <View style={styles.titleRow}>
+            <AppText
+              variant="bodySmall"
+              color={theme.colors.text}
+              numberOfLines={1}
+              style={{ fontFamily: theme.fonts.tamilSemiBold }}
+            >
+              {surahNameTamil}
+            </AppText>
+            <Ionicons
+              name="chevron-expand-outline"
+              size={15}
+              color={theme.colors.textMuted}
+              style={{ marginLeft: theme.spacing.xs }}
+            />
+          </View>
+          <AppText
+            variant="label"
+            color={theme.colors.textMuted}
+            numberOfLines={1}
+          >
+            அத் {surahId} · வசனம் {displayedAyahNumber}
+            {completedCount > 0 ? ` · ${completedCount} முடிந்தது` : ''}
+          </AppText>
+        </Pressable>
+
+        <View style={styles.toolbarRight}>
+          <IconButton
+            name="settings-outline"
+            label="ஓதல் அமைப்புகள்"
+            onPress={onOpenSettings}
+          />
+        </View>
+      </View>
+    </>
+  );
+});
 
 export function RecitationExperience({
   surahId,
@@ -1006,6 +1100,18 @@ export function RecitationExperience({
     setMistakesOpen(true);
   }, []);
 
+  const handleOpenSearch = useCallback(() => {
+    setSearchOpen(true);
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    setSettingsOpen(true);
+  }, []);
+
+  const handleOpenPicker = useCallback(() => {
+    setPickerOpen(true);
+  }, []);
+
   const handlePeekWord = useCallback(() => {
     if (!hideVerses) {
       setHideVerses(true);
@@ -1123,72 +1229,17 @@ export function RecitationExperience({
     <Screen edges={['top', 'left', 'right']}>
       <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
 
-      {/* Tarteel-style minimal Mushaf toolbar */}
-      <View
-        style={[
-          styles.toolbar,
-          {
-            backgroundColor: theme.colors.surface,
-            borderBottomColor: theme.colors.divider,
-            paddingHorizontal: theme.spacing.sm,
-          },
-        ]}
-      >
-        <View style={styles.toolbarLeft}>
-          <IconButton
-            name="book-outline"
-            label="வாசிப்பில் திற"
-            onPress={() => handleOpenReader()}
-          />
-          <IconButton
-            name="search-outline"
-            label="குரல் தேடல்"
-            onPress={() => setSearchOpen(true)}
-          />
-        </View>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="அத்தியாயம் மற்றும் வசனத்தைத் தேர்ந்தெடு"
-          onPress={() => setPickerOpen(true)}
-          style={styles.toolbarCenter}
-        >
-          <View style={styles.titleRow}>
-            <AppText
-              variant="bodySmall"
-              color={theme.colors.text}
-              numberOfLines={1}
-              style={{ fontFamily: theme.fonts.tamilSemiBold }}
-            >
-              {resolvedSurah?.nameTamil ?? ''}
-            </AppText>
-            <Ionicons
-              name="chevron-expand-outline"
-              size={15}
-              color={theme.colors.textMuted}
-              style={{ marginLeft: theme.spacing.xs }}
-            />
-          </View>
-          <AppText
-            variant="label"
-            color={theme.colors.textMuted}
-            numberOfLines={1}
-          >
-            அத் {resolvedSurahId} · வசனம் {displayedAyah?.ayahNumber ?? ayah.ayahNumber}
-            {completedAyahNumberSet.size > 0
-              ? ` · ${completedAyahNumberSet.size} முடிந்தது`
-              : ''}
-          </AppText>
-        </Pressable>
-
-        <View style={styles.toolbarRight}>
-          <IconButton
-            name="settings-outline"
-            label="ஓதல் அமைப்புகள்"
-            onPress={() => setSettingsOpen(true)}
-          />
-        </View>
-      </View>
+      <RecitationToolbar
+        theme={theme}
+        surahNameTamil={resolvedSurah?.nameTamil ?? ''}
+        surahId={resolvedSurahId}
+        displayedAyahNumber={displayedAyah?.ayahNumber ?? ayah.ayahNumber}
+        completedCount={completedAyahNumberSet.size}
+        onOpenReader={handleOpenReader}
+        onOpenSearch={handleOpenSearch}
+        onOpenPicker={handleOpenPicker}
+        onOpenSettings={handleOpenSettings}
+      />
 
       {/* Honest mode indicator: Demo mode lives inside Settings in __DEV__ to avoid accidental taps */}
       {!micAvailable || mode === 'demo' ? (

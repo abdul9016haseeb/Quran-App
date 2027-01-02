@@ -58,6 +58,8 @@ export function MistakesSheet({
     Readonly<Record<string, boolean>>
   >({});
 
+  if (!visible) return null;
+
   const toggleSession = (id: string) => {
     setCollapsedSessions((prev) => ({ ...prev, [id]: !prev[id] }));
   };
