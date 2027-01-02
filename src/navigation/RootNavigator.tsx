@@ -26,6 +26,7 @@ export function RootNavigator() {
       headerShown: false,
       contentStyle: { backgroundColor: theme.colors.background },
       animation: 'slide_from_right' as const,
+      freezeOnBlur: true,
     }),
     [theme.colors.background],
   );
