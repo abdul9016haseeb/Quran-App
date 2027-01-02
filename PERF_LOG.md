@@ -17,3 +17,28 @@
 ## Dead Ends
 
 _None yet._
+
+## Tier 2 — Future Native/Rust Candidate Evaluation (Document Only)
+
+Measured on the local JVM harness (OpenJDK 17, synthetic inputs, not CPH2179 on-device profiling):
+
+- `AyahTimingAligner.align` (1,000 frames × 38 classes, 401 states, 100 words × 3 units): ~3.1–3.5 ms/call, 426.8 → 22.6 KB alloc/call after scratch-buffer reuse.
+- `AlignmentHypothesisScorer.scorePrepared` (1,000 frames × 38 classes, 300-token hypothesis, 601 states): ~13.2–13.7 ms/call, 21.3 → ~0 KB alloc/call after scratch-buffer reuse.
+- `WholeTakeDetectionAnalyzer.analyze` (53 candidates, 200 frames × 38 classes): ~20.7–22.1 ms/call, 76.69 → 74.97 KB alloc/call; DP/scoring dominates the run (~all candidates scored sequentially).
+
+Kotlin DP/scoring is still the bulk of take-analysis CPU time after Tier 1B, but per-call DP allocations are already eliminated by reusable scratch buffers. **Decision: do not add Rust/C++/NDK now.** A native module would add ~300–900 KB/ABI plus JNI marshaling/copy costs and a second toolchain; no device profiling yet shows that this would beat the JVM's JIT-compiled Kotlin on CPH2179. Reconsider only if device profiling (`p95`/heap/GC pause on `CPH2179`) shows DP/scoring >20% of take-analysis after this pass.
+
+Minimal single-boundary API a future Rust (`cargo-ndk` + JNI using primitive arrays or zero-copy direct buffers) module would expose, owned by the native side with no per-candidate JS/Map traffic:
+
+```kotlin
+// JNI boundary only; Kotlin keeps result assembly, error maps, and snapshot lifecycle.
+fun alignTiming(
+  timingLogProbs: FloatArray, frameCount: Int, classCount: Int, frameMs: Int,
+  stateTokens: IntArray, maxDpCells: Long,
+): AlignNativeResult // totalScore: Double; unitStartFrames/EndFrames: IntArray; errorCode: Int?
+
+fun scoreHypotheses(
+  logValues: FloatArray, frameCount: Int, classCount: Int, blankToken: Int,
+  tokenSequences: Array<IntArray>,
+): Array<ScoreNativeResult> // forwardLogScore/viterbiLogScore: Double; errorCode: Int?
+```
