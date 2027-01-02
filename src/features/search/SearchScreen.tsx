@@ -1,8 +1,14 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import {
+  FlatList,
+  Pressable,
+  StyleSheet,
+  View,
+  type ListRenderItemInfo,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
 import { useAppTheme } from '../../app/providers/PreferencesProvider';
@@ -13,11 +19,16 @@ import { Screen } from '../../components/ui/Screen';
 import { ScreenHeader } from '../../components/ui/ScreenHeader';
 import { SearchField } from '../../components/ui/SearchField';
 import { findSurah, MOCK_SURAHS } from '../../data/mock/surahs';
-import { useQuranSearch } from '../../data/quranRepository';
+import { useQuranSearch, type SearchResultAyah } from '../../data/quranRepository';
 import { SurahRow } from '../quran/components/SurahRow';
 import type { RootStackParamList } from '../../navigation/types';
 
 const SUGGESTIONS = ['அல்ஃபாத்திஹா', 'அல்பகரா', 'யாஸீன்', 'முஹம்மத்', 'அல்லாஹ்'];
+const EMPTY_RESULTS: SearchResultAyah[] = [];
+
+function SearchResultSeparator() {
+  return <View style={styles.itemSeparator} />;
+}
 
 export function SearchScreen() {
   const theme = useAppTheme();
@@ -44,30 +55,77 @@ export function SearchScreen() {
     });
   }, [query]);
 
-  return (
-    <Screen>
-      <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
+  const renderAyahResult = useCallback(
+    ({ item: ayah }: ListRenderItemInfo<SearchResultAyah>) => {
+      const surah = findSurah(ayah.surahId);
+      return (
+        <Pressable
+          onPress={() =>
+            navigation.navigate('SurahReader', {
+              surahId: ayah.surahId,
+              ayahNumber: ayah.ayahNumber,
+            })
+          }
+          style={({ pressed }) => ({
+            backgroundColor: theme.colors.surface,
+            borderRadius: theme.radii.lg,
+            padding: theme.spacing.md,
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+            opacity: pressed ? 0.75 : 1,
+          })}
+        >
+          <View style={styles.rowBetween}>
+            <AppText
+              variant="label"
+              color={theme.colors.primary}
+              style={{ fontSize: 12 }}
+            >
+              {surah ? surah.nameTamil : `அத்தியாயம் ${ayah.surahId}`} : வசனம் {ayah.ayahNumber}
+            </AppText>
+            <Ionicons
+              name="chevron-forward"
+              size={14}
+              color={theme.colors.textMuted}
+            />
+          </View>
+          <AppText
+            variant="body"
+            style={{
+              marginTop: 6,
+              fontSize: 13,
+              lineHeight: 20,
+              color: theme.colors.text,
+            }}
+            numberOfLines={3}
+          >
+            {ayah.tamil}
+          </AppText>
+        </Pressable>
+      );
+    },
+    [navigation, theme],
+  );
 
-      <ScreenHeader
-        title="தேடல்"
-        subtitle="114 அத்தியாயங்கள் மற்றும் 6,236 வசனங்கள்"
+  const keyExtractor = useCallback((item: SearchResultAyah) => item.id, []);
+  const trimmedQuery = query.trim();
+  const contentContainerStyle = useMemo(
+    () => ({
+      padding: theme.spacing.lg,
+      paddingBottom: theme.spacing.xxxl,
+    }),
+    [theme.spacing.lg, theme.spacing.xxxl],
+  );
+
+  const listHeader = (
+    <>
+      <SearchField
+        value={query}
+        onChangeText={setQuery}
+        placeholder="அத்தியாயம், வசனம் அல்லது பொருள்…"
       />
 
-      <ScrollView
-        contentContainerStyle={{
-          padding: theme.spacing.lg,
-          paddingBottom: theme.spacing.xxxl,
-        }}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        <SearchField
-          value={query}
-          onChangeText={setQuery}
-          placeholder="அத்தியாயம், வசனம் அல்லது பொருள்…"
-        />
-
-        {query.trim().length === 0 ? (
+      {trimmedQuery.length === 0 ? (
           <>
             <AppText
               variant="heading"
@@ -163,78 +221,56 @@ export function SearchScreen() {
 
             {/* Ayah Verse Matches */}
             {ayahResults.length > 0 ? (
-              <View style={{ marginTop: theme.spacing.lg }}>
-                <View style={[styles.rowBetween, { marginBottom: theme.spacing.sm }]}>
-                  <AppText variant="caption">
-                    {ayahResults.length} வசன முடிவுகள்
-                  </AppText>
-                </View>
-                <View style={{ gap: 8 }}>
-                  {ayahResults.map((ayah) => {
-                    const surah = findSurah(ayah.surahId);
-                    return (
-                      <Pressable
-                        key={ayah.id}
-                        onPress={() =>
-                          navigation.navigate('SurahReader', {
-                            surahId: ayah.surahId,
-                            ayahNumber: ayah.ayahNumber,
-                          })
-                        }
-                        style={({ pressed }) => ({
-                          backgroundColor: theme.colors.surface,
-                          borderRadius: theme.radii.lg,
-                          padding: theme.spacing.md,
-                          borderWidth: 1,
-                          borderColor: theme.colors.border,
-                          opacity: pressed ? 0.75 : 1,
-                        })}
-                      >
-                        <View style={styles.rowBetween}>
-                          <AppText
-                            variant="label"
-                            color={theme.colors.primary}
-                            style={{ fontSize: 12 }}
-                          >
-                            {surah ? surah.nameTamil : `அத்தியாயம் ${ayah.surahId}`} : வசனம் {ayah.ayahNumber}
-                          </AppText>
-                          <Ionicons
-                            name="chevron-forward"
-                            size={14}
-                            color={theme.colors.textMuted}
-                          />
-                        </View>
-                        <AppText
-                          variant="body"
-                          style={{
-                            marginTop: 6,
-                            fontSize: 13,
-                            lineHeight: 20,
-                            color: theme.colors.text,
-                          }}
-                          numberOfLines={3}
-                        >
-                          {ayah.tamil}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
+              <View
+                style={[
+                  styles.rowBetween,
+                  { marginTop: theme.spacing.lg, marginBottom: theme.spacing.sm },
+                ]}
+              >
+                <AppText variant="caption">
+                  {ayahResults.length} வசன முடிவுகள்
+                </AppText>
               </View>
-            ) : null}
-
-            {surahResults.length === 0 && ayahResults.length === 0 && !searching ? (
-              <Card style={{ marginTop: theme.spacing.lg }}>
-                <EmptyState
-                  icon="search-outline"
-                  title="முடிவுகள் இல்லை"
-                  description="வேறு சொல் அல்லது அத்தியாய எண்ணை முயலுங்கள்."
-                />
-              </Card>
             ) : null}
           </>
         )}
-      </ScrollView>
+      </>
+    );
+
+  const listFooter =
+    trimmedQuery.length > 0 &&
+    surahResults.length === 0 &&
+    ayahResults.length === 0 &&
+    !searching ? (
+      <Card style={{ marginTop: theme.spacing.lg }}>
+        <EmptyState
+          icon="search-outline"
+          title="முடிவுகள் இல்லை"
+          description="வேறு சொல் அல்லது அத்தியாய எண்ணை முயலுங்கள்."
+        />
+      </Card>
+    ) : undefined;
+
+  return (
+    <Screen>
+      <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
+
+      <ScreenHeader
+        title="தேடல்"
+        subtitle="114 அத்தியாயங்கள் மற்றும் 6,236 வசனங்கள்"
+      />
+
+      <FlatList<SearchResultAyah>
+        data={trimmedQuery.length === 0 ? EMPTY_RESULTS : ayahResults}
+        keyExtractor={keyExtractor}
+        renderItem={renderAyahResult}
+        ItemSeparatorComponent={SearchResultSeparator}
+        ListHeaderComponent={listHeader}
+        ListFooterComponent={listFooter}
+        contentContainerStyle={contentContainerStyle}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      />
     </Screen>
   );
 }
@@ -244,5 +280,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  itemSeparator: {
+    height: 8,
   },
 });
