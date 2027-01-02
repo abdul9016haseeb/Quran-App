@@ -21,16 +21,18 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 export function RootNavigator() {
   const theme = useAppTheme();
   const navigationTheme = useMemo(() => createNavigationTheme(theme), [theme]);
+  const screenOptions = useMemo(
+    () => ({
+      headerShown: false,
+      contentStyle: { backgroundColor: theme.colors.background },
+      animation: 'slide_from_right' as const,
+    }),
+    [theme.colors.background],
+  );
 
   return (
     <NavigationContainer theme={navigationTheme}>
-      <Stack.Navigator
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: theme.colors.background },
-          animation: 'slide_from_right',
-        }}
-      >
+      <Stack.Navigator screenOptions={screenOptions}>
         <Stack.Screen name="MainTabs" component={MainTabs} />
         <Stack.Screen name="SurahReader" component={SurahReaderScreen} />
         <Stack.Screen name="Recitation" component={RecitationScreen} />

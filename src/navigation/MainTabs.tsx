@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import React from 'react';
-import { Platform } from 'react-native';
+import { Easing, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '../app/providers/PreferencesProvider';
@@ -38,6 +38,15 @@ export function MainTabs() {
 
         return {
           headerShown: false,
+          animation: 'fade',
+          transitionSpec: {
+            animation: 'timing',
+            config: {
+              duration: 160,
+              easing: Easing.out(Easing.quad),
+            },
+          },
+          freezeOnBlur: true,
           tabBarActiveTintColor: theme.colors.tabActive,
           tabBarInactiveTintColor: theme.colors.tabInactive,
           tabBarLabel: meta.label,

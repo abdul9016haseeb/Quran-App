@@ -55,3 +55,9 @@ fun scoreHypotheses(
   tokenSequences: Array<IntArray>,
 ): Array<ScoreNativeResult> // forwardLogScore/viterbiLogScore: Double; errorCode: Int?
 ```
+
+## Round 3 (Transitions & Page-Switch Smoothness)
+
+| # | Area | Language | Change | Before → After | Verification | Rust/C++ Needed? |
+|---|---|---|---|---|---|---|
+| R3-1 | `MainTabs.tsx`, `RootNavigator.tsx` | TS/React | Added native-driven `animation: 'fade'` with 160 ms timing/easing `transitionSpec` and `freezeOnBlur` for tabs; memoized root stack `screenOptions`/`contentStyle` while keeping `slide_from_right` native transition | Tab switches: instant (`none`, 0 ms) → 160 ms cross-fade; inactive tabs frozen; root stack options stable across renders | `env TZ=UTC npm run verify` (20 suites/125 tests), `git diff --check` | No |
