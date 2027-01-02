@@ -122,6 +122,8 @@ object AyahTimingAligner {
   /**
    * Reusable JVM scratch buffers for [runViterbi]. Backpointers and score rows are overwritten
    * for every reachable cell, so only the initialized rows need resetting between calls.
+   * Buffers above [MAX_RETAINED_BACKPOINTER_BYTES] are released after the call completes so an
+   * outlier long take does not pin tens of MiB on low-RAM devices.
    */
   private class ViterbiScratch {
     var scoresA: DoubleArray = DoubleArray(0)
@@ -149,8 +151,15 @@ object AyahTimingAligner {
         unitEndFramesExclusive = IntArray(acousticUnitCount)
       }
     }
+
+    fun releaseOversized() {
+      if (backpointers.size > MAX_RETAINED_BACKPOINTER_BYTES) {
+        backpointers = ByteArray(0)
+      }
+    }
   }
 
+  private const val MAX_RETAINED_BACKPOINTER_BYTES = 4 * 1024 * 1024
   private val viterbiScratchLock = Any()
   private val viterbiScratch = ViterbiScratch()
 
@@ -396,6 +405,7 @@ object AyahTimingAligner {
     val acousticUnitCount = normalized.acousticUnitCount
     val scratch = viterbiScratch
     scratch.ensure(stateCount, dpCellCount.toInt(), frameCount, acousticUnitCount)
+    try {
 
     var prevScores = scratch.scoresA
     var currScores = scratch.scoresB
@@ -569,5 +579,8 @@ object AyahTimingAligner {
         ),
       ),
     )
+    } finally {
+      scratch.releaseOversized()
+    }
   }
 }
