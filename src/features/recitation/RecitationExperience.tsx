@@ -918,12 +918,13 @@ export function RecitationExperience({
   );
 
   const handleMicPress = useCallback(() => {
+    const currentSession = sessionRef.current;
     if (mode === 'mic') {
-      if (session.isListening) {
-        void session.handleStopMic();
+      if (currentSession.isListening) {
+        void currentSession.handleStopMic();
       } else if (isModelPreparing) {
         return;
-      } else if (session.modelReady) {
+      } else if (currentSession.modelReady) {
         // Resume from the verse where recitation actually stopped (`displayedAyahIndex`),
         // not the earlier starting anchor (`safeAyahIndex`).
         const resumeIndex = displayedAyahIndex;
@@ -940,14 +941,14 @@ export function RecitationExperience({
         rotateInFlightRef.current = false;
         lastRotatedAyahRef.current = null;
         surahLogEntriesRef.current = [];
-        void session.handleStartMic(
+        void currentSession.handleStartMic(
           settings.autoStopOnSilence ? 2000 : undefined,
           { useManagedMic: true },
         );
       } else if (sessionEngineStatus?.keyConfigured === false) {
         setSettingsOpen(true);
       } else {
-        void session.handlePrepareModel();
+        void currentSession.handlePrepareModel();
       }
       return;
     }
@@ -964,9 +965,10 @@ export function RecitationExperience({
     setDemoElapsedSec(0);
     setMistakes([]);
     setDemoPhase(words.length === 0 ? 'completed' : 'listening');
-  }, [demoPhase, displayedAyahIndex, isModelPreparing, mode, routeKey, session, sessionEngineStatus?.keyConfigured, settings.autoStopOnSilence, words.length]);
+  }, [demoPhase, displayedAyahIndex, isModelPreparing, mode, routeKey, sessionEngineStatus?.keyConfigured, settings.autoStopOnSilence, words.length]);
 
   const handleCancel = useCallback(() => {
+    const currentSession = sessionRef.current;
     if (mode === 'mic') {
       setTakeAnchorAyahIndex(null);
       setCompletedLedger({
@@ -978,13 +980,13 @@ export function RecitationExperience({
       });
       rotateInFlightRef.current = false;
       lastRotatedAyahRef.current = null;
-      void session.handleCancelMic();
+      void currentSession.handleCancelMic();
     } else {
       setDemoPhase('idle');
       setDemoWordCount(0);
       setDemoElapsedSec(0);
     }
-  }, [mode, session]);
+  }, [mode]);
 
   const handleSaveCopyWithSessionLog = useCallback(() => {
     const lines = [...surahLogEntriesRef.current];
@@ -1559,7 +1561,7 @@ export function RecitationExperience({
         canPeek={displayedWords.length > 0 && (!hideVerses || peekedWordCount < displayedWords.length)}
         canRevealAyah={hideVerses && !revealedAyahNumbers.has(displayedAyah?.ayahNumber ?? ayah.ayahNumber)}
         canCancel={effectivePhase === 'listening'}
-        onOpenMistakes={() => setMistakesOpen(true)}
+        onOpenMistakes={handleOpenMistakes}
         onToggleHideVerses={handleToggleHideVerses}
         onPeekWord={handlePeekWord}
         onRevealAyah={handleRevealAyah}
