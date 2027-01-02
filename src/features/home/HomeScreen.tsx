@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useNavigation } from '@react-navigation/native';
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -39,19 +39,22 @@ export function HomeScreen() {
   const insets = useSafeAreaInsets();
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { resolvedMode, setThemePreference, prayerSettings } = usePreferences();
-  const now = useLiveClock(30_000);
+  const { resolvedMode, setThemePreference } = usePreferences();
   const [goToAyahOpen, setGoToAyahOpen] = useState(false);
   const handleRootLayout = useNotifyHomeReady();
 
-  const nextPrayer = computeNextPrayer(prayerSettings, now);
-
-  const openSettingsTab = () =>
-    navigation.navigate('MainTabs', { screen: 'Settings' });
-  const openPrayerTab = () =>
-    navigation.navigate('MainTabs', { screen: 'Prayer' });
-  const openQuranTab = () =>
-    navigation.navigate('MainTabs', { screen: 'Quran' });
+  const openSettingsTab = useCallback(
+    () => navigation.navigate('MainTabs', { screen: 'Settings' }),
+    [navigation],
+  );
+  const openPrayerTab = useCallback(
+    () => navigation.navigate('MainTabs', { screen: 'Prayer' }),
+    [navigation],
+  );
+  const openQuranTab = useCallback(
+    () => navigation.navigate('MainTabs', { screen: 'Quran' }),
+    [navigation],
+  );
 
   return (
     <View
@@ -169,89 +172,7 @@ export function HomeScreen() {
         </View>
 
         <View style={{ paddingHorizontal: theme.spacing.lg }}>
-          <Card
-            elevated
-            style={{ marginTop: -52, borderRadius: theme.radii.lg }}
-          >
-            <View style={styles.rowBetween}>
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Ionicons
-                  name={
-                    prayerSettings.location.source === 'gps'
-                      ? 'locate-outline'
-                      : 'location-outline'
-                  }
-                  size={15}
-                  color={theme.colors.textSecondary}
-                />
-                <AppText
-                  variant="caption"
-                  color={theme.colors.textSecondary}
-                  style={{ marginLeft: 3 }}
-                >
-                  {prayerSettings.location.nameTamil}
-                </AppText>
-              </View>
-              <AppText
-                variant="caption"
-                color={theme.colors.textMuted}
-                style={{ fontSize: 10 }}
-              >
-                {getMethodLabel(prayerSettings.method)}
-              </AppText>
-            </View>
-
-            <View
-              style={[
-                styles.rowBetween,
-                {
-                  marginTop: theme.spacing.sm,
-                  gap: theme.spacing.sm,
-                  flexWrap: 'wrap',
-                },
-              ]}
-            >
-              <View style={{ flexShrink: 0 }}>
-                <AppText
-                  variant="subheading"
-                  color={theme.colors.primary}
-                  style={{ fontFamily: theme.fonts.serifSemiBold }}
-                >
-                  {nextPrayer.prayer.nameTamil}
-                </AppText>
-                <AppText
-                  variant="display"
-                  numberOfLines={1}
-                  style={{
-                    fontVariant: ['tabular-nums'],
-                    marginTop: 1,
-                  }}
-                >
-                  {nextPrayer.prayer.time}
-                </AppText>
-              </View>
-              <Pill
-                label="தொழுகை நேரம்"
-                icon="arrow-forward"
-                iconPosition="right"
-                onPress={openPrayerTab}
-              />
-            </View>
-
-            <View
-              style={{
-                marginTop: 8,
-                paddingTop: 10,
-                borderTopWidth: StyleSheet.hairlineWidth,
-                borderTopColor: theme.colors.divider,
-              }}
-            >
-              <AppText variant="caption" style={{ fontSize: 11 }}>
-                {nextPrayer.isTomorrow ? 'நாளை ' : 'அடுத்த தொழுகை · '}
-                {formatCountdownTamil(nextPrayer.minutesRemaining)}
-              </AppText>
-            </View>
-          </Card>
+          <NextPrayerCard onOpenPrayer={openPrayerTab} />
 
           <Pressable
             accessibilityRole="button"
@@ -520,6 +441,99 @@ export function HomeScreen() {
         }
       />
     </View>
+  );
+}
+
+function NextPrayerCard({ onOpenPrayer }: { onOpenPrayer: () => void }) {
+  const theme = useAppTheme();
+  const { prayerSettings } = usePreferences();
+  const now = useLiveClock(30_000);
+  const nextPrayer = computeNextPrayer(prayerSettings, now);
+
+  return (
+        <Card
+          elevated
+          style={{ marginTop: -52, borderRadius: theme.radii.lg }}
+        >
+          <View style={styles.rowBetween}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Ionicons
+                name={
+                  prayerSettings.location.source === 'gps'
+                    ? 'locate-outline'
+                    : 'location-outline'
+                }
+                size={15}
+                color={theme.colors.textSecondary}
+              />
+              <AppText
+                variant="caption"
+                color={theme.colors.textSecondary}
+                style={{ marginLeft: 3 }}
+              >
+                {prayerSettings.location.nameTamil}
+              </AppText>
+            </View>
+            <AppText
+              variant="caption"
+              color={theme.colors.textMuted}
+              style={{ fontSize: 10 }}
+            >
+              {getMethodLabel(prayerSettings.method)}
+            </AppText>
+          </View>
+
+          <View
+            style={[
+              styles.rowBetween,
+              {
+                marginTop: theme.spacing.sm,
+                gap: theme.spacing.sm,
+                flexWrap: 'wrap',
+              },
+            ]}
+          >
+            <View style={{ flexShrink: 0 }}>
+              <AppText
+                variant="subheading"
+                color={theme.colors.primary}
+                style={{ fontFamily: theme.fonts.serifSemiBold }}
+              >
+                {nextPrayer.prayer.nameTamil}
+              </AppText>
+              <AppText
+                variant="display"
+                numberOfLines={1}
+                style={{
+                  fontVariant: ['tabular-nums'],
+                  marginTop: 1,
+                }}
+              >
+                {nextPrayer.prayer.time}
+              </AppText>
+            </View>
+            <Pill
+              label="தொழுகை நேரம்"
+              icon="arrow-forward"
+              iconPosition="right"
+              onPress={onOpenPrayer}
+            />
+          </View>
+
+          <View
+            style={{
+              marginTop: 8,
+              paddingTop: 10,
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderTopColor: theme.colors.divider,
+            }}
+          >
+            <AppText variant="caption" style={{ fontSize: 11 }}>
+              {nextPrayer.isTomorrow ? 'நாளை ' : 'அடுத்த தொழுகை · '}
+              {formatCountdownTamil(nextPrayer.minutesRemaining)}
+            </AppText>
+          </View>
+        </Card>
   );
 }
 
