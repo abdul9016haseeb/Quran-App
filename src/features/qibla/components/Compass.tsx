@@ -1,5 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, StyleSheet, View } from 'react-native';
+import React, {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { Animated, StyleSheet, View } from 'react-native';
 
 import { useAppTheme } from '../../../app/providers/PreferencesProvider';
 import { AppText } from '../../../components/ui/AppText';
@@ -13,6 +20,11 @@ interface CompassProps {
   /** True when the device is facing within the alignment threshold of Qibla. */
   aligned?: boolean;
   size?: number;
+}
+
+export interface CompassHandle {
+  /** Updates dial/needle rotations directly without a React render. */
+  setHeading: (heading: number | null) => void;
 }
 
 const DialTicks = React.memo(function DialTicks({
@@ -103,16 +115,19 @@ const DialTicks = React.memo(function DialTicks({
  * Qibla compass dial driven by native-thread `Animated.Value` rotations so
  * live heading updates stay smooth at 60 fps without re-rendering all 72 ticks.
  */
-function CompassComponent({
-  bearing,
-  heading = null,
-  aligned = false,
-  size = 270,
-}: CompassProps) {
+const CompassComponent = React.forwardRef<CompassHandle, CompassProps>(
+  function CompassComponent(
+    { bearing, heading = null, aligned = false, size = 270 },
+    ref,
+  ) {
   const theme = useAppTheme();
   const outerBorderColor = aligned ? theme.colors.primary : theme.colors.gold;
 
   const unwrappedHeadingRef = useRef<number>(heading ?? 0);
+  const bearingRef = useRef(bearing);
+  bearingRef.current = bearing;
+  const imperativeDrivenRef = useRef(false);
+  const latestHeadingRef = useRef<number | null>(heading ?? null);
   const [dialAngle] = useState(
     () => new Animated.Value(heading != null ? -heading : 0),
   );
@@ -120,37 +135,49 @@ function CompassComponent({
     () => new Animated.Value(heading != null ? bearing - heading : bearing),
   );
 
+  const applyHeading = useCallback(
+    (nextHeading: number | null) => {
+      if (nextHeading == null) {
+        unwrappedHeadingRef.current = 0;
+        dialAngle.setValue(0);
+        needleAngle.setValue(bearingRef.current);
+        return;
+      }
+      const nextUnwrapped = unwrapAngle(
+        unwrappedHeadingRef.current,
+        nextHeading,
+      );
+      unwrappedHeadingRef.current = nextUnwrapped;
+      // Direct setValue avoids restarting a 100ms timing animation on every
+      // sensor reading; the caller already provides a smoothed float heading.
+      dialAngle.setValue(-nextUnwrapped);
+      needleAngle.setValue(bearingRef.current - nextUnwrapped);
+    },
+    [dialAngle, needleAngle],
+  );
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      setHeading(nextHeading: number | null) {
+        imperativeDrivenRef.current = true;
+        latestHeadingRef.current = nextHeading;
+        applyHeading(nextHeading);
+      },
+    }),
+    [applyHeading],
+  );
+
   useEffect(() => {
-    const nextUnwrapped =
-      heading != null ? unwrapAngle(unwrappedHeadingRef.current, heading) : 0;
-    unwrappedHeadingRef.current = nextUnwrapped;
-
-    const targetDial = heading != null ? -nextUnwrapped : 0;
-    const targetNeedle = heading != null ? bearing - nextUnwrapped : bearing;
-
-    if (heading == null) {
-      dialAngle.setValue(targetDial);
-      needleAngle.setValue(targetNeedle);
+    if (imperativeDrivenRef.current) {
+      // Bearing changes still need to reposition the needle using the latest
+      // imperative float heading; prop readout changes must not quantize it.
+      applyHeading(latestHeadingRef.current);
       return;
     }
-
-    const anim = Animated.parallel([
-      Animated.timing(dialAngle, {
-        toValue: targetDial,
-        duration: 100,
-        easing: Easing.out(Easing.quad),
-        useNativeDriver: true,
-      }),
-      Animated.timing(needleAngle, {
-        toValue: targetNeedle,
-        duration: 100,
-        easing: Easing.out(Easing.quad),
-        useNativeDriver: true,
-      }),
-    ]);
-    anim.start();
-    return () => anim.stop();
-  }, [bearing, dialAngle, heading, needleAngle]);
+    latestHeadingRef.current = heading ?? null;
+    applyHeading(heading ?? null);
+  }, [applyHeading, bearing, heading]);
 
   const dialRotate = useMemo(
     () =>
@@ -336,7 +363,8 @@ function CompassComponent({
       </View>
     </View>
   );
-}
+  },
+);
 
 export const Compass = React.memo(CompassComponent);
 
