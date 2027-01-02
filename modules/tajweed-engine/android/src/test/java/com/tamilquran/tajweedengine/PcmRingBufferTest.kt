@@ -59,6 +59,31 @@ class PcmRingBufferTest {
   }
 
   @Test
+  fun readIntoFillsCallerBufferAcrossWrapAndMatchesReadSemantics() {
+    val ring = PcmRingBuffer(capacitySamples = 6)
+    ring.append(floatArrayOf(0f, 1f, 2f, 3f))
+    ring.append(floatArrayOf(4f, 5f, 6f, 7f))
+
+    val dest = FloatArray(8) { -1f }
+    val replay = ring.readInto(fromSample = 5L, maxSamples = 7, dest = dest, destOffset = 1)
+    assertEquals(3, replay.samplesRead)
+    assertEquals(8L, replay.nextSample)
+    assertFalse(replay.droppedBeforeRead)
+    assertArrayEquals(floatArrayOf(-1f, 5f, 6f, 7f, -1f, -1f, -1f, -1f), dest, 0f)
+
+    val empty = ring.readInto(fromSample = 8L, maxSamples = 4, dest = dest)
+    assertEquals(0, empty.samplesRead)
+    assertEquals(8L, empty.nextSample)
+    assertFalse(empty.droppedBeforeRead)
+
+    val evicted = ring.readInto(fromSample = 0L, maxSamples = 4, dest = dest)
+    assertEquals(4, evicted.samplesRead)
+    assertTrue(evicted.droppedBeforeRead)
+    assertEquals(6L, evicted.nextSample)
+    assertArrayEquals(floatArrayOf(2f, 3f, 4f, 5f), dest.copyOfRange(0, 4), 0f)
+  }
+
+  @Test
   fun clearResetsGlobalCounters() {
     val ring = PcmRingBuffer(capacitySamples = 4)
     ring.append(floatArrayOf(1f, 2f, 3f))

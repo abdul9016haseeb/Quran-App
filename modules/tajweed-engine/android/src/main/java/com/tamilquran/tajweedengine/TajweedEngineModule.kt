@@ -1384,13 +1384,19 @@ class TajweedEngineModule : Module() {
       moduleScope.launch(Dispatchers.IO) {
         var cursor = startSample
         managed.readCursorSample = cursor
+        val frameBuffer = FloatArray(MANAGED_MIC_FRAME_SAMPLES)
         while (isActive && managed.active && managed.takeToken == token && managed.segmentIndex == segIndex && !managed.rotating.get()) {
-          val read = managed.ringBuffer.read(cursor, MANAGED_MIC_FRAME_SAMPLES)
-          if (read.samples.isNotEmpty()) {
+          val read = managed.ringBuffer.readInto(cursor, MANAGED_MIC_FRAME_SAMPLES, frameBuffer)
+          if (read.samplesRead > 0) {
             cursor = read.nextSample
             managed.readCursorSample = cursor
+            val frame = if (read.samplesRead == frameBuffer.size) {
+              frameBuffer
+            } else {
+              frameBuffer.copyOf(read.samplesRead)
+            }
             try {
-              session.push(read.samples)
+              session.push(frame)
             } catch (_: CancellationException) {
               break
             } catch (_: Throwable) {
@@ -1695,12 +1701,18 @@ class TajweedEngineModule : Module() {
           managed.pushJob = null
           // Drain remaining buffered samples before finish() so trailing syllables are never cut off.
           var cursor = managed.readCursorSample
+          val tailBuffer = FloatArray(MANAGED_MIC_FRAME_SAMPLES)
           while (true) {
-            val tail = managed.ringBuffer.read(cursor, MANAGED_MIC_FRAME_SAMPLES)
-            if (tail.samples.isEmpty()) break
+            val tail = managed.ringBuffer.readInto(cursor, MANAGED_MIC_FRAME_SAMPLES, tailBuffer)
+            if (tail.samplesRead <= 0) break
             cursor = tail.nextSample
+            val frame = if (tail.samplesRead == tailBuffer.size) {
+              tailBuffer
+            } else {
+              tailBuffer.copyOf(tail.samplesRead)
+            }
             try {
-              activeHandle.session.push(tail.samples)
+              activeHandle.session.push(frame)
             } catch (_: Throwable) {
               break
             }
