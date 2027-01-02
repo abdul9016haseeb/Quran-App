@@ -31,14 +31,15 @@ describe('PrayerRow', () => {
     expect(screen.queryByText('+2')).toBeNull();
   });
 
-  test('renders compact offset pill for small and large adjustments', async () => {
+  test('keeps the time list visually clean while exposing active offset for accessibility', async () => {
     const { rerender } = await render(
       <PreferencesProvider>
         <PrayerRow prayer={FAJR} offsetMinutes={2} />
       </PreferencesProvider>,
     );
 
-    expect(screen.getByText('+2')).toBeOnTheScreen();
+    expect(screen.queryByText('+2')).toBeNull();
+    expect(screen.getByLabelText('ஃபஜ்ர், 05:21 AM, திருத்தம் +2')).toBeOnTheScreen();
 
     await rerender(
       <PreferencesProvider>
@@ -46,6 +47,9 @@ describe('PrayerRow', () => {
       </PreferencesProvider>,
     );
 
-    expect(screen.getByText('+1:15')).toBeOnTheScreen();
+    expect(screen.queryByText('+1:15')).toBeNull();
+    expect(
+      screen.getByLabelText('ஃபஜ்ர், 05:21 AM, திருத்தம் +1:15'),
+    ).toBeOnTheScreen();
   });
 });

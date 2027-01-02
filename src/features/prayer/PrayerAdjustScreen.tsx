@@ -457,13 +457,23 @@ function PrayerTimeEditorCard({
             மாற்றம்: {selectedLabel}
           </AppText>
           {hasOffset ? (
-            <AppText
-              variant="label"
-              color={theme.colors.primary}
-              style={styles.offsetTag}
+            <View
+              style={[
+                styles.offsetPill,
+                {
+                  backgroundColor: theme.colors.goldSoft,
+                  borderRadius: theme.radii.xs,
+                },
+              ]}
             >
-              {formatOffsetDurationTamil(offset)}
-            </AppText>
+              <AppText
+                variant="label"
+                color={theme.colors.goldText}
+                style={styles.offsetTag}
+              >
+                {formatOffsetDurationTamil(offset)}
+              </AppText>
+            </View>
           ) : null}
         </View>
 
@@ -578,8 +588,12 @@ const styles = StyleSheet.create({
     gap: 8,
     flex: 1,
   },
+  offsetPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
   offsetTag: {
-    fontSize: 11,
+    fontSize: 10,
     fontVariant: ['tabular-nums'],
   },
   stepper: {

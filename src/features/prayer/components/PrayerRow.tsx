@@ -85,29 +85,6 @@ export const PrayerRow = React.memo(function PrayerRow({
         >
           {prayer.time}
         </AppText>
-        {hasOffset ? (
-          <View
-            style={[
-              styles.offsetPill,
-              {
-                backgroundColor: highlighted
-                  ? theme.colors.primary
-                  : theme.colors.goldSoft,
-                borderRadius: theme.radii.xs,
-              },
-            ]}
-          >
-            <AppText
-              variant="label"
-              color={
-                highlighted ? theme.colors.onPrimary : theme.colors.goldText
-              }
-              style={{ fontSize: 10, fontVariant: ['tabular-nums'] }}
-            >
-              {formatOffsetBadge(offsetMinutes)}
-            </AppText>
-          </View>
-        ) : null}
       </View>
 
       <Ionicons
@@ -131,10 +108,5 @@ const styles = StyleSheet.create({
   timeGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-  },
-  offsetPill: {
-    paddingHorizontal: 5,
-    paddingVertical: 1,
   },
 });
