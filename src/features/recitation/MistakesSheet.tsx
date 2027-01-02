@@ -14,13 +14,31 @@ import { AppText } from '../../components/ui/AppText';
 import { Card } from '../../components/ui/Card';
 import { IconButton } from '../../components/ui/IconButton';
 import { PrimaryButton } from '../../components/ui/PrimaryButton';
+import { ProgressBar } from '../../components/ui/ProgressBar';
 import { SampleBadge } from '../../components/ui/SampleBadge';
+import {
+  SegmentedControl,
+  type SegmentOption,
+} from '../../components/ui/SegmentedControl';
 import {
   formatSessionRangeLabel,
   getMistakeCategoryLabel,
   type RecitationMistakeItem,
   type RecitationSessionRecord,
 } from './recitationLogic';
+
+type SheetTab = 'current' | 'history' | 'analysis';
+
+const BASE_TABS: readonly SegmentOption<SheetTab>[] = [
+  { value: 'current', label: 'பிழைகள்' },
+  { value: 'history', label: 'கடந்தவை' },
+];
+
+const ALL_TABS: readonly SegmentOption<SheetTab>[] = [
+  { value: 'current', label: 'பிழைகள்' },
+  { value: 'history', label: 'கடந்தவை' },
+  { value: 'analysis', label: 'ஆய்வு' },
+];
 
 interface MistakesSheetProps {
   visible: boolean;
@@ -29,11 +47,24 @@ interface MistakesSheetProps {
   devExportAvailable: boolean;
   savingCopy: boolean;
   lastSavedPath?: string | null;
+  analyzing?: boolean;
+  canAnalyze?: boolean;
+  referenceDownloaded?: boolean;
+  lastCapturedText?: string;
+  matchedUnits?: number;
+  totalRefUnits?: number;
+  extraUnitsAfterAyah?: number;
+  analysisSummary?: string | null;
+  analysisExactMatch?: boolean;
+  analysisRecordMeta?: string | null;
+  sessionLogSavedText?: string | null;
+  lastCompletedTakeId?: number | null;
   onClose: () => void;
   onJumpToAyah: (surahId: number, ayahNumber: number) => void;
   onRetryAyah: (surahId: number, ayahNumber: number) => void;
   onToggleHideMistake: (mistakeId: string) => void;
   onFindSimilarVerses: (surahId: number, ayahNumber: number) => void;
+  onAnalyze?: () => void;
   onSaveCopy?: () => void;
 }
 
@@ -44,21 +75,38 @@ export function MistakesSheet({
   devExportAvailable,
   savingCopy,
   lastSavedPath,
+  analyzing = false,
+  canAnalyze = false,
+  referenceDownloaded = false,
+  lastCapturedText = '',
+  matchedUnits = 0,
+  totalRefUnits = 0,
+  extraUnitsAfterAyah = 0,
+  analysisSummary = null,
+  analysisExactMatch = false,
+  analysisRecordMeta = null,
+  sessionLogSavedText = null,
+  lastCompletedTakeId = null,
   onClose,
   onJumpToAyah,
   onRetryAyah,
   onToggleHideMistake,
   onFindSimilarVerses,
+  onAnalyze,
   onSaveCopy,
 }: MistakesSheetProps) {
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
-  const [view, setView] = useState<'current' | 'history'>('current');
+  const [view, setView] = useState<SheetTab>('current');
   const [collapsedSessions, setCollapsedSessions] = useState<
     Readonly<Record<string, boolean>>
   >({});
 
   if (!visible) return null;
+
+  const activeView: SheetTab =
+    !devExportAvailable && view === 'analysis' ? 'current' : view;
+  const tabs = devExportAvailable ? ALL_TABS : BASE_TABS;
 
   const toggleSession = (id: string) => {
     setCollapsedSessions((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -114,12 +162,20 @@ export function MistakesSheet({
           >
             <View style={{ flex: 1 }}>
               <AppText variant="heading">
-                {view === 'current' ? 'பிழைகள்' : 'கடந்த பிழைகள்'}
+                {activeView === 'current'
+                  ? 'பிழைகள்'
+                  : activeView === 'history'
+                    ? 'கடந்த பிழைகள்'
+                    : 'ஆய்வு & ஏற்றுமதி'}
               </AppText>
               <AppText variant="caption" color={theme.colors.textMuted}>
-                {view === 'current'
+                {activeView === 'current'
                   ? `${currentMistakes.length} ${currentMistakes.length === 1 ? 'குறிப்பு' : 'குறிப்புகள்'}`
-                  : `${history.length} ${history.length === 1 ? 'அமர்வு' : 'அமர்வுகள்'} (நினைவகத்தில் மட்டும்)`}
+                  : activeView === 'history'
+                    ? `${history.length} ${history.length === 1 ? 'அமர்வு' : 'அமர்வுகள்'} (நினைவகத்தில் மட்டும்)`
+                    : lastCompletedTakeId != null
+                      ? `பதிவு takeId=${lastCompletedTakeId}`
+                      : 'R&D ஒலிப் பகுப்பாய்வு'}
               </AppText>
             </View>
             <IconButton
@@ -130,15 +186,133 @@ export function MistakesSheet({
             />
           </View>
 
+          <View
+            style={{
+              paddingHorizontal: theme.spacing.lg,
+              paddingTop: theme.spacing.sm,
+              paddingBottom: theme.spacing.xs,
+            }}
+          >
+            <SegmentedControl
+              options={tabs}
+              value={activeView}
+              onChange={setView}
+            />
+          </View>
+
           <ScrollView
             contentContainerStyle={{
               padding: theme.spacing.lg,
-              paddingBottom: theme.spacing.xxl,
+              paddingBottom: Math.max(insets.bottom, theme.spacing.xxl),
               gap: theme.spacing.md,
             }}
             showsVerticalScrollIndicator={false}
           >
-            {view === 'current' ? (
+            {activeView === 'analysis' ? (
+              <>
+                <Card>
+                  <View style={styles.cardTop}>
+                    <AppText
+                      variant="label"
+                      color={theme.colors.textMuted}
+                      style={{ flex: 1 }}
+                    >
+                      நேரடி ஒலி அலகுகள் (R&D)
+                    </AppText>
+                    {totalRefUnits > 0 ? (
+                      <AppText variant="label" color={theme.colors.primary}>
+                        {matchedUnits}/{totalRefUnits} அலகுகள்
+                        {extraUnitsAfterAyah > 0
+                          ? ` (+${extraUnitsAfterAyah})`
+                          : ''}
+                      </AppText>
+                    ) : null}
+                  </View>
+
+                  {totalRefUnits > 0 ? (
+                    <View style={{ marginTop: theme.spacing.xs }}>
+                      <ProgressBar
+                        value={matchedUnits / totalRefUnits}
+                        height={4}
+                        color={theme.colors.primary}
+                      />
+                    </View>
+                  ) : null}
+
+                  <AppText
+                    variant="arabicSmall"
+                    color={theme.colors.text}
+                    style={{ marginTop: theme.spacing.sm }}
+                  >
+                    {lastCapturedText.length > 0
+                      ? lastCapturedText
+                      : 'இன்னும் ஒலிப் பதிவு எதுவும் இல்லை'}
+                  </AppText>
+                </Card>
+
+                <View style={styles.analysisActions}>
+                  {onAnalyze ? (
+                    <PrimaryButton
+                      label={analyzing ? 'பகுப்பாய்வு…' : 'பகுப்பாய்வு செய்'}
+                      icon="analytics-outline"
+                      disabled={!canAnalyze}
+                      onPress={onAnalyze}
+                      style={{ flex: 1 }}
+                    />
+                  ) : null}
+                  {onSaveCopy ? (
+                    <PrimaryButton
+                      label={savingCopy ? 'சேமிக்கிறது…' : 'Save Copy'}
+                      icon="download-outline"
+                      variant="soft"
+                      disabled={savingCopy}
+                      onPress={onSaveCopy}
+                      style={{ flex: 1 }}
+                    />
+                  ) : null}
+                </View>
+
+                {analysisSummary ? (
+                  <Card>
+                    <AppText
+                      variant="label"
+                      color={
+                        analysisExactMatch
+                          ? theme.colors.success
+                          : theme.colors.text
+                      }
+                    >
+                      {analysisSummary}
+                    </AppText>
+                    {analysisRecordMeta ? (
+                      <AppText
+                        variant="caption"
+                        color={theme.colors.textMuted}
+                        style={{ marginTop: theme.spacing.xxs }}
+                      >
+                        {analysisRecordMeta}
+                      </AppText>
+                    ) : null}
+                  </Card>
+                ) : !referenceDownloaded ? (
+                  <AppText variant="label" color={theme.colors.warning}>
+                    பகுப்பாய்வுக்கு அமைப்புகளில் குறிப்புத் தொகுப்பைப் பதிவிறக்கவும்.
+                  </AppText>
+                ) : null}
+
+                {sessionLogSavedText ? (
+                  <AppText variant="caption" color={theme.colors.success}>
+                    {sessionLogSavedText}
+                  </AppText>
+                ) : null}
+
+                {lastSavedPath ? (
+                  <AppText variant="caption" color={theme.colors.success}>
+                    சேமிக்கப்பட்டது: {lastSavedPath}
+                  </AppText>
+                ) : null}
+              </>
+            ) : activeView === 'current' ? (
               currentMistakes.length === 0 ? (
                 <Card>
                   <AppText variant="subheading">பிழை எதுவும் பதிவாகவில்லை</AppText>
@@ -296,52 +470,12 @@ export function MistakesSheet({
               </AppText>
             </View>
 
-            {lastSavedPath ? (
+            {activeView !== 'analysis' && lastSavedPath ? (
               <AppText variant="caption" color={theme.colors.success}>
                 சேமிக்கப்பட்டது: {lastSavedPath}
               </AppText>
             ) : null}
           </ScrollView>
-
-          <View
-            style={[
-              styles.footer,
-              {
-                backgroundColor: theme.colors.surface,
-                borderTopColor: theme.colors.border,
-                paddingHorizontal: theme.spacing.lg,
-                paddingTop: theme.spacing.md,
-                paddingBottom: Math.max(insets.bottom, theme.spacing.lg),
-                gap: theme.spacing.sm,
-              },
-            ]}
-          >
-            {devExportAvailable && onSaveCopy ? (
-              <PrimaryButton
-                label={
-                  savingCopy
-                    ? 'சேமிக்கிறது…'
-                    : 'JSONL நகல் சேமி (Save Copy)'
-                }
-                icon="download-outline"
-                variant="soft"
-                disabled={savingCopy}
-                onPress={onSaveCopy}
-              />
-            ) : null}
-
-            <PrimaryButton
-              label={
-                view === 'current'
-                  ? 'கடந்த பிழைகளைப் பார்'
-                  : 'தற்போதைய பிழைகளுக்குத் திரும்பு'
-              }
-              icon={view === 'current' ? 'time-outline' : 'list-outline'}
-              onPress={() =>
-                setView((prev) => (prev === 'current' ? 'history' : 'current'))
-              }
-            />
-          </View>
         </View>
       </View>
     </Modal>
@@ -605,7 +739,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
   },
-  footer: {
-    borderTopWidth: StyleSheet.hairlineWidth,
+  analysisActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
 });

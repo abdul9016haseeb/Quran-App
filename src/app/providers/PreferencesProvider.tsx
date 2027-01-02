@@ -155,11 +155,26 @@ export function PreferencesProvider({
 
   const setRecitationSettings = useCallback(
     (value: StoredRecitationSettings) => {
+      const lastSurahId =
+        typeof value.lastSurahId === 'number' &&
+        Number.isInteger(value.lastSurahId) &&
+        value.lastSurahId >= 1 &&
+        value.lastSurahId <= 114
+          ? value.lastSurahId
+          : undefined;
+      const lastAyahNumber =
+        typeof value.lastAyahNumber === 'number' &&
+        Number.isInteger(value.lastAyahNumber) &&
+        value.lastAyahNumber >= 1
+          ? value.lastAyahNumber
+          : undefined;
       const normalized: StoredRecitationSettings = {
         detectMistakes: value.detectMistakes,
         detectTashkeel: value.detectMistakes && value.detectTashkeel,
         hideVersesOnStart: value.hideVersesOnStart,
         autoStopOnSilence: value.autoStopOnSilence,
+        ...(lastSurahId != null ? { lastSurahId } : {}),
+        ...(lastAyahNumber != null ? { lastAyahNumber } : {}),
       };
       setRecitationSettingsState(normalized);
       saveStoredRecitationSettings(normalized);

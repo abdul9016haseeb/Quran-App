@@ -19,7 +19,9 @@ interface RecitationDockProps {
   speechActive: boolean;
   mistakeCount: number;
   hideVerses: boolean;
-  statusText: string;
+  /** Shown only for actionable states (downloading, errors, missing key, analyzing). */
+  noticeText?: string | null;
+  noticeTone?: 'default' | 'warning' | 'danger' | 'primary';
   micLabel: string;
   micDisabled?: boolean;
   canPeek: boolean;
@@ -42,7 +44,8 @@ export function RecitationDock({
   speechActive,
   mistakeCount,
   hideVerses,
-  statusText,
+  noticeText = null,
+  noticeTone = 'default',
   micLabel,
   micDisabled = false,
   canPeek,
@@ -59,7 +62,14 @@ export function RecitationDock({
   const insets = useSafeAreaInsets();
 
   const isListening = phase === 'listening';
-  const isCompleted = phase === 'completed';
+  const noticeColor =
+    noticeTone === 'danger'
+      ? theme.colors.danger
+      : noticeTone === 'warning'
+        ? theme.colors.warning
+        : noticeTone === 'primary'
+          ? theme.colors.primary
+          : theme.colors.textSecondary;
 
   return (
     <View
@@ -69,43 +79,40 @@ export function RecitationDock({
           backgroundColor: theme.colors.surface,
           borderTopColor: theme.colors.border,
           paddingHorizontal: theme.spacing.lg,
-          paddingTop: theme.spacing.sm,
-          paddingBottom: Math.max(insets.bottom, theme.spacing.md),
+          paddingTop: isListening || noticeText ? theme.spacing.xs : theme.spacing.sm,
+          paddingBottom: Math.max(insets.bottom, theme.spacing.sm),
         },
       ]}
     >
-      <DockPillRow
-        theme={theme}
-        mode={mode}
-        phase={phase}
-        elapsedSec={elapsedSec}
-        speechActive={speechActive}
-        mistakeCount={mistakeCount}
-        canCancel={canCancel}
-        onOpenMistakes={onOpenMistakes}
-        onCancel={onCancel}
-      />
+      {isListening ? (
+        <DockListeningStrip
+          theme={theme}
+          mode={mode}
+          elapsedSec={elapsedSec}
+          speechActive={speechActive}
+          canCancel={canCancel}
+          onCancel={onCancel}
+        />
+      ) : null}
 
-      <AppText
-        variant="caption"
-        color={
-          isCompleted
-            ? theme.colors.success
-            : isListening
-              ? theme.colors.primary
-              : theme.colors.textSecondary
-        }
-        accessibilityLiveRegion="polite"
-        numberOfLines={2}
-        style={{ marginTop: theme.spacing.xs, marginBottom: theme.spacing.sm }}
-      >
-        {statusText}
-      </AppText>
+      {noticeText ? (
+        <AppText
+          variant="caption"
+          color={noticeColor}
+          align="center"
+          accessibilityLiveRegion="polite"
+          numberOfLines={2}
+          style={{ marginBottom: theme.spacing.xs }}
+        >
+          {noticeText}
+        </AppText>
+      ) : null}
 
       <DockControlsRow
         theme={theme}
         mode={mode}
         phase={phase}
+        mistakeCount={mistakeCount}
         hideVerses={hideVerses}
         micLabel={micLabel}
         micDisabled={micDisabled}
@@ -121,34 +128,25 @@ export function RecitationDock({
   );
 }
 
-interface DockPillRowProps {
+interface DockListeningStripProps {
   theme: AppTheme;
   mode: RecitationMode;
-  phase: RecitationPhase;
   elapsedSec: number;
   speechActive: boolean;
-  mistakeCount: number;
   canCancel: boolean;
-  onOpenMistakes: () => void;
   onCancel: () => void;
 }
 
-const DockPillRow = React.memo(function DockPillRow({
+const DockListeningStrip = React.memo(function DockListeningStrip({
   theme,
   mode,
-  phase,
   elapsedSec,
   speechActive,
-  mistakeCount,
   canCancel,
-  onOpenMistakes,
   onCancel,
-}: DockPillRowProps) {
-  const isListening = phase === 'listening';
-  const isCompleted = phase === 'completed';
-
+}: DockListeningStripProps) {
   return (
-    <View style={styles.pillRow}>
+    <View style={[styles.listeningRow, { marginBottom: theme.spacing.xs }]}>
       <View
         style={[
           styles.timerPill,
@@ -162,13 +160,7 @@ const DockPillRow = React.memo(function DockPillRow({
         <View
           style={[
             styles.statusDot,
-            {
-              backgroundColor: isListening
-                ? theme.colors.danger
-                : isCompleted
-                  ? theme.colors.success
-                  : theme.colors.textMuted,
-            },
+            { backgroundColor: theme.colors.danger },
           ]}
         />
         <AppText
@@ -178,54 +170,23 @@ const DockPillRow = React.memo(function DockPillRow({
         >
           {formatRecitationTimer(elapsedSec)}
         </AppText>
-        {isListening ? (
-          <View accessible={false} style={styles.miniWave}>
-            {WAVE_HEIGHTS.map((h, idx) => (
-              <View
-                key={idx}
-                style={{
-                  width: 2.5,
-                  height: speechActive || mode === 'demo' ? h : 4,
-                  borderRadius: 2,
-                  backgroundColor:
-                    speechActive || mode === 'demo'
-                      ? theme.colors.primary
-                      : theme.colors.borderStrong,
-                }}
-              />
-            ))}
-          </View>
-        ) : null}
+        <View accessible={false} style={styles.miniWave}>
+          {WAVE_HEIGHTS.map((h, idx) => (
+            <View
+              key={idx}
+              style={{
+                width: 2.5,
+                height: speechActive || mode === 'demo' ? h : 4,
+                borderRadius: 2,
+                backgroundColor:
+                  speechActive || mode === 'demo'
+                    ? theme.colors.primary
+                    : theme.colors.borderStrong,
+              }}
+            />
+          ))}
+        </View>
       </View>
-
-      {mistakeCount > 0 ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${mistakeCount} ${mistakeCount === 1 ? 'பிழை' : 'பிழைகள்'}, பட்டியலைப் பார்`}
-          onPress={onOpenMistakes}
-          style={[
-            styles.mistakePill,
-            {
-              backgroundColor: theme.colors.danger,
-              borderRadius: theme.radii.pill,
-              paddingHorizontal: theme.spacing.md,
-            },
-          ]}
-        >
-          <Ionicons
-            name="alert-circle-outline"
-            size={14}
-            color={theme.colors.onPrimary}
-          />
-          <AppText
-            variant="label"
-            color={theme.colors.onPrimary}
-            style={{ marginLeft: theme.spacing.xs }}
-          >
-            {mistakeCount} {mistakeCount === 1 ? 'பிழை' : 'பிழைகள்'}
-          </AppText>
-        </Pressable>
-      ) : null}
 
       {canCancel ? (
         <Pressable
@@ -264,6 +225,7 @@ interface DockControlsRowProps {
   theme: AppTheme;
   mode: RecitationMode;
   phase: RecitationPhase;
+  mistakeCount: number;
   hideVerses: boolean;
   micLabel: string;
   micDisabled: boolean;
@@ -280,6 +242,7 @@ const DockControlsRow = React.memo(function DockControlsRow({
   theme,
   mode,
   phase,
+  mistakeCount,
   hideVerses,
   micLabel,
   micDisabled,
@@ -306,20 +269,15 @@ const DockControlsRow = React.memo(function DockControlsRow({
 
   return (
     <View style={styles.controlsRow}>
-      <View
-        style={[
-          styles.toolCluster,
-          {
-            backgroundColor: theme.colors.surface,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.pill,
-          },
-          theme.shadows.card,
-        ]}
-      >
+      <View style={styles.sideGroupLeft}>
         <DockIconButton
           name="list-outline"
-          label="பிழை பட்டியலைத் திற"
+          label={
+            mistakeCount > 0
+              ? `பிழை பட்டியல் மற்றும் பகுப்பாய்வு (${mistakeCount} பிழைகள்)`
+              : 'பிழை பட்டியலைத் திற'
+          }
+          badgeCount={mistakeCount}
           onPress={onOpenMistakes}
         />
         <DockIconButton
@@ -331,18 +289,6 @@ const DockControlsRow = React.memo(function DockControlsRow({
           }
           active={hideVerses}
           onPress={onToggleHideVerses}
-        />
-        <DockIconButton
-          name="chevron-back"
-          label="அடுத்த சொல்லைக் காட்டு"
-          disabled={!canPeek}
-          onPress={onPeekWord}
-        />
-        <DockIconButton
-          name="play-back-outline"
-          label="இந்த வசனத்தை முழுவதும் காட்டு"
-          disabled={!canRevealAyah}
-          onPress={onRevealAyah}
         />
       </View>
 
@@ -383,6 +329,21 @@ const DockControlsRow = React.memo(function DockControlsRow({
           />
         </View>
       </Pressable>
+
+      <View style={styles.sideGroupRight}>
+        <DockIconButton
+          name="chevron-back"
+          label="அடுத்த சொல்லைக் காட்டு"
+          disabled={!canPeek}
+          onPress={onPeekWord}
+        />
+        <DockIconButton
+          name="play-back-outline"
+          label="இந்த வசனத்தை முழுவதும் காட்டு"
+          disabled={!canRevealAyah}
+          onPress={onRevealAyah}
+        />
+      </View>
     </View>
   );
 });
@@ -392,6 +353,7 @@ function DockIconButton({
   label,
   active = false,
   disabled = false,
+  badgeCount = 0,
   onPress,
 }: {
   name:
@@ -403,6 +365,7 @@ function DockIconButton({
   label: string;
   active?: boolean;
   disabled?: boolean;
+  badgeCount?: number;
   onPress: () => void;
 }) {
   const theme = useAppTheme();
@@ -420,8 +383,9 @@ function DockIconButton({
           borderRadius: theme.radii.pill,
           backgroundColor: active
             ? theme.colors.primarySoft
-            : 'transparent',
-          opacity: disabled ? 0.35 : pressed ? 0.7 : 1,
+            : theme.colors.surfaceMuted,
+          borderColor: active ? theme.colors.primary : theme.colors.border,
+          opacity: disabled ? 0.35 : pressed ? 0.72 : 1,
         },
       ]}
     >
@@ -430,6 +394,25 @@ function DockIconButton({
         size={20}
         color={active ? theme.colors.onPrimarySoft : theme.colors.text}
       />
+      {badgeCount > 0 ? (
+        <View
+          style={[
+            styles.badge,
+            {
+              backgroundColor: theme.colors.danger,
+              borderColor: theme.colors.surface,
+            },
+          ]}
+        >
+          <AppText
+            variant="label"
+            color={theme.colors.onPrimary}
+            style={styles.badgeText}
+          >
+            {badgeCount > 99 ? '99+' : String(badgeCount)}
+          </AppText>
+        </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -438,10 +421,10 @@ const styles = StyleSheet.create({
   dock: {
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  pillRow: {
+  listeningRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
+    justifyContent: 'center',
     gap: 8,
   },
   timerPill: {
@@ -463,11 +446,6 @@ const styles = StyleSheet.create({
     gap: 2,
     marginLeft: 2,
   },
-  mistakePill: {
-    minHeight: 32,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
   cancelPill: {
     minHeight: 32,
     flexDirection: 'row',
@@ -480,18 +458,43 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
   },
-  toolCluster: {
+  sideGroupLeft: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    paddingHorizontal: 4,
-    paddingVertical: 2,
+    justifyContent: 'flex-start',
+    gap: 10,
+  },
+  sideGroupRight: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 10,
   },
   dockIconBtn: {
     width: 44,
     height: 44,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  badge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1.5,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: {
+    fontSize: 9,
+    lineHeight: 11,
+    fontVariant: ['tabular-nums'],
   },
   micHalo: {
     width: 60,

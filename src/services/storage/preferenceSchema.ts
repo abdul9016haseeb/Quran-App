@@ -112,6 +112,8 @@ export interface StoredRecitationSettings {
   detectTashkeel: boolean;
   hideVersesOnStart: boolean;
   autoStopOnSilence: boolean;
+  lastSurahId?: number;
+  lastAyahNumber?: number;
 }
 
 export const DEFAULT_STORED_RECITATION_SETTINGS: StoredRecitationSettings = {
@@ -215,11 +217,26 @@ export function parseRecitationSettings(
       typeof obj.autoStopOnSilence === 'boolean'
         ? obj.autoStopOnSilence
         : DEFAULT_STORED_RECITATION_SETTINGS.autoStopOnSilence;
+    const lastSurahId =
+      typeof obj.lastSurahId === 'number' &&
+      Number.isInteger(obj.lastSurahId) &&
+      obj.lastSurahId >= 1 &&
+      obj.lastSurahId <= 114
+        ? obj.lastSurahId
+        : undefined;
+    const lastAyahNumber =
+      typeof obj.lastAyahNumber === 'number' &&
+      Number.isInteger(obj.lastAyahNumber) &&
+      obj.lastAyahNumber >= 1
+        ? obj.lastAyahNumber
+        : undefined;
     return {
       detectMistakes,
       detectTashkeel,
       hideVersesOnStart,
       autoStopOnSilence,
+      ...(lastSurahId != null ? { lastSurahId } : {}),
+      ...(lastAyahNumber != null ? { lastAyahNumber } : {}),
     };
   } catch {
     return { ...DEFAULT_STORED_RECITATION_SETTINGS };
