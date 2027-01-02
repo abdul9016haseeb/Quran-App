@@ -49,6 +49,7 @@ const READING_MODES: readonly SegmentOption<ReadingMode>[] = [
 const PREPEND_INITIAL_BUFFER = 6;
 const PREPEND_BATCH_SIZE = 15;
 const PREPEND_THRESHOLD_PX = 600;
+const EMPTY_AYAHS: readonly Ayah[] = [];
 
 export function SurahReaderScreen() {
   const theme = useAppTheme();
@@ -75,10 +76,49 @@ export function SurahReaderScreen() {
     requestedAyah > 0
       ? requestedAyah
       : null;
-  const { ayahs: dbAyahs } = useSurahAyahs(surah.id);
-  const placeholderAyahs = useMemo(() => getPlaceholderAyahs(surah), [surah]);
-  const ayahs = dbAyahs.length > 0 ? dbAyahs : placeholderAyahs;
-  const isPlaceholder = ayahs.length === 0 || ayahs[0]?.isPlaceholder;
+  const [transitionDoneFor, setTransitionDoneFor] = useState<number | null>(
+    null,
+  );
+  const transitionDone =
+    targetAyah != null || transitionDoneFor === surah.id;
+
+  useEffect(() => {
+    if (targetAyah != null || transitionDoneFor === surah.id) {
+      return undefined;
+    }
+    let finished = false;
+    const markDone = () => {
+      if (finished) return;
+      finished = true;
+      setTransitionDoneFor(surah.id);
+    };
+    const unsubscribe = navigation.addListener('transitionEnd', (e) => {
+      if (!e.data.closing) {
+        markDone();
+      }
+    });
+    const fallbackTimer = setTimeout(markDone, 320);
+    return () => {
+      finished = true;
+      unsubscribe();
+      clearTimeout(fallbackTimer);
+    };
+  }, [navigation, surah.id, targetAyah, transitionDoneFor]);
+
+  const { ayahs: dbAyahs, loading: loadingAyahs } = useSurahAyahs(surah.id, {
+    deferIfUncached: !transitionDone,
+  });
+  const ayahs = useMemo(
+    () =>
+      dbAyahs.length > 0
+        ? dbAyahs
+        : loadingAyahs
+          ? EMPTY_AYAHS
+          : getPlaceholderAyahs(surah),
+    [dbAyahs, loadingAyahs, surah],
+  );
+  const isPlaceholder =
+    !loadingAyahs && (ayahs.length === 0 || ayahs[0]?.isPlaceholder);
   const reciter =
     MOCK_RECITERS.find((item) => item.id === reciterId) ?? MOCK_RECITERS[0]!;
 
@@ -686,10 +726,10 @@ const SurahAyahList = React.memo(function SurahAyahList({
       onScroll={onScroll}
       scrollEventThrottle={16}
       showsVerticalScrollIndicator={false}
-      initialNumToRender={8}
-      maxToRenderPerBatch={4}
-      updateCellsBatchingPeriod={25}
-      windowSize={9}
+      initialNumToRender={3}
+      maxToRenderPerBatch={3}
+      updateCellsBatchingPeriod={40}
+      windowSize={7}
       removeClippedSubviews={false}
       onScrollToIndexFailed={onScrollToIndexFailed}
     />
