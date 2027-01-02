@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -45,12 +45,14 @@ const VIEWS: readonly SegmentOption<PrayerView>[] = [
   { value: 'month', label: 'மாதவாரி' },
 ];
 
+const MONTH_PRAYER_LABELS = ['பஜர்', 'லுஹர்', 'அஸ்ர்', 'மக்ரிப்', 'இஷா'];
+
 export function PrayerTimesScreen() {
   const theme = useAppTheme();
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { prayerSettings, setPrayerSettings } = usePreferences();
-  const now = useLiveClock(10_000);
+  const now = useLiveClock(10_000, { minuteOnly: true });
   const [view, setView] = useState<PrayerView>('today');
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [monthOffset, setMonthOffset] = useState(0);
@@ -112,12 +114,14 @@ export function PrayerTimesScreen() {
 
   const monthlyRows = useMemo(
     () =>
-      computeMonthlyPrayerSchedule(
-        prayerSettings,
-        selectedYear,
-        selectedMonthIndex,
-      ),
-    [prayerSettings, selectedMonthIndex, selectedYear],
+      view === 'month'
+        ? computeMonthlyPrayerSchedule(
+            prayerSettings,
+            selectedYear,
+            selectedMonthIndex,
+          )
+        : [],
+    [prayerSettings, selectedMonthIndex, selectedYear, view],
   );
 
   const qiblaBearing = useMemo(
@@ -134,6 +138,8 @@ export function PrayerTimesScreen() {
   const offsetsActive = hasAnyPrayerOffset(prayerSettings.offsets);
   const methodSummary = `${getMethodLabel(prayerSettings.method)} · ${getMadhabLabelTamil(prayerSettings.madhab)}${offsetsActive ? ' · ±' : ''}`;
   const timezoneLabel = `UTC${now.getTimezoneOffset() <= 0 ? '+' : '-'}${String(Math.floor(Math.abs(now.getTimezoneOffset()) / 60)).padStart(2, '0')}:${String(Math.abs(now.getTimezoneOffset()) % 60).padStart(2, '0')}`;
+  const handleOpenSettings = useCallback(() => setSettingsModalOpen(true), []);
+  const handleCloseSettings = useCallback(() => setSettingsModalOpen(false), []);
 
   return (
     <Screen edges={['top', 'left', 'right']}>
@@ -157,7 +163,7 @@ export function PrayerTimesScreen() {
         <IconButton
           name="options-outline"
           label="இருப்பிடம் மற்றும் நேரத் திருத்தம்"
-          onPress={() => setSettingsModalOpen(true)}
+          onPress={handleOpenSettings}
           variant="soft"
         />
       </View>
@@ -172,7 +178,7 @@ export function PrayerTimesScreen() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`இருப்பிடம்: ${prayerSettings.location.nameTamil}. மாற்றத் தட்டவும்`}
-          onPress={() => setSettingsModalOpen(true)}
+          onPress={handleOpenSettings}
           style={({ pressed }) => [
             {
               flexDirection: 'row',
@@ -314,7 +320,7 @@ export function PrayerTimesScreen() {
               >
                 தேதி
               </AppText>
-              {['பஜர்', 'லுஹர்', 'அஸ்ர்', 'மக்ரிப்', 'இஷா'].map((label) => (
+              {MONTH_PRAYER_LABELS.map((label) => (
                 <AppText
                   key={label}
                   variant="label"
@@ -559,7 +565,7 @@ export function PrayerTimesScreen() {
       <LocationMethodModal
         visible={settingsModalOpen}
         settings={prayerSettings}
-        onClose={() => setSettingsModalOpen(false)}
+        onClose={handleCloseSettings}
         onUpdate={setPrayerSettings}
       />
     </Screen>

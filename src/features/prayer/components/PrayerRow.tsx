@@ -13,7 +13,7 @@ interface PrayerRowProps {
   offsetMinutes?: number;
 }
 
-export function PrayerRow({
+export const PrayerRow = React.memo(function PrayerRow({
   prayer,
   highlighted = false,
   offsetMinutes = 0,
@@ -120,7 +120,7 @@ export function PrayerRow({
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: {
