@@ -1,5 +1,5 @@
 import { useRoute, type RouteProp } from '@react-navigation/native';
-import React from 'react';
+import React, { useState } from 'react';
 
 import { usePreferences } from '../../app/providers/PreferencesProvider';
 import type { RootStackParamList } from '../../navigation/types';
@@ -16,16 +16,28 @@ export function RecitationScreen() {
     params.surahId > 0
       ? params.surahId
       : null;
+  const explicitAyahNumber =
+    explicitSurahId != null &&
+    typeof params?.ayahNumber === 'number' &&
+    Number.isInteger(params.ayahNumber) &&
+    params.ayahNumber > 0
+      ? params.ayahNumber
+      : undefined;
 
-  const surahId = explicitSurahId ?? recitationSettings.lastSurahId ?? 1;
+  // Snapshot the persisted last-recited place once on mount so updating
+  // `lastSurahId`/`lastAyahNumber` during continuous live recitation never
+  // mutates `routeKey` or wipes `RecitationExperience`'s active reference
+  // window and word-color mistake highlights.
+  const [initialPersisted] = useState(() => ({
+    surahId: recitationSettings.lastSurahId ?? 1,
+    ayahNumber: recitationSettings.lastAyahNumber,
+  }));
+
+  const surahId = explicitSurahId ?? initialPersisted.surahId;
   const ayahNumber =
     explicitSurahId != null
-      ? typeof params?.ayahNumber === 'number' &&
-        Number.isInteger(params.ayahNumber) &&
-        params.ayahNumber > 0
-        ? params.ayahNumber
-        : undefined
-      : recitationSettings.lastAyahNumber;
+      ? explicitAyahNumber
+      : initialPersisted.ayahNumber;
 
   return (
     <RecitationExperience
