@@ -69,7 +69,7 @@ function computeOffsetFromTypedTime(
 export function PrayerAdjustScreen() {
   const theme = useAppTheme();
   const { prayerSettings, setPrayerSettings } = usePreferences();
-  const now = useLiveClock(60_000);
+  const now = useLiveClock(60_000, { dayOnly: true });
   const [locationModalOpen, setLocationModalOpen] = useState(false);
 
   const dayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
