@@ -283,7 +283,7 @@ export function RecitationDock({
           >
             <Ionicons
               name={micIcon}
-              size={30}
+              size={22}
               color={theme.colors.headerText}
             />
           </View>
@@ -400,17 +400,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   micHalo: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
   micCore: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
