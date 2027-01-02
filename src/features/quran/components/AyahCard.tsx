@@ -193,7 +193,8 @@ export const AyahCard = React.memo(AyahCardComponent, (prev, next) => {
     prev.buffering === next.buffering &&
     prev.playDisabled === next.playDisabled &&
     prev.onToggleBookmark === next.onToggleBookmark &&
-    prev.onTogglePlay === next.onTogglePlay
+    prev.onTogglePlay === next.onTogglePlay &&
+    prev.onRecite === next.onRecite
   );
 });
 

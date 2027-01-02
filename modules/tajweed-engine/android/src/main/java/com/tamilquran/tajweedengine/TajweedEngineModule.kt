@@ -135,6 +135,8 @@ private val NATURAL_CAPTURE_REASONS = setOf(
 
 class TajweedEngineModule : Module() {
   private val moduleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val compassActiveRequested = AtomicBoolean(false)
+  @Volatile private var compassHeadingSensor: CompassHeadingSensor? = null
 
   private val appContextSafe: Context
     get() = appContext.reactContext?.applicationContext
@@ -148,6 +150,7 @@ class TajweedEngineModule : Module() {
       "onRecognitionChunk",
       "onTakeCompleted",
       "onEngineError",
+      "onCompassHeading",
     )
 
     AsyncFunction("prepareModelAsync") { options: Map<String, Any?>?, promise: Promise ->
@@ -170,6 +173,29 @@ class TajweedEngineModule : Module() {
       moduleScope.launch {
         promise.resolve(buildStatusMap())
       }
+    }
+
+    AsyncFunction("startCompassHeadingAsync") { promise: Promise ->
+      try {
+        promise.resolve(startCompassHeadingInternal())
+      } catch (err: Throwable) {
+        compassActiveRequested.set(false)
+        promise.resolve(
+          mapOf(
+            "started" to false,
+            "sensor" to null,
+            "reason" to (err.message ?: "compass_start_failed"),
+          ),
+        )
+      }
+    }
+
+    AsyncFunction("stopCompassHeadingAsync") { promise: Promise ->
+      try {
+        stopCompassHeadingInternal()
+      } catch (_: Throwable) {
+      }
+      promise.resolve(null)
     }
 
     AsyncFunction("diagnoseAsync") { promise: Promise ->
@@ -784,6 +810,12 @@ class TajweedEngineModule : Module() {
           backend = backend,
         )
       }
+      if (compassActiveRequested.get()) {
+        try {
+          compassHeadingSensor?.stop()
+        } catch (_: Throwable) {
+        }
+      }
       val client = TajweedProcessRuntime.client ?: TajweedClient.current
       client?.background()
       // SDK stops an active microphone listen() session on background; ensure cleanup and
@@ -816,9 +848,20 @@ class TajweedEngineModule : Module() {
     OnActivityEntersForeground {
       val client = TajweedProcessRuntime.client ?: TajweedClient.current
       client?.foreground()
+      if (compassActiveRequested.get()) {
+        try {
+          ensureCompassHeadingSensor().start()
+        } catch (_: Throwable) {
+        }
+      }
     }
 
     OnDestroy {
+      compassActiveRequested.set(false)
+      try {
+        compassHeadingSensor?.stop()
+      } catch (_: Throwable) {
+      }
       stopManagedAudioRecordOnly()
       stopManagedMicJobsAndClear()
       val handle = TajweedProcessRuntime.coordinator.activeTake
@@ -832,6 +875,54 @@ class TajweedEngineModule : Module() {
       TakeSnapshotStore.clear()
       moduleScope.cancel()
     }
+  }
+
+  @Synchronized
+  private fun ensureCompassHeadingSensor(): CompassHeadingSensor {
+    val existing = compassHeadingSensor
+    if (existing != null) return existing
+    val created = CompassHeadingSensor(appContextSafe) { azimuth, accuracy ->
+      emitCompassHeading(azimuth, accuracy)
+    }
+    compassHeadingSensor = created
+    return created
+  }
+
+  private fun startCompassHeadingInternal(): Map<String, Any?> {
+    compassActiveRequested.set(true)
+    return try {
+      val outcome = ensureCompassHeadingSensor().start()
+      if (!outcome.started) {
+        compassActiveRequested.set(false)
+      }
+      mapOf(
+        "started" to outcome.started,
+        "sensor" to outcome.sensor,
+        "reason" to outcome.reason,
+      )
+    } catch (err: Throwable) {
+      compassActiveRequested.set(false)
+      mapOf(
+        "started" to false,
+        "sensor" to null,
+        "reason" to (err.message ?: "compass_start_failed"),
+      )
+    }
+  }
+
+  private fun stopCompassHeadingInternal() {
+    compassActiveRequested.set(false)
+    try {
+      compassHeadingSensor?.stop()
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun emitCompassHeading(azimuth: Float, accuracy: Int) {
+    val payload = LinkedHashMap<String, Any?>(2)
+    payload["azimuth"] = azimuth.toDouble()
+    payload["accuracy"] = accuracy
+    sendEvent("onCompassHeading", payload)
   }
 
   private fun hasConfiguredKey(): Boolean = BuildConfig.QURANLAB_KEY.trim().isNotEmpty()
@@ -1384,13 +1475,19 @@ class TajweedEngineModule : Module() {
       moduleScope.launch(Dispatchers.IO) {
         var cursor = startSample
         managed.readCursorSample = cursor
+        val frameBuffer = FloatArray(MANAGED_MIC_FRAME_SAMPLES)
         while (isActive && managed.active && managed.takeToken == token && managed.segmentIndex == segIndex && !managed.rotating.get()) {
-          val read = managed.ringBuffer.read(cursor, MANAGED_MIC_FRAME_SAMPLES)
-          if (read.samples.isNotEmpty()) {
+          val read = managed.ringBuffer.readInto(cursor, MANAGED_MIC_FRAME_SAMPLES, frameBuffer)
+          if (read.samplesRead > 0) {
             cursor = read.nextSample
             managed.readCursorSample = cursor
+            val frame = if (read.samplesRead == frameBuffer.size) {
+              frameBuffer
+            } else {
+              frameBuffer.copyOf(read.samplesRead)
+            }
             try {
-              session.push(read.samples)
+              session.push(frame)
             } catch (_: CancellationException) {
               break
             } catch (_: Throwable) {
@@ -1695,12 +1792,18 @@ class TajweedEngineModule : Module() {
           managed.pushJob = null
           // Drain remaining buffered samples before finish() so trailing syllables are never cut off.
           var cursor = managed.readCursorSample
+          val tailBuffer = FloatArray(MANAGED_MIC_FRAME_SAMPLES)
           while (true) {
-            val tail = managed.ringBuffer.read(cursor, MANAGED_MIC_FRAME_SAMPLES)
-            if (tail.samples.isEmpty()) break
+            val tail = managed.ringBuffer.readInto(cursor, MANAGED_MIC_FRAME_SAMPLES, tailBuffer)
+            if (tail.samplesRead <= 0) break
             cursor = tail.nextSample
+            val frame = if (tail.samplesRead == tailBuffer.size) {
+              tailBuffer
+            } else {
+              tailBuffer.copyOf(tail.samplesRead)
+            }
             try {
-              activeHandle.session.push(tail.samples)
+              activeHandle.session.push(frame)
             } catch (_: Throwable) {
               break
             }
@@ -2524,22 +2627,19 @@ class TajweedEngineModule : Module() {
     newlySettledTokens: List<TajweedToken>,
     tentativeTokens: List<TajweedToken>,
   ) {
-    sendEvent(
-      "onRecognitionChunk",
-      mapOf(
-        "takeId" to takeId,
-        "segmentIndex" to segmentIndex,
-        "index" to chunk.index,
-        "startMs" to chunk.startMs,
-        "endMs" to chunk.endMs,
-        "speech" to chunk.speech,
-        "isFinal" to chunk.decoded.isFinal,
-        "settledCount" to settledCount,
-        "newlySettledTokens" to newlySettledTokens.map(::mapToken),
-        "tentativeTokens" to tentativeTokens.map(::mapToken),
-        "text" to chunk.decoded.text,
-      ),
-    )
+    val payload = LinkedHashMap<String, Any?>(11)
+    payload["takeId"] = takeId
+    payload["segmentIndex"] = segmentIndex
+    payload["index"] = chunk.index
+    payload["startMs"] = chunk.startMs
+    payload["endMs"] = chunk.endMs
+    payload["speech"] = chunk.speech
+    payload["isFinal"] = chunk.decoded.isFinal
+    payload["settledCount"] = settledCount
+    payload["newlySettledTokens"] = mapTokens(newlySettledTokens)
+    payload["tentativeTokens"] = mapTokens(tentativeTokens)
+    payload["text"] = chunk.decoded.text
+    sendEvent("onRecognitionChunk", payload)
   }
 
   private fun emitEngineError(errorMap: Map<String, Any?>) {
@@ -2555,14 +2655,24 @@ class TajweedEngineModule : Module() {
     return sb.toString()
   }
 
-  private fun mapToken(token: TajweedToken): Map<String, Any?> = mapOf(
-    "id" to token.id,
-    "name" to token.name,
-    "firstMs" to token.firstMs,
-    "peakMs" to token.peakMs,
-    "lastMs" to token.lastMs,
-    "confidence" to token.confidence.toDouble(),
-  )
+  private fun mapTokens(tokens: List<TajweedToken>): List<Map<String, Any?>> {
+    val mapped = ArrayList<Map<String, Any?>>(tokens.size)
+    for (token in tokens) {
+      mapped.add(mapToken(token))
+    }
+    return mapped
+  }
+
+  private fun mapToken(token: TajweedToken): Map<String, Any?> {
+    val mapped = LinkedHashMap<String, Any?>(6)
+    mapped["id"] = token.id
+    mapped["name"] = token.name
+    mapped["firstMs"] = token.firstMs
+    mapped["peakMs"] = token.peakMs
+    mapped["lastMs"] = token.lastMs
+    mapped["confidence"] = token.confidence.toDouble()
+    return mapped
+  }
 
   private fun mapBackend(backend: TajweedBackend): Map<String, Any?> = mapOf(
     "kind" to backend.kind.name,

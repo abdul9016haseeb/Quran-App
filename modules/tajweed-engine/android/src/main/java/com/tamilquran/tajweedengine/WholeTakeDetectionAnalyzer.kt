@@ -93,6 +93,13 @@ object WholeTakeDetectionAnalyzer {
   const val EXPECTED_BLANK_TOKEN = DetectionCandidateGenerator.BLANK_TOKEN_ID
   const val EXPECTED_WORD_BAR_TOKEN = DetectionCandidateGenerator.WORD_BAR_TOKEN_ID
 
+  private val BANK_FAMILIES = listOf(
+    CandidateFamily.OMISSION,
+    CandidateFamily.REPETITION,
+    CandidateFamily.SUBSTITUTION,
+    CandidateFamily.WRONG_AYAH,
+  )
+
   fun analyze(
     takeId: Long,
     expectedTakeId: Long?,
@@ -239,8 +246,10 @@ object WholeTakeDetectionAnalyzer {
 
     val refForward = refResult.forwardLogScore
     val candidateResults = ArrayList<WholeTakeCandidateResult>(generated.candidates.size)
+    var oracleCandidateCount = 0
 
     for (candidate in generated.candidates) {
+      if (candidate.isOracleAlternative) oracleCandidateCount++
       if (candidate.invalidReason != null) {
         candidateResults.add(
           WholeTakeCandidateResult(
@@ -313,31 +322,58 @@ object WholeTakeDetectionAnalyzer {
       }
     }
 
-    val bankFamilies = listOf(
-      CandidateFamily.OMISSION,
-      CandidateFamily.REPETITION,
-      CandidateFamily.SUBSTITUTION,
-      CandidateFamily.WRONG_AYAH,
-    )
+    val bankFamilies = BANK_FAMILIES
+    val familyCount = bankFamilies.size
+    val familyTotals = IntArray(familyCount)
+    val familyValid = IntArray(familyCount)
+    val familyBestDelta = DoubleArray(familyCount)
+    val familyBestCandidates = arrayOfNulls<WholeTakeCandidateResult>(familyCount)
+    val oracleResults = ArrayList<WholeTakeCandidateResult>(oracleCandidateCount)
 
-    val familyResults = bankFamilies.map { family ->
-      val bankItems = candidateResults.filter { it.family == family && !it.isOracleAlternative }
-      val validWithDelta = bankItems.filter { it.validPath && it.deltaForwardVsReference != null }
-      val validCount = bankItems.count { it.validPath }
-      val invalidCount = bankItems.size - validCount
-      val best = validWithDelta.maxByOrNull { it.deltaForwardVsReference!! }
-      WholeTakeFamilyResult(
-        family = family,
-        bankSearchScore = best?.deltaForwardVsReference,
-        bestCandidateId = best?.candidateId,
-        bestSdkWordIndex = best?.sdkWordIndex,
-        validCandidates = validCount,
-        invalidCandidates = invalidCount,
-        totalCandidates = bankItems.size,
-      )
+    for (candidateResult in candidateResults) {
+      if (candidateResult.isOracleAlternative) {
+        oracleResults.add(candidateResult)
+        continue
+      }
+      val familyIndex = when (candidateResult.family) {
+        CandidateFamily.OMISSION -> 0
+        CandidateFamily.REPETITION -> 1
+        CandidateFamily.SUBSTITUTION -> 2
+        CandidateFamily.WRONG_AYAH -> 3
+        else -> -1
+      }
+      if (familyIndex < 0) continue
+      familyTotals[familyIndex]++
+      if (candidateResult.validPath) {
+        familyValid[familyIndex]++
+        val delta = candidateResult.deltaForwardVsReference
+        if (delta != null) {
+          val currentBest = familyBestCandidates[familyIndex]
+          if (currentBest == null || delta > familyBestDelta[familyIndex]) {
+            familyBestDelta[familyIndex] = delta
+            familyBestCandidates[familyIndex] = candidateResult
+          }
+        }
+      }
     }
 
-    val oracleResults = candidateResults.filter { it.isOracleAlternative }
+    val familyResults = ArrayList<WholeTakeFamilyResult>(familyCount)
+    for (i in 0 until familyCount) {
+      val best = familyBestCandidates[i]
+      val totalCount = familyTotals[i]
+      val validCount = familyValid[i]
+      familyResults.add(
+        WholeTakeFamilyResult(
+          family = bankFamilies[i],
+          bankSearchScore = best?.deltaForwardVsReference,
+          bestCandidateId = best?.candidateId,
+          bestSdkWordIndex = best?.sdkWordIndex,
+          validCandidates = validCount,
+          invalidCandidates = totalCount - validCount,
+          totalCandidates = totalCount,
+        ),
+      )
+    }
 
     val normalizedSessionId = sessionId?.trim()?.takeIf { it.isNotEmpty() }
     val resolvedTakeKey = if (normalizedSessionId != null) "$normalizedSessionId:$takeId" else "legacy:$takeId"

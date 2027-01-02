@@ -95,12 +95,70 @@ internal class PcmRingBuffer(
     )
   }
 
+  /**
+   * Zero-allocation variant of [read] that copies up to [maxSamples] into the
+   * caller-owned [dest] at [destOffset]. Returns the number of samples written
+   * and the same cursor/drop semantics as [read].
+   */
+  @Synchronized
+  fun readInto(
+    fromSample: Long,
+    maxSamples: Int,
+    dest: FloatArray,
+    destOffset: Int = 0,
+  ): PcmReadIntoResult {
+    require(destOffset >= 0 && maxSamples >= 0 && destOffset + maxSamples <= dest.size) {
+      "Invalid readInto destOffset=$destOffset maxSamples=$maxSamples size=${dest.size}"
+    }
+    if (maxSamples == 0) {
+      val clamped = fromSample.coerceIn(oldestAvailableSample(), totalWritten)
+      return PcmReadIntoResult(
+        samplesRead = 0,
+        nextSample = clamped,
+        droppedBeforeRead = clamped > fromSample,
+      )
+    }
+    val oldest = oldestAvailableSample()
+    val start = fromSample.coerceIn(oldest, totalWritten)
+    val dropped = start > fromSample
+    val available = (totalWritten - start).toInt()
+    if (available <= 0) {
+      return PcmReadIntoResult(
+        samplesRead = 0,
+        nextSample = totalWritten,
+        droppedBeforeRead = dropped,
+      )
+    }
+    val toRead = minOf(available, maxSamples)
+    val samplesBehind = (totalWritten - start).toInt()
+    var readPos = writeCursor - samplesBehind
+    if (readPos < 0) {
+      readPos += capacitySamples
+    }
+    val firstCopy = minOf(toRead, capacitySamples - readPos)
+    System.arraycopy(buffer, readPos, dest, destOffset, firstCopy)
+    if (firstCopy < toRead) {
+      System.arraycopy(buffer, 0, dest, destOffset + firstCopy, toRead - firstCopy)
+    }
+    return PcmReadIntoResult(
+      samplesRead = toRead,
+      nextSample = start + toRead.toLong(),
+      droppedBeforeRead = dropped,
+    )
+  }
+
   @Synchronized
   fun clear() {
     writeCursor = 0
     totalWritten = 0L
   }
 }
+
+internal data class PcmReadIntoResult(
+  val samplesRead: Int,
+  val nextSample: Long,
+  val droppedBeforeRead: Boolean,
+)
 
 internal data class PcmReadResult(
   val samples: FloatArray,

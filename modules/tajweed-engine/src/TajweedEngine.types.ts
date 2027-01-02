@@ -209,6 +209,23 @@ export interface TajweedTakeCompletedEvent {
   snapshot?: TajweedTakeSnapshotReport;
 }
 
+/** One throttled high-rate compass reading from the local Android sensor bridge. */
+export interface CompassHeadingEvent {
+  /** Clockwise heading in degrees in [0, 360). */
+  azimuth: number;
+  accuracy: number;
+}
+
+export type CompassHeadingSensorKind =
+  | 'rotation_vector'
+  | 'magnetometer_accelerometer';
+
+export interface StartCompassHeadingResult {
+  started: boolean;
+  sensor: CompassHeadingSensorKind | null;
+  reason: string | null;
+}
+
 /** Diagnostic unit timing from pure-Kotlin CTC/Viterbi forced alignment (`timing_log_probs`, 20 ms frames). */
 export interface TajweedUnitTiming {
   wordIndex: number;
@@ -530,4 +547,5 @@ export type TajweedEngineModuleEvents = {
   onRecognitionChunk: (event: TajweedRecognitionChunkEvent) => void;
   onTakeCompleted: (event: TajweedTakeCompletedEvent) => void;
   onEngineError: (event: TajweedEngineErrorEvent) => void;
+  onCompassHeading: (event: CompassHeadingEvent) => void;
 };

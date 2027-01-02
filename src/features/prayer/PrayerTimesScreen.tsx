@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -11,25 +11,30 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
-import { useAppTheme } from '../../app/providers/PreferencesProvider';
+import { useAppTheme, usePreferences } from '../../app/providers/PreferencesProvider';
 import { AppText } from '../../components/ui/AppText';
 import { Card } from '../../components/ui/Card';
 import { IconButton } from '../../components/ui/IconButton';
-import { SampleBadge } from '../../components/ui/SampleBadge';
 import { Screen } from '../../components/ui/Screen';
 import {
   SegmentedControl,
   type SegmentOption,
 } from '../../components/ui/SegmentedControl';
 import { useLiveClock } from '../../hooks/useLiveClock';
-import {
-  DEFAULT_LOCATION,
-  SAMPLE_MONTHLY_PRAYERS,
-  SAMPLE_NEXT_PRAYER_INDEX,
-  SAMPLE_PRAYER_TIMES,
-  SAMPLE_PRAYER_TIMES_TOMORROW,
-} from '../../data/mock/prayerTimes';
+import { LocationMethodModal } from './components/LocationMethodModal';
 import { PrayerRow } from './components/PrayerRow';
+import {
+  TAMIL_MONTHS,
+  computeDailyPrayerSchedule,
+  computeMonthlyPrayerSchedule,
+  computeNextPrayer,
+  computeQiblaBearing,
+  formatCountdownTamil,
+  getMadhabLabelTamil,
+  getMethodLabel,
+  hasAnyPrayerOffset,
+  type PrayerId,
+} from './prayerCalculator';
 import type { RootStackParamList } from '../../navigation/types';
 
 type PrayerView = 'today' | 'tomorrow' | 'month';
@@ -40,22 +45,106 @@ const VIEWS: readonly SegmentOption<PrayerView>[] = [
   { value: 'month', label: 'மாதவாரி' },
 ];
 
+const MONTH_PRAYER_LABELS = ['பஜர்', 'லுஹர்', 'அஸ்ர்', 'மக்ரிப்', 'இஷா'];
+
 export function PrayerTimesScreen() {
   const theme = useAppTheme();
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const now = useLiveClock();
+  const { prayerSettings, setPrayerSettings } = usePreferences();
+  const now = useLiveClock(10_000, { minuteOnly: true });
   const [view, setView] = useState<PrayerView>('today');
-  const [refreshed, setRefreshed] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [monthOffset, setMonthOffset] = useState(0);
 
   const hours = now.getHours();
   const displayHour = hours % 12 === 0 ? 12 : hours % 12;
   const minutes = String(now.getMinutes()).padStart(2, '0');
-  const seconds = String(now.getSeconds()).padStart(2, '0');
   const meridiem = hours < 12 ? 'AM' : 'PM';
 
-  const todayRows =
-    view === 'tomorrow' ? SAMPLE_PRAYER_TIMES_TOMORROW : SAMPLE_PRAYER_TIMES;
+  const dayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+  const minuteKey = `${dayKey}-${now.getHours()}-${now.getMinutes()}`;
+
+  const todaySchedule = useMemo(
+    () =>
+      computeDailyPrayerSchedule(
+        prayerSettings.location.latitude,
+        prayerSettings.location.longitude,
+        now,
+        prayerSettings.method,
+        prayerSettings.madhab,
+        prayerSettings.offsets,
+      ),
+    // Recompute only when date, location, method, madhab, or offsets change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dayKey, prayerSettings],
+  );
+
+  const tomorrowSchedule = useMemo(() => {
+    if (view !== 'tomorrow') {
+      return null;
+    }
+    const tomorrow = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+    );
+    return computeDailyPrayerSchedule(
+      prayerSettings.location.latitude,
+      prayerSettings.location.longitude,
+      tomorrow,
+      prayerSettings.method,
+      prayerSettings.madhab,
+      prayerSettings.offsets,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dayKey, prayerSettings, view]);
+
+  const nextPrayer = useMemo(
+    () => computeNextPrayer(prayerSettings, now),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [minuteKey, prayerSettings],
+  );
+
+  const selectedMonthDate = useMemo(
+    () => new Date(now.getFullYear(), now.getMonth() + monthOffset, 1),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dayKey, monthOffset],
+  );
+  const selectedYear = selectedMonthDate.getFullYear();
+  const selectedMonthIndex = selectedMonthDate.getMonth();
+  const selectedMonthLabel = `${TAMIL_MONTHS[selectedMonthIndex] ?? ''} ${selectedYear}`;
+
+  const monthlyRows = useMemo(
+    () =>
+      view === 'month'
+        ? computeMonthlyPrayerSchedule(
+            prayerSettings,
+            selectedYear,
+            selectedMonthIndex,
+          )
+        : [],
+    [prayerSettings, selectedMonthIndex, selectedYear, view],
+  );
+
+  const qiblaBearing = useMemo(
+    () =>
+      computeQiblaBearing(
+        prayerSettings.location.latitude,
+        prayerSettings.location.longitude,
+      ),
+    [prayerSettings.location.latitude, prayerSettings.location.longitude],
+  );
+
+  const activeRows =
+    view === 'tomorrow' && tomorrowSchedule
+      ? tomorrowSchedule.rows
+      : todaySchedule.rows;
+  const offsetsActive = hasAnyPrayerOffset(prayerSettings.offsets);
+  const methodSummary = `${getMethodLabel(prayerSettings.method)} · ${getMadhabLabelTamil(prayerSettings.madhab)}${offsetsActive ? ' · ±' : ''}`;
+  const timezoneLabel = `UTC${now.getTimezoneOffset() <= 0 ? '+' : '-'}${String(Math.floor(Math.abs(now.getTimezoneOffset()) / 60)).padStart(2, '0')}:${String(Math.abs(now.getTimezoneOffset()) % 60).padStart(2, '0')}`;
+  const handleOpenSettings = useCallback(() => setSettingsModalOpen(true), []);
+  const handleCloseSettings = useCallback(() => setSettingsModalOpen(false), []);
 
   return (
     <Screen edges={['top', 'left', 'right']}>
@@ -73,10 +162,15 @@ export function PrayerTimesScreen() {
         <View style={{ flex: 1 }}>
           <AppText variant="title">தொழுகை நேரங்கள்</AppText>
           <AppText variant="caption" style={{ marginTop: 2 }}>
-            {DEFAULT_LOCATION.districtTamil}
+            {prayerSettings.location.districtTamil}
           </AppText>
         </View>
-        <SampleBadge />
+        <IconButton
+          name="options-outline"
+          label="இருப்பிடம் மற்றும் நேரத் திருத்தம்"
+          onPress={handleOpenSettings}
+          variant="soft"
+        />
       </View>
 
       <ScrollView
@@ -86,29 +180,31 @@ export function PrayerTimesScreen() {
         }}
         showsVerticalScrollIndicator={false}
       >
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            backgroundColor: theme.colors.surface,
-            borderRadius: theme.radii.md,
-            borderWidth: 1,
-            borderColor: theme.colors.border,
-            paddingHorizontal: theme.spacing.md,
-            paddingVertical: 10,
-          }}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`இருப்பிடம்: ${prayerSettings.location.nameTamil}. மாற்றத் தட்டவும்`}
+          onPress={handleOpenSettings}
+          style={({ pressed }) => [
+            {
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              backgroundColor: theme.colors.surface,
+              borderRadius: theme.radii.md,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              paddingHorizontal: theme.spacing.md,
+              paddingVertical: 10,
+              opacity: pressed ? 0.8 : 1,
+            },
+          ]}
         >
-          <View
-            accessible
-            accessibilityLabel={`இருப்பிடம்: ${DEFAULT_LOCATION.nameTamil}`}
-            style={{ flexDirection: 'row', alignItems: 'center' }}
-          >
+          <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
             <View
               style={{
-                width: 30,
-                height: 30,
-                borderRadius: 15,
+                width: 32,
+                height: 32,
+                borderRadius: 16,
                 backgroundColor: theme.colors.primarySoft,
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -116,39 +212,40 @@ export function PrayerTimesScreen() {
               }}
             >
               <Ionicons
-                name="location"
+                name={
+                  prayerSettings.location.source === 'gps'
+                    ? 'locate'
+                    : 'location'
+                }
                 size={15}
                 color={theme.colors.primary}
               />
             </View>
-            <View>
-              <AppText variant="label" style={{ fontSize: 12 }}>
-                {DEFAULT_LOCATION.nameTamil}
+            <View style={{ flex: 1 }}>
+              <AppText variant="label" style={{ fontSize: 12 }} numberOfLines={1}>
+                {prayerSettings.location.nameTamil}
               </AppText>
-              <AppText variant="caption" style={{ fontSize: 9 }}>
-                {DEFAULT_LOCATION.timezone}
+              <AppText variant="caption" style={{ fontSize: 10 }} numberOfLines={1}>
+                {methodSummary} · {timezoneLabel}
               </AppText>
             </View>
           </View>
 
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
             <AppText
-              variant="caption"
-              color={
-                refreshed ? theme.colors.success : theme.colors.textMuted
-              }
-              style={{ fontSize: 9, marginRight: 2 }}
+              variant="label"
+              color={theme.colors.primary}
+              style={{ fontSize: 10 }}
             >
-              {refreshed ? 'புதுப்பிக்கப்பட்டது' : 'மாதிரி இருப்பிடம்'}
+              மாற்று
             </AppText>
-            <IconButton
-              name="refresh"
-              label="தொழுகை நேரங்களைப் புதுப்பி"
-              onPress={() => setRefreshed(true)}
-              size={16}
+            <Ionicons
+              name="chevron-forward"
+              size={15}
+              color={theme.colors.primary}
             />
           </View>
-        </View>
+        </Pressable>
 
         <View style={{ alignItems: 'center', marginTop: theme.spacing.xl }}>
           <View style={{ flexDirection: 'row', alignItems: 'flex-end' }}>
@@ -169,20 +266,207 @@ export function PrayerTimesScreen() {
             >
               {meridiem}
             </AppText>
-            <AppText
-              variant="caption"
-              color={theme.colors.textMuted}
-              style={{ marginBottom: 10, marginLeft: 4 }}
-            >
-              {seconds}
-            </AppText>
           </View>
-          <AppText variant="caption" style={{ fontSize: 10 }}>
-            சாதனத்தின் உள்ளூர் நேரம்
+          <AppText variant="caption" color={theme.colors.primary}>
+            {nextPrayer.isTomorrow ? 'நாளை ' : ''}
+            {nextPrayer.prayer.nameTamil} ·{' '}
+            {formatCountdownTamil(nextPrayer.minutesRemaining)}
           </AppText>
         </View>
 
-        <Card style={{ marginTop: theme.spacing.lg, padding: theme.spacing.md }}>
+        <View style={{ marginTop: theme.spacing.lg }}>
+          <SegmentedControl options={VIEWS} value={view} onChange={setView} />
+        </View>
+
+        {view === 'month' ? (
+          <Card
+            padded={false}
+            style={{ marginTop: theme.spacing.md, overflow: 'hidden' }}
+          >
+            <View
+              style={[
+                styles.rowBetween,
+                {
+                  paddingHorizontal: theme.spacing.sm,
+                  paddingVertical: 6,
+                  borderBottomWidth: StyleSheet.hairlineWidth,
+                  borderBottomColor: theme.colors.divider,
+                },
+              ]}
+            >
+              <IconButton
+                name="chevron-back"
+                label="முந்தைய மாதம்"
+                onPress={() => setMonthOffset((prev) => prev - 1)}
+                size={18}
+              />
+              <AppText variant="subheading" style={{ fontSize: 14 }}>
+                {selectedMonthLabel}
+              </AppText>
+              <IconButton
+                name="chevron-forward"
+                label="அடுத்த மாதம்"
+                onPress={() => setMonthOffset((prev) => prev + 1)}
+                size={18}
+              />
+            </View>
+            <View
+              style={{
+                backgroundColor: theme.colors.primarySoft,
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+                flexDirection: 'row',
+              }}
+            >
+              <AppText
+                variant="label"
+                color={theme.colors.onPrimarySoft}
+                style={{ width: 42, fontSize: 9 }}
+              >
+                தேதி
+              </AppText>
+              {MONTH_PRAYER_LABELS.map((label) => (
+                <AppText
+                  key={label}
+                  variant="label"
+                  color={theme.colors.onPrimarySoft}
+                  align="center"
+                  style={{ flex: 1, fontSize: 9 }}
+                >
+                  {label}
+                </AppText>
+              ))}
+            </View>
+            {monthlyRows.map((row, index) => {
+              const isTodayRow =
+                monthOffset === 0 && row.day === now.getDate();
+              return (
+                <View
+                  key={row.day}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    paddingHorizontal: 10,
+                    paddingVertical: 9,
+                    backgroundColor: isTodayRow
+                      ? theme.colors.primarySoft
+                      : 'transparent',
+                    borderTopWidth:
+                      index === 0 ? 0 : StyleSheet.hairlineWidth,
+                    borderTopColor: theme.colors.divider,
+                  }}
+                >
+                  <View style={{ width: 42 }}>
+                    <AppText
+                      variant="label"
+                      color={
+                        isTodayRow
+                          ? theme.colors.onPrimarySoft
+                          : theme.colors.text
+                      }
+                      style={{ fontSize: 11 }}
+                    >
+                      {row.day}
+                    </AppText>
+                    <AppText variant="caption" style={{ fontSize: 7 }}>
+                      {row.weekday}
+                    </AppText>
+                  </View>
+                  {[row.fajr, row.dhuhr, row.asr, row.maghrib, row.isha].map(
+                    (time, timeIndex) => (
+                      <AppText
+                        key={`${row.day}-${timeIndex}`}
+                        variant="caption"
+                        align="center"
+                        color={
+                          isTodayRow
+                            ? theme.colors.onPrimarySoft
+                            : theme.colors.textSecondary
+                        }
+                        style={{
+                          flex: 1,
+                          fontSize: 9,
+                          fontVariant: ['tabular-nums'],
+                        }}
+                      >
+                        {time}
+                      </AppText>
+                    ),
+                  )}
+                </View>
+              );
+            })}
+          </Card>
+        ) : (
+          <View style={{ marginTop: theme.spacing.md }}>
+            <View
+              style={[
+                styles.rowBetween,
+                { marginBottom: theme.spacing.sm },
+              ]}
+            >
+              <AppText variant="caption" style={{ fontSize: 11 }}>
+                {view === 'tomorrow' ? 'நாளைக்கான நேரங்கள்' : 'இன்றைய நேரங்கள்'}
+              </AppText>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="தொழுகை நேரங்களைத் திருத்து"
+                onPress={() => navigation.navigate('PrayerAdjust')}
+                style={({ pressed }) => [
+                  styles.editButton,
+                  {
+                    backgroundColor: offsetsActive
+                      ? theme.colors.goldSoft
+                      : theme.colors.surface,
+                    borderColor: offsetsActive
+                      ? theme.colors.gold
+                      : theme.colors.border,
+                    borderRadius: theme.radii.pill,
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="create-outline"
+                  size={15}
+                  color={
+                    offsetsActive
+                      ? theme.colors.goldText
+                      : theme.colors.primary
+                  }
+                  style={{ marginRight: 5 }}
+                />
+                <AppText
+                  variant="label"
+                  color={
+                    offsetsActive
+                      ? theme.colors.goldText
+                      : theme.colors.primary
+                  }
+                >
+                  {offsetsActive ? 'திருத்து (±)' : 'திருத்து'}
+                </AppText>
+              </Pressable>
+            </View>
+            {activeRows.map((prayer, index) => {
+              const prayerId = prayer.id as PrayerId;
+              return (
+                <PrayerRow
+                  key={prayer.id}
+                  prayer={prayer}
+                  highlighted={
+                    view === 'today' &&
+                    !nextPrayer.isTomorrow &&
+                    index === nextPrayer.index
+                  }
+                  offsetMinutes={prayerSettings.offsets[prayerId]}
+                />
+              );
+            })}
+          </View>
+        )}
+
+        <Card style={{ marginTop: theme.spacing.md, padding: theme.spacing.md }}>
           <View style={styles.rowBetween}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <View
@@ -207,7 +491,7 @@ export function PrayerTimesScreen() {
                   தொழுகை அறிவிப்புகள்
                 </AppText>
                 <AppText variant="caption" style={{ fontSize: 9 }}>
-                  இன்னும் இயக்கப்படவில்லை
+                  அடுத்த கட்டத்தில் இணைக்கப்படும்
                 </AppText>
               </View>
             </View>
@@ -222,143 +506,7 @@ export function PrayerTimesScreen() {
               thumbColor={theme.colors.textMuted}
             />
           </View>
-
-          <View
-            style={{
-              height: StyleSheet.hairlineWidth,
-              backgroundColor: theme.colors.divider,
-              marginVertical: 10,
-            }}
-          />
-
-          <View style={styles.rowBetween}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Ionicons
-                name="volume-medium-outline"
-                size={17}
-                color={theme.colors.primary}
-                style={{ marginRight: 8 }}
-              />
-              <AppText variant="bodySmall">அறிவிப்பு ஒலி</AppText>
-            </View>
-            <AppText variant="caption" style={{ fontSize: 10 }}>
-              இன்னும் இல்லை
-            </AppText>
-          </View>
-
-          <AppText
-            variant="caption"
-            color={theme.colors.textMuted}
-            style={{ fontSize: 9, lineHeight: 15, marginTop: 10 }}
-          >
-            அறிவிப்பு ஒலி, அலாரம் மற்றும் பேட்டரி அனுமதி ஆகியவை மாதிரிக்
-            காட்சிகள் மட்டுமே; எந்த அமைப்பும் இன்னும் இணைக்கப்படவில்லை.
-          </AppText>
         </Card>
-
-        <View style={{ marginTop: theme.spacing.lg }}>
-          <SegmentedControl options={VIEWS} value={view} onChange={setView} />
-        </View>
-
-        {view === 'month' ? (
-          <Card
-            padded={false}
-            style={{ marginTop: theme.spacing.md, overflow: 'hidden' }}
-          >
-            <View
-              style={{
-                backgroundColor: theme.colors.primarySoft,
-                paddingHorizontal: 10,
-                paddingVertical: 8,
-                flexDirection: 'row',
-              }}
-            >
-              <AppText
-                variant="label"
-                color={theme.colors.onPrimarySoft}
-                style={{ width: 42, fontSize: 9 }}
-              >
-                தேதி
-              </AppText>
-              {['பஜர்', 'லுஹர்', 'அஸ்ர்', 'மக்ரிப்', 'இஷா'].map((label) => (
-                <AppText
-                  key={label}
-                  variant="label"
-                  color={theme.colors.onPrimarySoft}
-                  align="center"
-                  style={{ flex: 1, fontSize: 9 }}
-                >
-                  {label}
-                </AppText>
-              ))}
-            </View>
-            {SAMPLE_MONTHLY_PRAYERS.map((row, index) => (
-              <View
-                key={row.day}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  paddingHorizontal: 10,
-                  paddingVertical: 9,
-                  borderTopWidth:
-                    index === 0 ? 0 : StyleSheet.hairlineWidth,
-                  borderTopColor: theme.colors.divider,
-                }}
-              >
-                <View style={{ width: 42 }}>
-                  <AppText variant="label" style={{ fontSize: 11 }}>
-                    {row.day}
-                  </AppText>
-                  <AppText variant="caption" style={{ fontSize: 7 }}>
-                    {row.weekday}
-                  </AppText>
-                </View>
-                {[row.fajr, row.dhuhr, row.asr, row.maghrib, row.isha].map(
-                  (time, timeIndex) => (
-                    <AppText
-                      key={`${row.day}-${timeIndex}`}
-                      variant="caption"
-                      align="center"
-                      style={{ flex: 1, fontSize: 9 }}
-                    >
-                      {time}
-                    </AppText>
-                  ),
-                )}
-              </View>
-            ))}
-            <View
-              style={{
-                padding: 10,
-                borderTopWidth: StyleSheet.hairlineWidth,
-                borderTopColor: theme.colors.divider,
-              }}
-            >
-              <AppText variant="caption" style={{ fontSize: 9 }}>
-                மாதிரி அட்டவணை · நவம்பர் 2026 · AlAdhan ஒருங்கிணைப்பு
-                இன்னும் இல்லை
-              </AppText>
-            </View>
-          </Card>
-        ) : (
-          <View style={{ marginTop: theme.spacing.md }}>
-            {view === 'tomorrow' ? (
-              <AppText
-                variant="caption"
-                style={{ fontSize: 10, marginBottom: 8, marginLeft: 4 }}
-              >
-                நாளைக்கான மாதிரி நேரங்கள்
-              </AppText>
-            ) : null}
-            {todayRows.map((prayer, index) => (
-              <PrayerRow
-                key={prayer.id}
-                prayer={prayer}
-                highlighted={view === 'today' && index === SAMPLE_NEXT_PRAYER_INDEX}
-              />
-            ))}
-          </View>
-        )}
 
         <Pressable
           accessibilityRole="button"
@@ -408,8 +556,7 @@ export function PrayerTimesScreen() {
               color={theme.colors.headerMuted}
               style={{ fontSize: 10 }}
             >
-              {DEFAULT_LOCATION.qiblaBearing.toFixed(1)}° ·{' '}
-              {DEFAULT_LOCATION.nameTamil}
+              {qiblaBearing.toFixed(1)}° · {prayerSettings.location.nameTamil}
             </AppText>
           </View>
           <Ionicons
@@ -418,16 +565,14 @@ export function PrayerTimesScreen() {
             color={theme.colors.headerMuted}
           />
         </Pressable>
-
-        <AppText
-          variant="caption"
-          align="center"
-          style={{ fontSize: 10, lineHeight: 16, marginTop: theme.spacing.lg }}
-        >
-          நேரங்கள் வடிவமைப்புக்கான மாதிரி. AlAdhan API, இருப்பிட அனுமதி மற்றும்
-          அறிவிப்பு திட்டமிடல் இன்னும் இணைக்கப்படவில்லை.
-        </AppText>
       </ScrollView>
+
+      <LocationMethodModal
+        visible={settingsModalOpen}
+        settings={prayerSettings}
+        onClose={handleCloseSettings}
+        onUpdate={setPrayerSettings}
+      />
     </Screen>
   );
 }
@@ -437,5 +582,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  editButton: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

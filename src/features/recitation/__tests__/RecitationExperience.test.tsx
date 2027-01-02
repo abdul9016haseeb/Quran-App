@@ -129,8 +129,10 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
     expect(screen.queryByText(/سُورَةُ/u)).toBeNull();
     expect(screen.queryByText('test-tamil-112-2')).toBeNull();
     expect(
-      screen.getByText('மைக் (R&D) தயார் · ஓதத் தொடங்கு'),
+      screen.getByRole('button', { name: 'மைக் பதிவைத் தொடங்கு' }),
     ).toBeOnTheScreen();
+    expect(screen.queryByText('மைக் (R&D) தயார் · ஓதத் தொடங்கு')).toBeNull();
+    expect(screen.queryByTestId('live-phonetic-strip')).toBeNull();
 
     await fireEvent.press(screen.getByRole('button', { name: 'வாசிப்பில் திற' }));
     expect(mockNavigation.navigate).toHaveBeenCalledWith('SurahReader', {
@@ -197,22 +199,21 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
     });
 
     expect(
-      screen.getByText('மாதிரி முடிந்தது · பிழைகள் பட்டியலைப் பார்க்கவும்'),
-    ).toBeOnTheScreen();
-    expect(
-      screen.getByRole('button', { name: '1 பிழை, பட்டியலைப் பார்' }),
+      screen.getByRole('button', {
+        name: 'பிழை பட்டியல் மற்றும் பகுப்பாய்வு (1 பிழைகள்)',
+      }),
     ).toBeOnTheScreen();
 
     await fireEvent.press(
-      screen.getByRole('button', { name: '1 பிழை, பட்டியலைப் பார்' }),
+      screen.getByRole('button', {
+        name: 'பிழை பட்டியல் மற்றும் பகுப்பாய்வு (1 பிழைகள்)',
+      }),
     );
-    expect(screen.getByText('பிழைகள்')).toBeOnTheScreen();
+    expect(screen.getByText('1 குறிப்பு')).toBeOnTheScreen();
     expect(screen.getByText('தவறான சொல்')).toBeOnTheScreen();
     expect(screen.getByText('எதிர்பார்த்தது')).toBeOnTheScreen();
 
-    await fireEvent.press(
-      screen.getByRole('button', { name: 'கடந்த பிழைகளைப் பார்' }),
-    );
+    await fireEvent.press(screen.getByText('கடந்தவை'));
     expect(screen.getByText('கடந்த பிழைகள்')).toBeOnTheScreen();
   });
 
@@ -270,7 +271,7 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
     });
 
     expect(
-      screen.getByText('மைக் (R&D) தயார் · ஓதத் தொடங்கு'),
+      screen.getByRole('button', { name: 'மைக் பதிவைத் தொடங்கு' }),
     ).toBeOnTheScreen();
     expect(screen.getByText('أَحَدٌ')).toBeOnTheScreen();
 
@@ -536,8 +537,11 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
 
       await renderExperience(112, 1);
       expect(
-        await screen.findByText('மைக் (R&D) தயார் · ஓதத் தொடங்கு'),
+        await screen.findByRole('button', { name: 'மைக் பதிவைத் தொடங்கு' }),
       ).toBeOnTheScreen();
+      await act(async () => {
+        await Promise.resolve();
+      });
       expect(tajweedMock.prepareModel).toHaveBeenCalledTimes(1);
       expect(tajweedMock.fetchReferencePack).not.toHaveBeenCalled();
 
@@ -727,6 +731,10 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
       });
 
       await fireEvent.press(
+        screen.getByRole('button', { name: 'பிழை பட்டியலைத் திற' }),
+      );
+      await fireEvent.press(screen.getByText('ஆய்வு'));
+      await fireEvent.press(
         await screen.findByRole('button', { name: 'பகுப்பாய்வு செய்' }),
       );
 
@@ -735,7 +743,7 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
           'பகுப்பாய்வு (77:47) · பல வசனப் பதிவு (ஒரு வசன மதிப்பீடு பொருந்தாது)',
         ),
       ).toBeOnTheScreen();
-      expect(screen.queryByText(/பிழை/)).toBeNull();
+      expect(screen.queryByTestId('live-phonetic-strip')).toBeNull();
     } finally {
       tajweedMock.addTakeCompletedListener = origCompleted;
       tajweedMock.analyzeWholeTake = origAnalyze;
@@ -819,6 +827,10 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
       });
 
       await fireEvent.press(
+        screen.getByRole('button', { name: 'பிழை பட்டியலைத் திற' }),
+      );
+      await fireEvent.press(screen.getByText('ஆய்வு'));
+      await fireEvent.press(
         await screen.findByRole('button', { name: 'பகுப்பாய்வு செய்' }),
       );
 
@@ -827,7 +839,7 @@ describe('RecitationExperience (Tarteel-inspired UI)', () => {
           'பகுப்பாய்வு (76:7) · பகுதிப் பதிவு (4/48 அலகுகள் · முழு வசன மதிப்பீடு பொருந்தாது)',
         ),
       ).toBeOnTheScreen();
-      expect(screen.queryByText(/பிழை/)).toBeNull();
+      expect(screen.queryByTestId('live-phonetic-strip')).toBeNull();
     } finally {
       tajweedMock.addTakeCompletedListener = origCompleted;
       tajweedMock.analyzeWholeTake = origAnalyze;

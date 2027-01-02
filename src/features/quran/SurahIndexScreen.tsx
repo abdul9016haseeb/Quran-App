@@ -2,10 +2,16 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import {
+  FlatList,
+  Pressable,
+  StyleSheet,
+  View,
+  type ListRenderItemInfo,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
-import { useAppTheme } from '../../app/providers/PreferencesProvider';
+import { useAppTheme, usePreferences } from '../../app/providers/PreferencesProvider';
 import { AppText } from '../../components/ui/AppText';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
@@ -17,6 +23,7 @@ import {
   type SegmentOption,
 } from '../../components/ui/SegmentedControl';
 import { MOCK_SURAHS, TOTAL_SURAH_COUNT } from '../../data/mock/surahs';
+import type { Surah } from '../../types/content';
 import { SurahRow } from './components/SurahRow';
 import type { RootStackParamList } from '../../navigation/types';
 
@@ -30,6 +37,8 @@ const MODES: readonly SegmentOption<ListMode>[] = [
 
 export function SurahIndexScreen() {
   const theme = useAppTheme();
+  const { bookmarks } = usePreferences();
+  const latestBookmark = bookmarks[0] ?? null;
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [query, setQuery] = useState('');
@@ -60,110 +69,88 @@ export function SurahIndexScreen() {
           placeholder="அத்தியாயம் அல்லது எண் தேடுங்கள்…"
         />
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="மாதிரித் தொடர் வாசிப்பு: அல்பகரா, வசனம் 255"
-          onPress={() => navigation.navigate('SurahReader', { surahId: 2 })}
-          style={({ pressed }) => [
-            {
-              marginTop: theme.spacing.md,
-              borderRadius: theme.radii.md,
-              backgroundColor: theme.colors.primarySoft,
-              padding: theme.spacing.md,
-              flexDirection: 'row',
-              alignItems: 'center',
-              opacity: pressed ? 0.78 : 1,
-            },
-          ]}
-        >
-          <View
-            style={{
-              width: 38,
-              height: 38,
-              borderRadius: 19,
-              backgroundColor: theme.colors.surface,
-              alignItems: 'center',
-              justifyContent: 'center',
-              marginRight: 10,
-            }}
+        {latestBookmark ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`தொடர் வாசிப்பு: ${latestBookmark.surahName}, வசனம் ${latestBookmark.ayahNumber}`}
+            onPress={() =>
+              navigation.navigate('SurahReader', {
+                surahId: latestBookmark.surahId,
+                ayahNumber: latestBookmark.ayahNumber,
+              })
+            }
+            style={({ pressed }) => [
+              {
+                marginTop: theme.spacing.md,
+                borderRadius: theme.radii.md,
+                backgroundColor: theme.colors.primarySoft,
+                padding: theme.spacing.md,
+                flexDirection: 'row',
+                alignItems: 'center',
+                opacity: pressed ? 0.78 : 1,
+              },
+            ]}
           >
+            <View
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 19,
+                backgroundColor: theme.colors.surface,
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginRight: 10,
+              }}
+            >
+              <Ionicons
+                name="bookmark"
+                size={17}
+                color={theme.colors.primary}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <AppText
+                variant="caption"
+                color={theme.colors.onPrimarySoft}
+                style={{ fontSize: 10 }}
+              >
+                தொடர் வாசிப்பு · கடைசி குறிப்பு
+              </AppText>
+              <AppText
+                variant="subheading"
+                color={theme.colors.onPrimarySoft}
+                style={{ fontSize: 15 }}
+              >
+                {latestBookmark.surahName} : வசனம் {latestBookmark.ayahNumber}
+              </AppText>
+            </View>
             <Ionicons
-              name="bookmark-outline"
+              name="arrow-forward"
               size={17}
-              color={theme.colors.primary}
+              color={theme.colors.onPrimarySoft}
             />
-          </View>
-          <View style={{ flex: 1 }}>
-            <AppText
-              variant="caption"
-              color={theme.colors.onPrimarySoft}
-              style={{ fontSize: 10 }}
-            >
-              தொடர் வாசிப்பு · மாதிரி
-            </AppText>
-            <AppText
-              variant="subheading"
-              color={theme.colors.onPrimarySoft}
-              style={{ fontSize: 15 }}
-            >
-              அல்பகரா : வசனம் 255
-            </AppText>
-          </View>
-          <Ionicons
-            name="arrow-forward"
-            size={17}
-            color={theme.colors.onPrimarySoft}
-          />
-        </Pressable>
+          </Pressable>
+        ) : null}
 
         <View style={{ marginTop: theme.spacing.lg }}>
           <SegmentedControl options={MODES} value={mode} onChange={setMode} />
         </View>
 
-        {mode === 'surah' ? (
-          <View style={[styles.rowBetween, { marginTop: theme.spacing.lg, marginBottom: 4 }]}>
+        {mode === 'surah' && query ? (
+          <View
+            style={[
+              styles.rowBetween,
+              { marginTop: theme.spacing.lg, marginBottom: 6 },
+            ]}
+          >
             <AppText variant="caption">
-              {query
-                ? `${filtered.length} முடிவுகள்`
-                : `${TOTAL_SURAH_COUNT} அத்தியாயங்கள்`}
-            </AppText>
-            <AppText variant="caption" style={{ fontSize: 10 }}>
-              அனைத்தும் (114)
+              {`${filtered.length} முடிவுகள்`}
             </AppText>
           </View>
         ) : null}
       </View>
     ),
-    [query, navigation, mode, filtered.length, theme]
-  );
-
-  const renderFooter = useMemo(
-    () => (
-      <View
-        style={{
-          marginTop: theme.spacing.lg,
-          flexDirection: 'row',
-          alignItems: 'flex-start',
-          paddingHorizontal: 4,
-          paddingBottom: theme.spacing.xxxl,
-        }}
-      >
-        <Ionicons
-          name="information-circle-outline"
-          size={15}
-          color={theme.colors.textMuted}
-          style={{ marginTop: 1, marginRight: 6 }}
-        />
-        <AppText
-          variant="caption"
-          style={{ flex: 1, fontSize: 10, lineHeight: 16 }}
-        >
-          அனைத்து 114 அத்தியாயங்களும் உத்மானி அரபு மூலத்துடனும் ஷேக் உமர்
-          ஷரீஃப் அவர்களின் தமிழாக்கத்துடனும் ஆஃப்லைனில் வாசிக்கக் கிடைக்கின்றன.
-        </AppText>
-      </View>
-    ),
-    [theme]
+    [query, navigation, mode, filtered.length, latestBookmark, theme]
   );
 
   const handleSelectSurah = useCallback(
@@ -173,18 +160,38 @@ export function SurahIndexScreen() {
     [navigation]
   );
 
-  const surahRows = useMemo(
-    () =>
-      filtered.map((item, index) => (
-        <SurahRow
-          key={item.id}
-          surah={item}
-          showDivider={index !== filtered.length - 1}
-          onSelect={handleSelectSurah}
-        />
-      )),
-    [filtered, handleSelectSurah]
+  const renderSurahRow = useCallback(
+    ({ item, index }: ListRenderItemInfo<Surah>) => {
+      const isFirst = index === 0;
+      const isLast = index === filtered.length - 1;
+      return (
+        <View
+          style={[
+            styles.rowFrame,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+              borderTopWidth: isFirst ? 1 : 0,
+              borderBottomWidth: isLast ? 1 : 0,
+              borderTopLeftRadius: isFirst ? theme.radii.lg : 0,
+              borderTopRightRadius: isFirst ? theme.radii.lg : 0,
+              borderBottomLeftRadius: isLast ? theme.radii.lg : 0,
+              borderBottomRightRadius: isLast ? theme.radii.lg : 0,
+            },
+          ]}
+        >
+          <SurahRow
+            surah={item}
+            showDivider={!isLast}
+            onSelect={handleSelectSurah}
+          />
+        </View>
+      );
+    },
+    [filtered.length, handleSelectSurah, theme]
   );
+
+  const keyExtractor = useCallback((item: Surah) => String(item.id), []);
 
   const contentContainerStyle = useMemo(
     () => ({
@@ -192,6 +199,20 @@ export function SurahIndexScreen() {
       paddingBottom: theme.spacing.xxxl,
     }),
     [theme.spacing.lg, theme.spacing.xxxl]
+  );
+
+  const emptyListFooter = useMemo(
+    () =>
+      mode === 'surah' && filtered.length === 0 ? (
+        <Card style={{ marginTop: theme.spacing.md }}>
+          <EmptyState
+            icon="search-outline"
+            title="முடிவுகள் இல்லை"
+            description="வேறு அத்தியாயப் பெயர் அல்லது எண்ணை முயலுங்கள்."
+          />
+        </Card>
+      ) : undefined,
+    [filtered.length, mode, theme.spacing.md]
   );
 
   return (
@@ -230,26 +251,16 @@ export function SurahIndexScreen() {
       </View>
 
       {mode === 'surah' ? (
-        <ScrollView
+        <FlatList<Surah>
+          data={filtered}
+          keyExtractor={keyExtractor}
+          renderItem={renderSurahRow}
+          ListHeaderComponent={renderHeader}
+          ListFooterComponent={emptyListFooter}
           contentContainerStyle={contentContainerStyle}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          removeClippedSubviews
-        >
-          {renderHeader}
-          {surahRows.length > 0 ? (
-            surahRows
-          ) : (
-            <Card style={{ marginTop: theme.spacing.md }}>
-              <EmptyState
-                icon="search-outline"
-                title="முடிவுகள் இல்லை"
-                description="வேறு அத்தியாயப் பெயர் அல்லது எண்ணை முயலுங்கள்."
-              />
-            </Card>
-          )}
-          {renderFooter}
-        </ScrollView>
+        />
       ) : (
         <View style={{ paddingHorizontal: theme.spacing.lg }}>
           {renderHeader}
@@ -273,5 +284,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  rowFrame: {
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    overflow: 'hidden',
   },
 });

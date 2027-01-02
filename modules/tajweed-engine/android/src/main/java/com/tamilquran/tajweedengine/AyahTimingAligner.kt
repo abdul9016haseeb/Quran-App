@@ -119,6 +119,50 @@ object AyahTimingAligner {
     val wordUnitCounts: IntArray,
   )
 
+  /**
+   * Reusable JVM scratch buffers for [runViterbi]. Backpointers and score rows are overwritten
+   * for every reachable cell, so only the initialized rows need resetting between calls.
+   * Buffers above [MAX_RETAINED_BACKPOINTER_BYTES] are released after the call completes so an
+   * outlier long take does not pin tens of MiB on low-RAM devices.
+   */
+  private class ViterbiScratch {
+    var scoresA: DoubleArray = DoubleArray(0)
+    var scoresB: DoubleArray = DoubleArray(0)
+    var backpointers: ByteArray = ByteArray(0)
+    var statePath: IntArray = IntArray(0)
+    var unitStartFrames: IntArray = IntArray(0)
+    var unitEndFramesExclusive: IntArray = IntArray(0)
+
+    fun ensure(stateCount: Int, dpCells: Int, frameCount: Int, acousticUnitCount: Int) {
+      if (scoresA.size < stateCount) {
+        scoresA = DoubleArray(stateCount)
+        scoresB = DoubleArray(stateCount)
+      }
+      if (backpointers.size < dpCells) {
+        backpointers = ByteArray(dpCells)
+      }
+      if (statePath.size < frameCount) {
+        statePath = IntArray(frameCount)
+      }
+      if (unitStartFrames.size < acousticUnitCount) {
+        unitStartFrames = IntArray(acousticUnitCount)
+      }
+      if (unitEndFramesExclusive.size < acousticUnitCount) {
+        unitEndFramesExclusive = IntArray(acousticUnitCount)
+      }
+    }
+
+    fun releaseOversized() {
+      if (backpointers.size > MAX_RETAINED_BACKPOINTER_BYTES) {
+        backpointers = ByteArray(0)
+      }
+    }
+  }
+
+  private const val MAX_RETAINED_BACKPOINTER_BYTES = 4 * 1024 * 1024
+  private val viterbiScratchLock = Any()
+  private val viterbiScratch = ViterbiScratch()
+
   fun align(
     input: AlignmentInput,
     maxDpCells: Long = DEFAULT_MAX_DP_CELLS,
@@ -355,27 +399,67 @@ object AyahTimingAligner {
     frameMs: Int,
     normalized: NormalizedReference,
     dpCellCount: Long,
-  ): AlignmentOutcome {
+  ): AlignmentOutcome = synchronized(viterbiScratchLock) {
     val stateTokens = normalized.stateTokens
     val stateCount = stateTokens.size
     val acousticUnitCount = normalized.acousticUnitCount
+    val scratch = viterbiScratch
+    scratch.ensure(stateCount, dpCellCount.toInt(), frameCount, acousticUnitCount)
+    try {
 
-    var prevScores = DoubleArray(stateCount) { Double.NEGATIVE_INFINITY }
-    var currScores = DoubleArray(stateCount) { Double.NEGATIVE_INFINITY }
-    val backpointers = ByteArray(dpCellCount.toInt())
+    var prevScores = scratch.scoresA
+    var currScores = scratch.scoresB
+    val backpointers = scratch.backpointers
 
     // Initial conditions (t = 0): may begin in leading blank (state 0) or first acoustic unit (state 1).
+    java.util.Arrays.fill(prevScores, 0, stateCount, Double.NEGATIVE_INFINITY)
     prevScores[0] = timingLogProbs[stateTokens[0]].toDouble()
     prevScores[1] = timingLogProbs[stateTokens[1]].toDouble()
 
+    val stateTokenCount = stateTokens.size
     for (t in 1 until frameCount) {
       val matrixRowOffset = t * classCount
       val bpRowOffset = t * stateCount
-      for (s in 0 until stateCount) {
+
+      // State 0 (leading/inter-word blank): only stay transition is possible.
+      val emit0 = timingLogProbs[matrixRowOffset + stateTokens[0]].toDouble()
+      val stay0 = prevScores[0]
+      currScores[0] = if (emit0 == Double.NEGATIVE_INFINITY || stay0 == Double.NEGATIVE_INFINITY) {
+        Double.NEGATIVE_INFINITY
+      } else {
+        stay0 + emit0
+      }
+
+      // State 1 (first acoustic unit): stay or move from state 0.
+      val emit1 = timingLogProbs[matrixRowOffset + stateTokens[1]].toDouble()
+      if (emit1 == Double.NEGATIVE_INFINITY) {
+        currScores[1] = Double.NEGATIVE_INFINITY
+      } else {
+        var best1 = prevScores[1]
+        var trans1 = TRANSITION_STAY
+        val move1 = prevScores[0]
+        if (move1 > best1) {
+          best1 = move1
+          trans1 = TRANSITION_MOVE
+        }
+        if (best1 == Double.NEGATIVE_INFINITY) {
+          currScores[1] = Double.NEGATIVE_INFINITY
+        } else {
+          currScores[1] = best1 + emit1
+          backpointers[bpRowOffset + 1] = trans1
+        }
+      }
+
+      var previousToken = stateTokens[1]
+      var s = 2
+      while (s < stateTokenCount) {
         val stateToken = stateTokens[s]
+        val canJump = previousToken == BLANK_TOKEN_ID && stateToken != BLANK_TOKEN_ID
+        previousToken = stateToken
         val emit = timingLogProbs[matrixRowOffset + stateToken].toDouble()
         if (emit == Double.NEGATIVE_INFINITY) {
           currScores[s] = Double.NEGATIVE_INFINITY
+          s++
           continue
         }
 
@@ -384,16 +468,14 @@ object AyahTimingAligner {
         var bestTransition = TRANSITION_STAY
 
         // Priority 2: Move (p = s - 1)
-        if (s >= 1) {
-          val moveScore = prevScores[s - 1]
-          if (moveScore > bestPrev) {
-            bestPrev = moveScore
-            bestTransition = TRANSITION_MOVE
-          }
+        val moveScore = prevScores[s - 1]
+        if (moveScore > bestPrev) {
+          bestPrev = moveScore
+          bestTransition = TRANSITION_MOVE
         }
 
         // Priority 3: Jump over intermediate blank to the unit after it (p = s - 2)
-        if (s >= 2 && stateTokens[s - 1] == BLANK_TOKEN_ID && stateToken != BLANK_TOKEN_ID) {
+        if (canJump) {
           val jumpScore = prevScores[s - 2]
           if (jumpScore > bestPrev) {
             bestPrev = jumpScore
@@ -407,6 +489,7 @@ object AyahTimingAligner {
           currScores[s] = bestPrev + emit
           backpointers[bpRowOffset + s] = bestTransition
         }
+        s++
       }
 
       val swap = prevScores
@@ -421,13 +504,13 @@ object AyahTimingAligner {
     val endState = if (prevScores[lastBlank] >= prevScores[lastUnit]) lastBlank else lastUnit
     val totalScore = prevScores[endState]
     if (!totalScore.isFinite()) {
-      return AlignmentOutcome.Failure(
+      return@synchronized AlignmentOutcome.Failure(
         AlignmentErrorCode.NO_VALID_PATH,
         "No valid finite alignment path exists through expected reference units.",
       )
     }
 
-    val statePath = IntArray(frameCount)
+    val statePath = scratch.statePath
     var s = endState
     for (t in frameCount - 1 downTo 1) {
       statePath[t] = s
@@ -436,7 +519,7 @@ object AyahTimingAligner {
         TRANSITION_MOVE -> s - 1
         TRANSITION_JUMP -> s - 2
         else -> {
-          return AlignmentOutcome.Failure(
+          return@synchronized AlignmentOutcome.Failure(
             AlignmentErrorCode.NO_VALID_PATH,
             "Invalid backpointer state during backtracking at frame $t, state $s.",
           )
@@ -445,8 +528,10 @@ object AyahTimingAligner {
     }
     statePath[0] = s
 
-    val unitStartFrames = IntArray(acousticUnitCount) { -1 }
-    val unitEndFramesExclusive = IntArray(acousticUnitCount)
+    val unitStartFrames = scratch.unitStartFrames
+    val unitEndFramesExclusive = scratch.unitEndFramesExclusive
+    java.util.Arrays.fill(unitStartFrames, 0, acousticUnitCount, -1)
+    java.util.Arrays.fill(unitEndFramesExclusive, 0, acousticUnitCount, 0)
     val stateToUnit = normalized.stateToAcousticIndex
 
     for (t in 0 until frameCount) {
@@ -475,7 +560,7 @@ object AyahTimingAligner {
         val startFrame = unitStartFrames[unitOrd]
         val endFrameExclusive = unitEndFramesExclusive[unitOrd]
         if (startFrame < 0 || endFrameExclusive <= startFrame) {
-          return AlignmentOutcome.Failure(
+          return@synchronized AlignmentOutcome.Failure(
             AlignmentErrorCode.NO_VALID_PATH,
             "Acoustic unit $unitOrd (word $wIdx, pos $uPos) was not visited on the optimal path.",
           )
@@ -513,7 +598,7 @@ object AyahTimingAligner {
       )
     }
 
-    return AlignmentOutcome.Success(
+    AlignmentOutcome.Success(
       AlignmentResult(
         frameCount = frameCount,
         frameMs = frameMs,
@@ -529,5 +614,8 @@ object AyahTimingAligner {
         ),
       ),
     )
+    } finally {
+      scratch.releaseOversized()
+    }
   }
 }

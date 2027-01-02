@@ -24,8 +24,32 @@ export interface SearchResultAyah {
   tamil: string;
 }
 
-/** In-memory cache to guarantee 0ms O(1) instant lookup for previously opened Surahs. */
+/**
+ * Bounded in-memory LRU cache to guarantee 0ms O(1) lookup for recently opened
+ * Surahs without retaining every Surah's text for the process lifetime.
+ */
+const SURAH_MEMORY_CACHE_LIMIT = 12;
 const surahMemoryCache = new Map<number, Ayah[]>();
+
+function readSurahMemoryCache(surahId: number): Ayah[] | undefined {
+  const cached = surahMemoryCache.get(surahId);
+  if (cached) {
+    // Refresh recency so the least recently opened Surah is evicted first.
+    surahMemoryCache.delete(surahId);
+    surahMemoryCache.set(surahId, cached);
+  }
+  return cached;
+}
+
+function writeSurahMemoryCache(surahId: number, ayahs: Ayah[]): void {
+  surahMemoryCache.delete(surahId);
+  surahMemoryCache.set(surahId, ayahs);
+  while (surahMemoryCache.size > SURAH_MEMORY_CACHE_LIMIT) {
+    const oldestKey = surahMemoryCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    surahMemoryCache.delete(oldestKey);
+  }
+}
 
 /**
  * Hook to retrieve all Ayahs for a given Surah from the offline SQLite database.
@@ -39,8 +63,7 @@ export function useSurahAyahs(surahId: number): {
   const db = useSQLiteContext();
 
   const ayahs = useMemo(() => {
-    // 1. Check in-memory cache first for instant 0ms access
-    const cached = surahMemoryCache.get(surahId);
+    const cached = readSurahMemoryCache(surahId);
     if (cached && cached.length > 0) {
       return cached;
     }
@@ -62,7 +85,7 @@ export function useSurahAyahs(surahId: number): {
           page: row.page,
           isPlaceholder: false,
         }));
-        surahMemoryCache.set(surahId, mapped);
+        writeSurahMemoryCache(surahId, mapped);
         return mapped;
       }
     } catch {

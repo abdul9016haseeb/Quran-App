@@ -13,7 +13,8 @@ import type { Ayah } from '../../types/content';
  * start of an active ayah to the top of the reading area.
  */
 const TOP_ALIGN_VIEW_OFFSET_PX = 12;
-const MAX_RETRY_PER_SCROLL = 3;
+const MAX_RETRY_PER_PLAYBACK_SCROLL = 3;
+const MAX_RETRY_PER_TARGET_SCROLL = 12;
 const RETRY_DELAY_MS = 80;
 
 interface UseAyahAutoscrollOptions {
@@ -106,7 +107,7 @@ export function useAyahAutoscroll({
 
       list.scrollToIndex({
         index,
-        animated: true,
+        animated: mode === 'playback',
         viewPosition: 0,
         viewOffset: TOP_ALIGN_VIEW_OFFSET_PX,
       });
@@ -188,12 +189,18 @@ export function useAyahAutoscroll({
       }
       retryTrackerRef.current.count += 1;
 
+      const maxRetries = isTargetScroll
+        ? MAX_RETRY_PER_TARGET_SCROLL
+        : MAX_RETRY_PER_PLAYBACK_SCROLL;
       const estimatedOffset = Math.max(
         0,
         info.averageItemLength * info.index - TOP_ALIGN_VIEW_OFFSET_PX,
       );
-      if (retryTrackerRef.current.count > MAX_RETRY_PER_SCROLL) {
-        list.scrollToOffset({ offset: estimatedOffset, animated: true });
+      if (retryTrackerRef.current.count > maxRetries) {
+        list.scrollToOffset({
+          offset: estimatedOffset,
+          animated: !isTargetScroll,
+        });
         return;
       }
 
@@ -209,7 +216,7 @@ export function useAyahAutoscroll({
         }
         flatListRef.current?.scrollToIndex({
           index: info.index,
-          animated: true,
+          animated: !isTargetScroll,
           viewPosition: 0,
           viewOffset: TOP_ALIGN_VIEW_OFFSET_PX,
         });

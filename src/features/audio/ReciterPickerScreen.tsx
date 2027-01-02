@@ -148,32 +148,10 @@ export function ReciterPickerScreen() {
           })}
         </Card>
 
-        <Card
-          tone="gold"
-          style={{ marginTop: theme.spacing.lg, flexDirection: 'row' }}
-        >
-          <Ionicons
-            name="alert-circle-outline"
-            size={17}
-            color={theme.colors.goldText}
-            style={{ marginRight: 8, marginTop: 1 }}
-          />
-          <AppText
-            variant="caption"
-            color={theme.colors.goldText}
-            style={{ flex: 1, fontSize: 10, lineHeight: 16 }}
-          >
-            வசன ஒலி AlQuran.cloud-இலிருந்து நேரடியாக ஓடுகிறது; கோப்புகள்
-            சாதனத்தில் சேமிக்கப்படுவதில்லை. தனிப்பட்ட, கல்விப் பயன்பாட்டுக்கு
-            அனுமதிக்கப்பட்டது — வணிக வெளியீட்டுக்கு முன் உரிமம் சரிபார்க்க
-            வேண்டும். சாத் அல்-காமிதிக்கு சரிபார்க்கப்பட்ட வசன ஒலி இல்லை.
-          </AppText>
-        </Card>
-
         <PrimaryButton
           label="சரி"
           onPress={() => navigation.goBack()}
-          style={{ marginTop: theme.spacing.xl }}
+          style={{ marginTop: theme.spacing.lg }}
         />
       </ScrollView>
     </Screen>

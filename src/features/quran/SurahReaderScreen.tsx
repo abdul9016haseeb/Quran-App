@@ -1,11 +1,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
   type ListRenderItemInfo,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   StyleSheet,
   View,
 } from 'react-native';
@@ -31,6 +33,7 @@ import {
   MOCK_SURAHS,
 } from '../../data/mock/surahs';
 import { useSurahAyahs } from '../../data/quranRepository';
+import { isReciterAudioAvailable } from '../audio/audioSource';
 import { AudioDock } from '../audio/components/AudioDock';
 import { useAyahAudio } from '../audio/useAyahAudio';
 import { AyahCard } from './components/AyahCard';
@@ -43,6 +46,23 @@ const READING_MODES: readonly SegmentOption<ReadingMode>[] = [
   { value: 'arabic', label: 'அரபு' },
   { value: 'tamil', label: 'தமிழ்' },
 ];
+
+const PREPEND_INITIAL_BUFFER = 6;
+const PREPEND_BATCH_SIZE = 15;
+const PREPEND_THRESHOLD_PX = 600;
+const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 30 };
+
+interface AudioSnapshot {
+  activeAyah: number | null;
+  isPlaying: boolean;
+  isBuffering: boolean;
+}
+
+const INITIAL_AUDIO_SNAPSHOT: AudioSnapshot = {
+  activeAyah: null,
+  isPlaying: false,
+  isBuffering: false,
+};
 
 export function SurahReaderScreen() {
   const theme = useAppTheme();
@@ -69,9 +89,12 @@ export function SurahReaderScreen() {
     requestedAyah > 0
       ? requestedAyah
       : null;
+
   const { ayahs: dbAyahs } = useSurahAyahs(surah.id);
-  const placeholderAyahs = useMemo(() => getPlaceholderAyahs(surah), [surah]);
-  const ayahs = dbAyahs.length > 0 ? dbAyahs : placeholderAyahs;
+  const ayahs = useMemo(
+    () => (dbAyahs.length > 0 ? dbAyahs : getPlaceholderAyahs(surah)),
+    [dbAyahs, surah],
+  );
   const isPlaceholder = ayahs.length === 0 || ayahs[0]?.isPlaceholder;
   const reciter =
     MOCK_RECITERS.find((item) => item.id === reciterId) ?? MOCK_RECITERS[0]!;
@@ -90,28 +113,163 @@ export function SurahReaderScreen() {
     () => ayahs.map((item) => item.ayahNumber),
     [ayahs],
   );
-  const audio = useAyahAudio({ surahId: surah.id, reciterId, ayahNumbers });
-  const activeAyah = audio.activeAyah;
-  const {
-    toggle: toggleAyahAudio,
-    isPlaying: isAyahPlaying,
-    isBuffering: isAyahBuffering,
-    audioAvailable: isAyahAudioAvailable,
-  } = audio;
+  const [audioSession, setAudioSession] = useState<{
+    initialAyah: number;
+    seq: number;
+  } | null>(null);
+  const [audioSnapshot, setAudioSnapshot] = useState<AudioSnapshot>(
+    INITIAL_AUDIO_SNAPSHOT,
+  );
+  const audioToggleRef = useRef<((ayahNumber: number) => void) | null>(null);
+  const isAyahAudioAvailable = isReciterAudioAvailable(reciterId);
+
+  const activeAyah = audioSession ? audioSnapshot.activeAyah : null;
+  const isAyahPlaying = audioSession ? audioSnapshot.isPlaying : false;
+  const isAyahBuffering = audioSession ? audioSnapshot.isBuffering : false;
+
+  const toggleAyahAudio = useCallback((ayahNumber: number) => {
+    if (audioToggleRef.current) {
+      audioToggleRef.current(ayahNumber);
+      return;
+    }
+    setAudioSession((prev) => ({
+      initialAyah: ayahNumber,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+  }, []);
+
+  const handleAudioSnapshot = useCallback((next: AudioSnapshot) => {
+    setAudioSnapshot((prev) =>
+      prev.activeAyah === next.activeAyah &&
+      prev.isPlaying === next.isPlaying &&
+      prev.isBuffering === next.isBuffering
+        ? prev
+        : next,
+    );
+  }, []);
+
+  const handleAudioClosed = useCallback(() => {
+    audioToggleRef.current = null;
+    setAudioSession(null);
+    setAudioSnapshot(INITIAL_AUDIO_SNAPSHOT);
+  }, []);
+
+  const targetIndex = useMemo(() => {
+    if (targetAyah == null) {
+      return null;
+    }
+    const index = ayahNumbers.indexOf(targetAyah);
+    return index >= 0 ? index : null;
+  }, [ayahNumbers, targetAyah]);
+
+  const targetKey = `${surah.id}:${targetAyah ?? 0}`;
+  const initialWindowStart =
+    targetIndex != null && targetIndex > 0 ? targetIndex : 0;
+  const [windowState, setWindowState] = useState(() => ({
+    key: targetKey,
+    start: initialWindowStart,
+  }));
+  const windowStart =
+    windowState.key === targetKey ? windowState.start : initialWindowStart;
+
+  const visibleAyahs = useMemo(
+    () => (windowStart > 0 ? ayahs.slice(windowStart) : ayahs),
+    [ayahs, windowStart],
+  );
+  const visibleAyahNumbers = useMemo(
+    () =>
+      windowStart > 0 ? ayahNumbers.slice(windowStart) : ayahNumbers,
+    [ayahNumbers, windowStart],
+  );
+
+  // If audio jumps to an ayah before the sliced window (e.g. "previous" button),
+  // expand the window automatically so it can be scrolled into view.
+  const effectiveWindowStart = useMemo(() => {
+    if (activeAyah == null || windowStart === 0) {
+      return windowStart;
+    }
+    const activeIndex = ayahNumbers.indexOf(activeAyah);
+    if (activeIndex >= 0 && activeIndex < windowStart) {
+      return activeIndex;
+    }
+    return windowStart;
+  }, [activeAyah, ayahNumbers, windowStart]);
+
+  const renderAyahs = useMemo(
+    () =>
+      effectiveWindowStart > 0
+        ? ayahs.slice(effectiveWindowStart)
+        : visibleAyahs,
+    [ayahs, effectiveWindowStart, visibleAyahs],
+  );
+  const renderAyahNumbers = useMemo(
+    () =>
+      effectiveWindowStart > 0
+        ? ayahNumbers.slice(effectiveWindowStart)
+        : visibleAyahNumbers,
+    [ayahNumbers, effectiveWindowStart, visibleAyahNumbers],
+  );
+
+  const lastPrependStartRef = useRef<number | null>(null);
+
+  const prependPreviousAyahs = useCallback(
+    (count: number) => {
+      setWindowState((prev) => {
+        const currentStart =
+          prev.key === targetKey ? prev.start : initialWindowStart;
+        const baseStart = Math.min(currentStart, effectiveWindowStart);
+        if (baseStart <= 0) {
+          return prev;
+        }
+        return {
+          key: targetKey,
+          start: Math.max(0, baseStart - count),
+        };
+      });
+    },
+    [effectiveWindowStart, initialWindowStart, targetKey],
+  );
+
+  // Immediately warm a small buffer above the deep-linked ayah after frame 1
+  // so pulling down to scroll upward works naturally without any extra button.
+  useEffect(() => {
+    lastPrependStartRef.current = null;
+    if (initialWindowStart <= 0) {
+      return undefined;
+    }
+    const frameId = requestAnimationFrame(() => {
+      prependPreviousAyahs(PREPEND_INITIAL_BUFFER);
+    });
+    return () => cancelAnimationFrame(frameId);
+    // Intentionally runs once per deep-link targetKey so frame 1 lands directly on targetAyah.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetKey, initialWindowStart]);
+
+  const handleListScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (effectiveWindowStart <= 0) {
+        return;
+      }
+      if (event.nativeEvent.contentOffset.y >= PREPEND_THRESHOLD_PX) {
+        return;
+      }
+      if (lastPrependStartRef.current === effectiveWindowStart) {
+        return;
+      }
+      lastPrependStartRef.current = effectiveWindowStart;
+      prependPreviousAyahs(PREPEND_BATCH_SIZE);
+    },
+    [effectiveWindowStart, prependPreviousAyahs],
+  );
 
   const { setFlatListRef, onScrollToIndexFailed } = useAyahAutoscroll({
     surahId: surah.id,
-    ayahNumbers,
+    ayahNumbers: renderAyahNumbers,
     activeAyah,
     isPlaying: isAyahPlaying,
-    targetAyah,
+    // When sliced directly to targetAyah, it is already at index 0 on frame 1.
+    targetAyah: effectiveWindowStart > 0 ? null : targetAyah,
   });
-
-  const handleAudioDockToggle = useCallback(() => {
-    if (activeAyah != null) {
-      toggleAyahAudio(activeAyah);
-    }
-  }, [activeAyah, toggleAyahAudio]);
 
   const handleReciteAyah = useCallback(
     (ayahNumber: number) => {
@@ -127,6 +285,38 @@ export function SurahReaderScreen() {
     navigation.navigate('ReciterPicker');
   }, [navigation]);
 
+  const handleOpenAppearance = useCallback(() => {
+    navigation.navigate('Appearance');
+  }, [navigation]);
+
+  const [visibleAyahState, setVisibleAyahState] = useState<{
+    surahId: number;
+    ayahNumber: number;
+  } | null>(null);
+  const handleViewableItemsChanged = useCallback(
+    ({
+      viewableItems,
+    }: {
+      viewableItems: { item: Ayah | null; isViewable: boolean }[];
+    }) => {
+      const first = viewableItems.find(
+        (token) => token.isViewable && token.item != null,
+      );
+      if (!first?.item) return;
+      const ayahNumber = first.item.ayahNumber;
+      setVisibleAyahState((prev) =>
+        prev?.surahId === surah.id && prev.ayahNumber === ayahNumber
+          ? prev
+          : { surahId: surah.id, ayahNumber },
+      );
+    },
+    [surah.id],
+  );
+  const visibleAyah =
+    visibleAyahState?.surahId === surah.id
+      ? visibleAyahState.ayahNumber
+      : null;
+
   const handleToggleAyahBookmark = useCallback(
     (ayah: Ayah) => {
       toggleBookmark({
@@ -136,12 +326,13 @@ export function SurahReaderScreen() {
         surahName: surah.nameTamil,
         note: '',
         addedLabel: 'இன்று',
+        createdAt: Date.now(),
       });
     },
     [surah.id, surah.nameTamil, toggleBookmark],
   );
 
-  const focusedAyah = activeAyah ?? targetAyah;
+  const focusedAyah = activeAyah ?? visibleAyah ?? targetAyah;
   const activeBookmarked =
     focusedAyah != null ? isBookmarked(surah.id, focusedAyah) : false;
 
@@ -154,6 +345,7 @@ export function SurahReaderScreen() {
       surahName: surah.nameTamil,
       note: '',
       addedLabel: 'இன்று',
+      createdAt: Date.now(),
     });
   }, [surah.id, surah.nameTamil, focusedAyah, toggleBookmark]);
 
@@ -356,30 +548,7 @@ export function SurahReaderScreen() {
               அல்ல.
             </AppText>
           </Card>
-        ) : (
-          <View
-            style={{
-              marginTop: theme.spacing.sm,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-            }}
-          >
-            <Ionicons
-              name="shield-checkmark-outline"
-              size={13}
-              color={theme.colors.primary}
-            />
-            <AppText
-              variant="caption"
-              color={theme.colors.textMuted}
-              style={{ fontSize: 10 }}
-            >
-              உத்மானி அரபு: Tanzil · தமிழாக்கம்: ஷேக் உமர் ஷரீஃப் (QuranEnc)
-            </AppText>
-          </View>
-        )}
+        ) : null}
       </View>
     ),
     [
@@ -391,35 +560,6 @@ export function SurahReaderScreen() {
       focusedAyah,
       navigation,
     ]
-  );
-
-  const renderFooter = useMemo(
-    () => (
-      <View
-        style={{
-          marginTop: theme.spacing.lg,
-          flexDirection: 'row',
-          alignItems: 'flex-start',
-          paddingHorizontal: 4,
-        }}
-      >
-        <Ionicons
-          name="information-circle-outline"
-          size={15}
-          color={theme.colors.textMuted}
-          style={{ marginTop: 1, marginRight: 6 }}
-        />
-        <AppText
-          variant="caption"
-          style={{ flex: 1, fontSize: 10, lineHeight: 16 }}
-        >
-          தோற்றம், வாசிப்புப் பயன்முறை, எழுத்துரு அளவு மற்றும் ஓதுபவர்
-          சாதனத்தில் சேமிக்கப்படுகிறார்கள்; குறிப்புகள் இந்த அமர்வில் மட்டுமே
-          நிலைத்திருக்கும்.
-        </AppText>
-      </View>
-    ),
-    [theme]
   );
 
   return (
@@ -440,14 +580,15 @@ export function SurahReaderScreen() {
             <IconButton
               name="text-outline"
               label="வாசிப்பு அமைப்புகள்"
-              onPress={() => navigation.navigate('Appearance')}
+              onPress={handleOpenAppearance}
             />
           </>
         }
       />
 
       <SurahAyahList
-        ayahs={ayahs}
+        key={`${surah.id}:${targetAyah ?? 0}`}
+        ayahs={renderAyahs}
         readingMode={readingMode}
         arabicFontSize={arabicFontSize}
         tamilFontSize={tamilFontSize}
@@ -461,31 +602,120 @@ export function SurahReaderScreen() {
         onRecite={handleReciteAyah}
         setFlatListRef={setFlatListRef}
         onScrollToIndexFailed={onScrollToIndexFailed}
-        listHeader={renderHeader}
-        listFooter={renderFooter}
+        onScroll={effectiveWindowStart > 0 ? handleListScroll : undefined}
+        onViewableItemsChanged={handleViewableItemsChanged}
+        maintainVisiblePosition={effectiveWindowStart > 0}
+        listHeader={effectiveWindowStart > 0 ? undefined : renderHeader}
         bottomInset={insets.bottom}
       />
 
-      {activeAyah != null ? (
-        <AudioDock
-          player={audio.player}
+      {audioSession ? (
+        <SurahAudioController
+          surahId={surah.id}
+          surahName={surah.nameTamil}
+          reciterId={reciterId}
           reciterName={reciter.name}
-          activeLabel={`${surah.nameTamil} · வசனம் ${activeAyah}`}
-          isPlaying={audio.isPlaying}
-          isBuffering={audio.isBuffering}
-          error={audio.error}
+          ayahNumbers={ayahNumbers}
+          initialAyah={audioSession.initialAyah}
+          initialSeq={audioSession.seq}
           bottomInset={insets.bottom}
-          getRepeatOne={audio.getRepeatOne}
-          subscribeRepeatOne={audio.subscribeRepeatOne}
-          onToggleRepeatOne={audio.toggleRepeatOne}
-          onTogglePlay={handleAudioDockToggle}
-          onNext={audio.next}
-          onPrevious={audio.previous}
+          toggleRef={audioToggleRef}
+          onSnapshot={handleAudioSnapshot}
           onOpenReciters={handleOpenReciters}
-          onClose={audio.close}
+          onClosed={handleAudioClosed}
         />
       ) : null}
     </Screen>
+  );
+}
+
+/**
+ * Lazily mounts `useAyahAudio` only after the user presses Play so opening a
+ * Surah never creates a native ExoPlayer instance during the push transition.
+ */
+function SurahAudioController({
+  surahId,
+  surahName,
+  reciterId,
+  reciterName,
+  ayahNumbers,
+  initialAyah,
+  initialSeq,
+  bottomInset,
+  toggleRef,
+  onSnapshot,
+  onOpenReciters,
+  onClosed,
+}: {
+  surahId: number;
+  surahName: string;
+  reciterId: string;
+  reciterName: string;
+  ayahNumbers: readonly number[];
+  initialAyah: number;
+  initialSeq: number;
+  bottomInset: number;
+  toggleRef: React.MutableRefObject<((ayahNumber: number) => void) | null>;
+  onSnapshot: (snapshot: AudioSnapshot) => void;
+  onOpenReciters: () => void;
+  onClosed: () => void;
+}) {
+  const audio = useAyahAudio({ surahId, reciterId, ayahNumbers });
+  const { toggle, activeAyah, isPlaying, isBuffering, close } = audio;
+  const lastSeqRef = useRef(0);
+
+  useEffect(() => {
+    toggleRef.current = toggle;
+    return () => {
+      if (toggleRef.current === toggle) {
+        toggleRef.current = null;
+      }
+    };
+  }, [toggle, toggleRef]);
+
+  useEffect(() => {
+    if (lastSeqRef.current === initialSeq) return;
+    lastSeqRef.current = initialSeq;
+    toggle(initialAyah);
+  }, [initialAyah, initialSeq, toggle]);
+
+  useEffect(() => {
+    onSnapshot({ activeAyah, isPlaying, isBuffering });
+  }, [activeAyah, isBuffering, isPlaying, onSnapshot]);
+
+  const handleToggle = useCallback(() => {
+    if (activeAyah != null) {
+      toggle(activeAyah);
+    }
+  }, [activeAyah, toggle]);
+
+  const handleClose = useCallback(() => {
+    close();
+    onClosed();
+  }, [close, onClosed]);
+
+  if (activeAyah == null) {
+    return null;
+  }
+
+  return (
+    <AudioDock
+      player={audio.player}
+      reciterName={reciterName}
+      activeLabel={`${surahName} · வசனம் ${activeAyah}`}
+      isPlaying={isPlaying}
+      isBuffering={isBuffering}
+      error={audio.error}
+      bottomInset={bottomInset}
+      getRepeatOne={audio.getRepeatOne}
+      subscribeRepeatOne={audio.subscribeRepeatOne}
+      onToggleRepeatOne={audio.toggleRepeatOne}
+      onTogglePlay={handleToggle}
+      onNext={audio.next}
+      onPrevious={audio.previous}
+      onOpenReciters={onOpenReciters}
+      onClose={handleClose}
+    />
   );
 }
 
@@ -508,8 +738,12 @@ interface SurahAyahListProps {
     highestMeasuredFrameIndex: number;
     averageItemLength: number;
   }) => void;
-  listHeader: React.ReactElement;
-  listFooter: React.ReactElement;
+  onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  onViewableItemsChanged: (info: {
+    viewableItems: { item: Ayah | null; isViewable: boolean }[];
+  }) => void;
+  maintainVisiblePosition: boolean;
+  listHeader?: React.ReactElement;
   bottomInset: number;
 }
 
@@ -532,8 +766,10 @@ const SurahAyahList = React.memo(function SurahAyahList({
   onRecite,
   setFlatListRef,
   onScrollToIndexFailed,
+  onScroll,
+  onViewableItemsChanged,
+  maintainVisiblePosition,
   listHeader,
-  listFooter,
   bottomInset,
 }: SurahAyahListProps) {
   const theme = useAppTheme();
@@ -597,6 +833,11 @@ const SurahAyahList = React.memo(function SurahAyahList({
     [activeAyah, bottomInset, theme.spacing.lg, theme.spacing.xl],
   );
 
+  const maintainVisibleContentPosition = useMemo(
+    () => (maintainVisiblePosition ? { minIndexForVisible: 0 } : undefined),
+    [maintainVisiblePosition],
+  );
+
   return (
     <FlatList<Ayah>
       ref={setFlatListRef}
@@ -605,13 +846,17 @@ const SurahAyahList = React.memo(function SurahAyahList({
       renderItem={renderItem}
       ItemSeparatorComponent={renderSeparator}
       ListHeaderComponent={listHeader}
-      ListFooterComponent={listFooter}
       contentContainerStyle={contentContainerStyle}
+      maintainVisibleContentPosition={maintainVisibleContentPosition}
+      onScroll={onScroll}
+      onViewableItemsChanged={onViewableItemsChanged}
+      viewabilityConfig={VIEWABILITY_CONFIG}
+      scrollEventThrottle={16}
       showsVerticalScrollIndicator={false}
-      initialNumToRender={8}
-      maxToRenderPerBatch={4}
-      updateCellsBatchingPeriod={25}
-      windowSize={9}
+      initialNumToRender={3}
+      maxToRenderPerBatch={3}
+      updateCellsBatchingPeriod={40}
+      windowSize={7}
       removeClippedSubviews={false}
       onScrollToIndexFailed={onScrollToIndexFailed}
     />

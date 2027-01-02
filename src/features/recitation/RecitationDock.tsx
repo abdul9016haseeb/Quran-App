@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '../../app/providers/PreferencesProvider';
+import type { AppTheme } from '../../theme/tokens';
 import { AppText } from '../../components/ui/AppText';
 import {
   formatRecitationTimer,
@@ -18,7 +19,9 @@ interface RecitationDockProps {
   speechActive: boolean;
   mistakeCount: number;
   hideVerses: boolean;
-  statusText: string;
+  /** Shown only for actionable states (downloading, errors, missing key, analyzing). */
+  noticeText?: string | null;
+  noticeTone?: 'default' | 'warning' | 'danger' | 'primary';
   micLabel: string;
   micDisabled?: boolean;
   canPeek: boolean;
@@ -41,7 +44,8 @@ export function RecitationDock({
   speechActive,
   mistakeCount,
   hideVerses,
-  statusText,
+  noticeText = null,
+  noticeTone = 'default',
   micLabel,
   micDisabled = false,
   canPeek,
@@ -58,8 +62,200 @@ export function RecitationDock({
   const insets = useSafeAreaInsets();
 
   const isListening = phase === 'listening';
-  const isCompleted = phase === 'completed';
+  const noticeColor =
+    noticeTone === 'danger'
+      ? theme.colors.danger
+      : noticeTone === 'warning'
+        ? theme.colors.warning
+        : noticeTone === 'primary'
+          ? theme.colors.primary
+          : theme.colors.textSecondary;
 
+  return (
+    <View
+      style={[
+        styles.dock,
+        {
+          backgroundColor: theme.colors.surface,
+          borderTopColor: theme.colors.border,
+          paddingHorizontal: theme.spacing.lg,
+          paddingTop: isListening || noticeText ? theme.spacing.xs : theme.spacing.sm,
+          paddingBottom: Math.max(insets.bottom, theme.spacing.sm),
+        },
+      ]}
+    >
+      {isListening ? (
+        <DockListeningStrip
+          theme={theme}
+          mode={mode}
+          elapsedSec={elapsedSec}
+          speechActive={speechActive}
+          canCancel={canCancel}
+          onCancel={onCancel}
+        />
+      ) : null}
+
+      {noticeText ? (
+        <AppText
+          variant="caption"
+          color={noticeColor}
+          align="center"
+          accessibilityLiveRegion="polite"
+          numberOfLines={2}
+          style={{ marginBottom: theme.spacing.xs }}
+        >
+          {noticeText}
+        </AppText>
+      ) : null}
+
+      <DockControlsRow
+        theme={theme}
+        mode={mode}
+        phase={phase}
+        mistakeCount={mistakeCount}
+        hideVerses={hideVerses}
+        micLabel={micLabel}
+        micDisabled={micDisabled}
+        canPeek={canPeek}
+        canRevealAyah={canRevealAyah}
+        onOpenMistakes={onOpenMistakes}
+        onToggleHideVerses={onToggleHideVerses}
+        onPeekWord={onPeekWord}
+        onRevealAyah={onRevealAyah}
+        onMicPress={onMicPress}
+      />
+    </View>
+  );
+}
+
+interface DockListeningStripProps {
+  theme: AppTheme;
+  mode: RecitationMode;
+  elapsedSec: number;
+  speechActive: boolean;
+  canCancel: boolean;
+  onCancel: () => void;
+}
+
+const DockListeningStrip = React.memo(function DockListeningStrip({
+  theme,
+  mode,
+  elapsedSec,
+  speechActive,
+  canCancel,
+  onCancel,
+}: DockListeningStripProps) {
+  return (
+    <View style={[styles.listeningRow, { marginBottom: theme.spacing.xs }]}>
+      <View
+        style={[
+          styles.timerPill,
+          {
+            backgroundColor: theme.colors.surfaceMuted,
+            borderColor: theme.colors.border,
+            borderRadius: theme.radii.pill,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.statusDot,
+            { backgroundColor: theme.colors.danger },
+          ]}
+        />
+        <AppText
+          variant="label"
+          color={theme.colors.text}
+          style={{ fontVariant: ['tabular-nums'] }}
+        >
+          {formatRecitationTimer(elapsedSec)}
+        </AppText>
+        <View accessible={false} style={styles.miniWave}>
+          {WAVE_HEIGHTS.map((h, idx) => (
+            <View
+              key={idx}
+              style={{
+                width: 2.5,
+                height: speechActive || mode === 'demo' ? h : 4,
+                borderRadius: 2,
+                backgroundColor:
+                  speechActive || mode === 'demo'
+                    ? theme.colors.primary
+                    : theme.colors.borderStrong,
+              }}
+            />
+          ))}
+        </View>
+      </View>
+
+      {canCancel ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="பதிவை ரத்து செய்"
+          onPress={onCancel}
+          style={[
+            styles.cancelPill,
+            {
+              borderColor: theme.colors.borderStrong,
+              backgroundColor: theme.colors.surface,
+              borderRadius: theme.radii.pill,
+              paddingHorizontal: theme.spacing.md,
+            },
+          ]}
+        >
+          <Ionicons
+            name="close"
+            size={15}
+            color={theme.colors.textSecondary}
+          />
+          <AppText
+            variant="label"
+            color={theme.colors.textSecondary}
+            style={{ marginLeft: theme.spacing.xxs }}
+          >
+            ரத்து
+          </AppText>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+});
+
+interface DockControlsRowProps {
+  theme: AppTheme;
+  mode: RecitationMode;
+  phase: RecitationPhase;
+  mistakeCount: number;
+  hideVerses: boolean;
+  micLabel: string;
+  micDisabled: boolean;
+  canPeek: boolean;
+  canRevealAyah: boolean;
+  onOpenMistakes: () => void;
+  onToggleHideVerses: () => void;
+  onPeekWord: () => void;
+  onRevealAyah: () => void;
+  onMicPress: () => void;
+}
+
+const DockControlsRow = React.memo(function DockControlsRow({
+  theme,
+  mode,
+  phase,
+  mistakeCount,
+  hideVerses,
+  micLabel,
+  micDisabled,
+  canPeek,
+  canRevealAyah,
+  onOpenMistakes,
+  onToggleHideVerses,
+  onPeekWord,
+  onRevealAyah,
+  onMicPress,
+}: DockControlsRowProps) {
+  const isListening = phase === 'listening';
+  const isCompleted = phase === 'completed';
   const micIcon: 'mic' | 'pause' | 'stop' | 'play' | 'refresh' =
     isListening
       ? mode === 'mic'
@@ -72,232 +268,92 @@ export function RecitationDock({
           : 'mic';
 
   return (
-    <View
-      style={[
-        styles.dock,
-        {
-          backgroundColor: theme.colors.surface,
-          borderTopColor: theme.colors.border,
-          paddingHorizontal: theme.spacing.lg,
-          paddingTop: theme.spacing.sm,
-          paddingBottom: Math.max(insets.bottom, theme.spacing.md),
-        },
-      ]}
-    >
-      <View style={styles.pillRow}>
-        <View
-          style={[
-            styles.timerPill,
-            {
-              backgroundColor: theme.colors.surfaceMuted,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.pill,
-            },
-          ]}
-        >
-          <View
-            style={[
-              styles.statusDot,
-              {
-                backgroundColor: isListening
-                  ? theme.colors.danger
-                  : isCompleted
-                    ? theme.colors.success
-                    : theme.colors.textMuted,
-              },
-            ]}
-          />
-          <AppText
-            variant="label"
-            color={theme.colors.text}
-            style={{ fontVariant: ['tabular-nums'] }}
-          >
-            {formatRecitationTimer(elapsedSec)}
-          </AppText>
-          {isListening ? (
-            <View accessible={false} style={styles.miniWave}>
-              {WAVE_HEIGHTS.map((h, idx) => (
-                <View
-                  key={idx}
-                  style={{
-                    width: 2.5,
-                    height: speechActive || mode === 'demo' ? h : 4,
-                    borderRadius: 2,
-                    backgroundColor:
-                      speechActive || mode === 'demo'
-                        ? theme.colors.primary
-                        : theme.colors.borderStrong,
-                  }}
-                />
-              ))}
-            </View>
-          ) : null}
-        </View>
-
-        {mistakeCount > 0 ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${mistakeCount} ${mistakeCount === 1 ? 'பிழை' : 'பிழைகள்'}, பட்டியலைப் பார்`}
-            onPress={onOpenMistakes}
-            style={[
-              styles.mistakePill,
-              {
-                backgroundColor: theme.colors.danger,
-                borderRadius: theme.radii.pill,
-                paddingHorizontal: theme.spacing.md,
-              },
-            ]}
-          >
-            <Ionicons
-              name="alert-circle-outline"
-              size={14}
-              color={theme.colors.onPrimary}
-            />
-            <AppText
-              variant="label"
-              color={theme.colors.onPrimary}
-              style={{ marginLeft: theme.spacing.xs }}
-            >
-              {mistakeCount} {mistakeCount === 1 ? 'பிழை' : 'பிழைகள்'}
-            </AppText>
-          </Pressable>
-        ) : null}
-
-        {canCancel ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="பதிவை ரத்து செய்"
-            onPress={onCancel}
-            style={[
-              styles.cancelPill,
-              {
-                borderColor: theme.colors.borderStrong,
-                backgroundColor: theme.colors.surface,
-                borderRadius: theme.radii.pill,
-                paddingHorizontal: theme.spacing.md,
-              },
-            ]}
-          >
-            <Ionicons
-              name="close"
-              size={15}
-              color={theme.colors.textSecondary}
-            />
-            <AppText
-              variant="label"
-              color={theme.colors.textSecondary}
-              style={{ marginLeft: theme.spacing.xxs }}
-            >
-              ரத்து
-            </AppText>
-          </Pressable>
-        ) : null}
+    <View style={styles.controlsRow}>
+      <View style={styles.sideGroupLeft}>
+        <DockIconButton
+          name="list-outline"
+          label={
+            mistakeCount > 0
+              ? `பிழை பட்டியல் மற்றும் பகுப்பாய்வு (${mistakeCount} பிழைகள்)`
+              : 'பிழை பட்டியலைத் திற'
+          }
+          badgeCount={mistakeCount}
+          onPress={onOpenMistakes}
+        />
+        <DockIconButton
+          name={hideVerses ? 'eye-off-outline' : 'eye-outline'}
+          label={
+            hideVerses
+              ? 'மறைக்கப்பட்ட வசனங்களைக் காட்டு'
+              : 'மனப்பாடத்திற்கு வசனங்களை மறை'
+          }
+          active={hideVerses}
+          onPress={onToggleHideVerses}
+        />
       </View>
 
-      <AppText
-        variant="caption"
-        color={
-          isCompleted
-            ? theme.colors.success
-            : isListening
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={micLabel}
+        accessibilityState={{ busy: isListening, disabled: micDisabled }}
+        disabled={micDisabled}
+        onPress={onMicPress}
+        style={({ pressed }) => [
+          styles.micHalo,
+          {
+            backgroundColor: isListening
+              ? theme.colors.primarySoft
+              : theme.colors.surfaceMuted,
+            borderColor: isListening
               ? theme.colors.primary
-              : theme.colors.textSecondary
-        }
-        accessibilityLiveRegion="polite"
-        numberOfLines={2}
-        style={{ marginTop: theme.spacing.xs, marginBottom: theme.spacing.sm }}
+              : theme.colors.borderStrong,
+            opacity: micDisabled ? 0.45 : pressed ? 0.85 : 1,
+          },
+        ]}
       >
-        {statusText}
-      </AppText>
-
-      <View style={styles.controlsRow}>
         <View
           style={[
-            styles.toolCluster,
-            {
-              backgroundColor: theme.colors.surface,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.pill,
-            },
-            theme.shadows.card,
-          ]}
-        >
-          <DockIconButton
-            name="list-outline"
-            label="பிழை பட்டியலைத் திற"
-            onPress={onOpenMistakes}
-          />
-          <DockIconButton
-            name={hideVerses ? 'eye-off-outline' : 'eye-outline'}
-            label={
-              hideVerses
-                ? 'மறைக்கப்பட்ட வசனங்களைக் காட்டு'
-                : 'மனப்பாடத்திற்கு வசனங்களை மறை'
-            }
-            active={hideVerses}
-            onPress={onToggleHideVerses}
-          />
-          <DockIconButton
-            name="chevron-back"
-            label="அடுத்த சொல்லைக் காட்டு"
-            disabled={!canPeek}
-            onPress={onPeekWord}
-          />
-          <DockIconButton
-            name="play-back-outline"
-            label="இந்த வசனத்தை முழுவதும் காட்டு"
-            disabled={!canRevealAyah}
-            onPress={onRevealAyah}
-          />
-        </View>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={micLabel}
-          accessibilityState={{ busy: isListening, disabled: micDisabled }}
-          disabled={micDisabled}
-          onPress={onMicPress}
-          style={({ pressed }) => [
-            styles.micHalo,
+            styles.micCore,
             {
               backgroundColor: isListening
-                ? theme.colors.primarySoft
-                : theme.colors.surfaceMuted,
-              borderColor: isListening
                 ? theme.colors.primary
-                : theme.colors.borderStrong,
-              opacity: micDisabled ? 0.45 : pressed ? 0.85 : 1,
+                : theme.colors.header,
             },
+            theme.shadows.floating,
           ]}
         >
-          <View
-            style={[
-              styles.micCore,
-              {
-                backgroundColor: isListening
-                  ? theme.colors.primary
-                  : theme.colors.header,
-              },
-              theme.shadows.floating,
-            ]}
-          >
-            <Ionicons
-              name={micIcon}
-              size={30}
-              color={theme.colors.headerText}
-            />
-          </View>
-        </Pressable>
+          <Ionicons
+            name={micIcon}
+            size={22}
+            color={theme.colors.headerText}
+          />
+        </View>
+      </Pressable>
+
+      <View style={styles.sideGroupRight}>
+        <DockIconButton
+          name="chevron-back"
+          label="அடுத்த சொல்லைக் காட்டு"
+          disabled={!canPeek}
+          onPress={onPeekWord}
+        />
+        <DockIconButton
+          name="play-back-outline"
+          label="இந்த வசனத்தை முழுவதும் காட்டு"
+          disabled={!canRevealAyah}
+          onPress={onRevealAyah}
+        />
       </View>
     </View>
   );
-}
+});
 
 function DockIconButton({
   name,
   label,
   active = false,
   disabled = false,
+  badgeCount = 0,
   onPress,
 }: {
   name:
@@ -309,6 +365,7 @@ function DockIconButton({
   label: string;
   active?: boolean;
   disabled?: boolean;
+  badgeCount?: number;
   onPress: () => void;
 }) {
   const theme = useAppTheme();
@@ -326,8 +383,9 @@ function DockIconButton({
           borderRadius: theme.radii.pill,
           backgroundColor: active
             ? theme.colors.primarySoft
-            : 'transparent',
-          opacity: disabled ? 0.35 : pressed ? 0.7 : 1,
+            : theme.colors.surfaceMuted,
+          borderColor: active ? theme.colors.primary : theme.colors.border,
+          opacity: disabled ? 0.35 : pressed ? 0.72 : 1,
         },
       ]}
     >
@@ -336,6 +394,25 @@ function DockIconButton({
         size={20}
         color={active ? theme.colors.onPrimarySoft : theme.colors.text}
       />
+      {badgeCount > 0 ? (
+        <View
+          style={[
+            styles.badge,
+            {
+              backgroundColor: theme.colors.danger,
+              borderColor: theme.colors.surface,
+            },
+          ]}
+        >
+          <AppText
+            variant="label"
+            color={theme.colors.onPrimary}
+            style={styles.badgeText}
+          >
+            {badgeCount > 99 ? '99+' : String(badgeCount)}
+          </AppText>
+        </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -344,10 +421,10 @@ const styles = StyleSheet.create({
   dock: {
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  pillRow: {
+  listeningRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
+    justifyContent: 'center',
     gap: 8,
   },
   timerPill: {
@@ -369,11 +446,6 @@ const styles = StyleSheet.create({
     gap: 2,
     marginLeft: 2,
   },
-  mistakePill: {
-    minHeight: 32,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
   cancelPill: {
     minHeight: 32,
     flexDirection: 'row',
@@ -386,31 +458,56 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
   },
-  toolCluster: {
+  sideGroupLeft: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    paddingHorizontal: 4,
-    paddingVertical: 2,
+    justifyContent: 'flex-start',
+    gap: 10,
+  },
+  sideGroupRight: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 10,
   },
   dockIconBtn: {
     width: 44,
     height: 44,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  badge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1.5,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: {
+    fontSize: 9,
+    lineHeight: 11,
+    fontVariant: ['tabular-nums'],
+  },
   micHalo: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
   micCore: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },

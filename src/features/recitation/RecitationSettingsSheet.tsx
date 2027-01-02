@@ -71,6 +71,8 @@ export function RecitationSettingsSheet({
     onChange(next);
   };
 
+  if (!visible) return null;
+
   return (
     <Modal
       visible={visible}

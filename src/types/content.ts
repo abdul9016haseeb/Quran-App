@@ -53,6 +53,7 @@ export interface Bookmark {
   surahName: string;
   note: string;
   addedLabel: string;
+  createdAt?: number;
 }
 
 export type PrayerId = 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';

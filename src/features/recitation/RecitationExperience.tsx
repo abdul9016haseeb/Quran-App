@@ -13,13 +13,13 @@ import { AppText } from '../../components/ui/AppText';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { IconButton } from '../../components/ui/IconButton';
 import { PrimaryButton } from '../../components/ui/PrimaryButton';
-import { ProgressBar } from '../../components/ui/ProgressBar';
 import { SampleBadge } from '../../components/ui/SampleBadge';
 import { Screen } from '../../components/ui/Screen';
 import { getPlaceholderAyahs } from '../../data/mock/sampleAyahs';
 import { findSurah, MOCK_SURAHS } from '../../data/mock/surahs';
 import { useSurahAyahs } from '../../data/quranRepository';
 import type { RootStackParamList } from '../../navigation/types';
+import type { AppTheme } from '../../theme/tokens';
 import { MistakesSheet } from './MistakesSheet';
 import { RecitationDock } from './RecitationDock';
 import {
@@ -81,6 +81,99 @@ function isPartialDecoderHypothesis(
     hyp.decodedUnitCount < hyp.referenceUnitCount * 0.4
   );
 }
+
+interface RecitationToolbarProps {
+  theme: AppTheme;
+  surahNameTamil: string;
+  surahId: number;
+  displayedAyahNumber: number;
+  completedCount: number;
+  onOpenReader: () => void;
+  onOpenSearch: () => void;
+  onOpenPicker: () => void;
+  onOpenSettings: () => void;
+}
+
+const RecitationToolbar = React.memo(function RecitationToolbar({
+  theme,
+  surahNameTamil,
+  surahId,
+  displayedAyahNumber,
+  completedCount,
+  onOpenReader,
+  onOpenSearch,
+  onOpenPicker,
+  onOpenSettings,
+}: RecitationToolbarProps) {
+  return (
+    <>
+      {/* Tarteel-style minimal Mushaf toolbar */}
+      <View
+        style={[
+          styles.toolbar,
+          {
+            backgroundColor: theme.colors.surface,
+            borderBottomColor: theme.colors.divider,
+            paddingHorizontal: theme.spacing.sm,
+          },
+        ]}
+      >
+        <View style={styles.toolbarLeft}>
+          <IconButton
+            name="book-outline"
+            label="வாசிப்பில் திற"
+            onPress={() => onOpenReader()}
+          />
+          <IconButton
+            name="search-outline"
+            label="குரல் தேடல்"
+            onPress={onOpenSearch}
+          />
+        </View>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="அத்தியாயம் மற்றும் வசனத்தைத் தேர்ந்தெடு"
+          onPress={onOpenPicker}
+          style={styles.toolbarCenter}
+        >
+          <View style={styles.titleRow}>
+            <AppText
+              variant="bodySmall"
+              color={theme.colors.text}
+              numberOfLines={1}
+              style={{ fontFamily: theme.fonts.tamilSemiBold }}
+            >
+              {surahNameTamil}
+            </AppText>
+            <Ionicons
+              name="chevron-expand-outline"
+              size={15}
+              color={theme.colors.textMuted}
+              style={{ marginLeft: theme.spacing.xs }}
+            />
+          </View>
+          <AppText
+            variant="label"
+            color={theme.colors.textMuted}
+            numberOfLines={1}
+          >
+            அத் {surahId} · வசனம் {displayedAyahNumber}
+            {completedCount > 0 ? ` · ${completedCount} முடிந்தது` : ''}
+          </AppText>
+        </Pressable>
+
+        <View style={styles.toolbarRight}>
+          <IconButton
+            name="settings-outline"
+            label="ஓதல் அமைப்புகள்"
+            onPress={onOpenSettings}
+          />
+        </View>
+      </View>
+    </>
+  );
+});
 
 export function RecitationExperience({
   surahId,
@@ -279,6 +372,11 @@ export function RecitationExperience({
           ? 'completed'
           : 'idle'
       : demoPhase;
+
+  const sessionRef = useRef(session);
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
 
   const [takeAnchorAyahIndex, setTakeAnchorAyahIndex] = useState<number | null>(
     null,
@@ -541,6 +639,11 @@ export function RecitationExperience({
     session,
   ]);
 
+  const continuousMatchRef = useRef(continuousMatch);
+  useEffect(() => {
+    continuousMatchRef.current = continuousMatch;
+  }, [continuousMatch]);
+
   const mergedMismatchedWordsByAyah = useMemo(
     () => ({
       ...completedLedger.mismatchedWordsByAyah,
@@ -683,11 +786,12 @@ export function RecitationExperience({
   }, [settings.hideVersesOnStart]);
 
   const snapshotLiveMatchesToLedger = useCallback(() => {
-    if (continuousMatch == null) return;
+    const match = continuousMatchRef.current;
+    if (match == null) return;
     if (
-      continuousMatch.completedAyahNumbers.length === 0 &&
-      continuousMatch.skippedAyahNumbers.length === 0 &&
-      Object.keys(continuousMatch.mismatchedWordsByAyah).length === 0
+      match.completedAyahNumbers.length === 0 &&
+      match.skippedAyahNumbers.length === 0 &&
+      Object.keys(match.mismatchedWordsByAyah).length === 0
     ) {
       return;
     }
@@ -695,26 +799,26 @@ export function RecitationExperience({
       completedAyahNumbers: Array.from(
         new Set([
           ...prev.completedAyahNumbers,
-          ...continuousMatch.completedAyahNumbers,
+          ...match.completedAyahNumbers,
         ]),
       ),
       skippedAyahNumbers: Array.from(
         new Set([
           ...prev.skippedAyahNumbers,
-          ...continuousMatch.skippedAyahNumbers,
+          ...match.skippedAyahNumbers,
         ]),
       ),
       mismatchedWordsByAyah: {
         ...prev.mismatchedWordsByAyah,
-        ...continuousMatch.mismatchedWordsByAyah,
+        ...match.mismatchedWordsByAyah,
       },
       mismatchSeveritiesByAyah: {
         ...prev.mismatchSeveritiesByAyah,
-        ...continuousMatch.mismatchSeveritiesByAyah,
+        ...match.mismatchSeveritiesByAyah,
       },
       prevAyahEndsWithTanweenIwad: prev.prevAyahEndsWithTanweenIwad,
     }));
-  }, [continuousMatch]);
+  }, []);
 
   const goToSurahAndAyah = useCallback(
     (nextSurahId: number, nextAyahNumber: number) => {
@@ -764,9 +868,10 @@ export function RecitationExperience({
       if (nextIndex < 0 || nextIndex >= ayahs.length) {
         return;
       }
-      if (session.isListening) {
-        void session.handleCancelMic();
-        session.clearTakeState();
+      const currentSession = sessionRef.current;
+      if (currentSession.isListening) {
+        void currentSession.handleCancelMic();
+        currentSession.clearTakeState();
         setUserAyahChoice({ routeKey, index: nextIndex });
         resetAyahTransientState();
         return;
@@ -774,7 +879,7 @@ export function RecitationExperience({
       // Preserve previous take's red/amber markers when tapping a verse while stopped;
       // they clear only when starting a new recording or switching surahs.
       snapshotLiveMatchesToLedger();
-      session.clearTakeState();
+      currentSession.clearTakeState();
       setUserAyahChoice({ routeKey, index: nextIndex });
       setDemoWordCount(0);
       setDemoPhase('idle');
@@ -788,7 +893,6 @@ export function RecitationExperience({
       ayahs.length,
       resetAyahTransientState,
       routeKey,
-      session,
       snapshotLiveMatchesToLedger,
     ],
   );
@@ -813,12 +917,13 @@ export function RecitationExperience({
   );
 
   const handleMicPress = useCallback(() => {
+    const currentSession = sessionRef.current;
     if (mode === 'mic') {
-      if (session.isListening) {
-        void session.handleStopMic();
+      if (currentSession.isListening) {
+        void currentSession.handleStopMic();
       } else if (isModelPreparing) {
         return;
-      } else if (session.modelReady) {
+      } else if (currentSession.modelReady) {
         // Resume from the verse where recitation actually stopped (`displayedAyahIndex`),
         // not the earlier starting anchor (`safeAyahIndex`).
         const resumeIndex = displayedAyahIndex;
@@ -835,14 +940,14 @@ export function RecitationExperience({
         rotateInFlightRef.current = false;
         lastRotatedAyahRef.current = null;
         surahLogEntriesRef.current = [];
-        void session.handleStartMic(
+        void currentSession.handleStartMic(
           settings.autoStopOnSilence ? 2000 : undefined,
           { useManagedMic: true },
         );
       } else if (sessionEngineStatus?.keyConfigured === false) {
         setSettingsOpen(true);
       } else {
-        void session.handlePrepareModel();
+        void currentSession.handlePrepareModel();
       }
       return;
     }
@@ -859,9 +964,10 @@ export function RecitationExperience({
     setDemoElapsedSec(0);
     setMistakes([]);
     setDemoPhase(words.length === 0 ? 'completed' : 'listening');
-  }, [demoPhase, displayedAyahIndex, isModelPreparing, mode, routeKey, session, sessionEngineStatus?.keyConfigured, settings.autoStopOnSilence, words.length]);
+  }, [demoPhase, displayedAyahIndex, isModelPreparing, mode, routeKey, sessionEngineStatus?.keyConfigured, settings.autoStopOnSilence, words.length]);
 
   const handleCancel = useCallback(() => {
+    const currentSession = sessionRef.current;
     if (mode === 'mic') {
       setTakeAnchorAyahIndex(null);
       setCompletedLedger({
@@ -873,13 +979,13 @@ export function RecitationExperience({
       });
       rotateInFlightRef.current = false;
       lastRotatedAyahRef.current = null;
-      void session.handleCancelMic();
+      void currentSession.handleCancelMic();
     } else {
       setDemoPhase('idle');
       setDemoWordCount(0);
       setDemoElapsedSec(0);
     }
-  }, [mode, session]);
+  }, [mode]);
 
   const handleSaveCopyWithSessionLog = useCallback(() => {
     const lines = [...surahLogEntriesRef.current];
@@ -991,6 +1097,22 @@ export function RecitationExperience({
     [ayah?.ayahNumber, navigation, resolvedSurahId],
   );
 
+  const handleOpenMistakes = useCallback(() => {
+    setMistakesOpen(true);
+  }, []);
+
+  const handleOpenSearch = useCallback(() => {
+    setSearchOpen(true);
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    setSettingsOpen(true);
+  }, []);
+
+  const handleOpenPicker = useCallback(() => {
+    setPickerOpen(true);
+  }, []);
+
   const handlePeekWord = useCallback(() => {
     if (!hideVerses) {
       setHideVerses(true);
@@ -1026,6 +1148,46 @@ export function RecitationExperience({
     );
   }, []);
 
+  const displayedAyahNumberForPersist =
+    displayedAyah?.ayahNumber ?? ayah?.ayahNumber ?? null;
+
+  useEffect(() => {
+    if (displayedAyahNumberForPersist == null) return;
+    if (
+      settings.lastSurahId === resolvedSurahId &&
+      settings.lastAyahNumber === displayedAyahNumberForPersist
+    ) {
+      return;
+    }
+    setSettings({
+      ...settings,
+      lastSurahId: resolvedSurahId,
+      lastAyahNumber: displayedAyahNumberForPersist,
+    });
+  }, [
+    displayedAyahNumberForPersist,
+    resolvedSurahId,
+    setSettings,
+    settings,
+  ]);
+
+  const analysisSummary = useMemo(() => {
+    if (!session.analysisResult) return null;
+    const hyp = session.analysisResult.decoderHypothesis;
+    const label = `பகுப்பாய்வு (${session.analysisResult.surah}:${session.analysisResult.ayah})`;
+    if (!hyp) return label;
+    if (isMultiAyahDecoderHypothesis(hyp)) {
+      return `${label} · பல வசனப் பதிவு (ஒரு வசன மதிப்பீடு பொருந்தாது)`;
+    }
+    if (isPartialDecoderHypothesis(hyp)) {
+      return `${label} · பகுதிப் பதிவு (${hyp.decodedUnitCount}/${hyp.referenceUnitCount} அலகுகள் · முழு வசன மதிப்பீடு பொருந்தாது)`;
+    }
+    const matchSummary = hyp.exactMatch
+      ? 'முழுப் பொருத்தம்'
+      : `${hyp.decodedUnitCount}/${hyp.referenceUnitCount} அலகுகள்`;
+    return `${label} · ${matchSummary} · dist=${hyp.editDistance} (S=${hyp.substitutions}/O=${hyp.omissions}/I=${hyp.insertions})`;
+  }, [session.analysisResult]);
+
   if (!ayah || !resolvedSurah) {
     return (
       <Screen>
@@ -1056,34 +1218,37 @@ export function RecitationExperience({
         )
       : null;
 
-  const statusText =
+  const noticeText =
     mode === 'mic'
       ? session.analyzing
         ? 'பகுப்பாய்வு நடைபெறுகிறது…'
-        : session.isListening
-          ? session.speechActive
-            ? `குரல் உணரப்படுகிறது · ${session.settledCount} அலகுகள்`
-            : `கேட்கிறது… · ${session.settledCount} அலகுகள்`
-          : isModelPreparing
-            ? downloadPercent != null
-              ? `மாதிரி பதிவிறக்குகிறது… (${downloadPercent}%)`
-              : 'மாதிரி தயாராகிறது…'
-            : session.error
-              ? `பிழை (${session.error.code}): ${session.error.message}`
-              : sessionEngineStatus?.keyConfigured === false
-                ? 'QURANLAB_KEY கட்டமைக்கப்படவில்லை'
-                : !session.modelReady
-                  ? 'மாதிரி தயாராகவில்லை · மீண்டும் முயற்சிக்க மைக்கைத் தொடவும்'
-                  : session.lastCompletedTake
-                    ? `பதிவு முடிந்தது (takeId=${session.lastCompletedTake.takeId}) · பகுப்பாய்வுக்குத் தயார்`
-                    : 'மைக் (R&D) தயார் · ஓதத் தொடங்கு'
-      : demoPhase === 'idle'
-        ? 'மாதிரி முன்னோட்டம்: தொடங்க மைக்கைத் தொடவும்'
-        : demoPhase === 'listening'
-          ? `மாதிரி ஓதல்… (${demoWordCount}/${words.length})`
-          : demoPhase === 'paused'
-            ? 'மாதிரி இடைநிறுத்தப்பட்டது'
-            : 'மாதிரி முடிந்தது · பிழைகள் பட்டியலைப் பார்க்கவும்';
+        : isModelPreparing
+          ? downloadPercent != null
+            ? `மாதிரி பதிவிறக்குகிறது… (${downloadPercent}%)`
+            : 'மாதிரி தயாராகிறது…'
+          : session.error
+            ? `பிழை (${session.error.code}): ${session.error.message}`
+            : sessionEngineStatus?.keyConfigured === false
+              ? 'QURANLAB_KEY கட்டமைக்கப்படவில்லை'
+              : !session.modelReady
+                ? 'மாதிரி தயாராகவில்லை · மீண்டும் முயற்சிக்க மைக்கைத் தொடவும்'
+                : null
+      : null;
+
+  const noticeTone: 'default' | 'warning' | 'danger' | 'primary' =
+    session.error != null
+      ? 'danger'
+      : sessionEngineStatus?.keyConfigured === false || !session.modelReady
+        ? 'warning'
+        : 'primary';
+
+  const analysisRecordMeta = session.analysisResult
+    ? `recordId=${session.analysisResult.recordId} · takeKey=${session.analysisResult.takeKey}`
+    : null;
+
+  const sessionLogSavedText = session.lastSessionLogSaveResult
+    ? `அத்தியாயப் பதிவு சேமிக்கப்பட்டது: ${session.lastSessionLogSaveResult.fileName} (${session.lastSessionLogSaveResult.lineCount} வசனங்கள்)`
+    : null;
 
   const micLabel =
     mode === 'mic'
@@ -1108,72 +1273,17 @@ export function RecitationExperience({
     <Screen edges={['top', 'left', 'right']}>
       <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
 
-      {/* Tarteel-style minimal Mushaf toolbar */}
-      <View
-        style={[
-          styles.toolbar,
-          {
-            backgroundColor: theme.colors.surface,
-            borderBottomColor: theme.colors.divider,
-            paddingHorizontal: theme.spacing.sm,
-          },
-        ]}
-      >
-        <View style={styles.toolbarLeft}>
-          <IconButton
-            name="book-outline"
-            label="வாசிப்பில் திற"
-            onPress={() => handleOpenReader()}
-          />
-          <IconButton
-            name="search-outline"
-            label="குரல் தேடல்"
-            onPress={() => setSearchOpen(true)}
-          />
-        </View>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="அத்தியாயம் மற்றும் வசனத்தைத் தேர்ந்தெடு"
-          onPress={() => setPickerOpen(true)}
-          style={styles.toolbarCenter}
-        >
-          <View style={styles.titleRow}>
-            <AppText
-              variant="bodySmall"
-              color={theme.colors.text}
-              numberOfLines={1}
-              style={{ fontFamily: theme.fonts.tamilSemiBold }}
-            >
-              {resolvedSurah?.nameTamil ?? ''}
-            </AppText>
-            <Ionicons
-              name="chevron-expand-outline"
-              size={15}
-              color={theme.colors.textMuted}
-              style={{ marginLeft: theme.spacing.xs }}
-            />
-          </View>
-          <AppText
-            variant="label"
-            color={theme.colors.textMuted}
-            numberOfLines={1}
-          >
-            அத் {resolvedSurahId} · வசனம் {displayedAyah?.ayahNumber ?? ayah.ayahNumber}
-            {completedAyahNumberSet.size > 0
-              ? ` · ${completedAyahNumberSet.size} முடிந்தது`
-              : ''}
-          </AppText>
-        </Pressable>
-
-        <View style={styles.toolbarRight}>
-          <IconButton
-            name="settings-outline"
-            label="ஓதல் அமைப்புகள்"
-            onPress={() => setSettingsOpen(true)}
-          />
-        </View>
-      </View>
+      <RecitationToolbar
+        theme={theme}
+        surahNameTamil={resolvedSurah?.nameTamil ?? ''}
+        surahId={resolvedSurahId}
+        displayedAyahNumber={displayedAyah?.ayahNumber ?? ayah.ayahNumber}
+        completedCount={completedAyahNumberSet.size}
+        onOpenReader={handleOpenReader}
+        onOpenSearch={handleOpenSearch}
+        onOpenPicker={handleOpenPicker}
+        onOpenSettings={handleOpenSettings}
+      />
 
       {/* Honest mode indicator: Demo mode lives inside Settings in __DEV__ to avoid accidental taps */}
       {!micAvailable || mode === 'demo' ? (
@@ -1218,7 +1328,7 @@ export function RecitationExperience({
           mistakes={mistakes}
           onSelectAyah={selectAyahIndex}
           onPeekWord={handlePeekWord}
-          onMistakePress={() => setMistakesOpen(true)}
+          onMistakePress={handleOpenMistakes}
           liveMatchedWordCount={liveMatch?.matchedWordCount ?? 0}
           liveMatchedWordIndices={liveMatchedWordSet}
           liveMismatchedWordIndices={liveMismatchedWordSet}
@@ -1233,13 +1343,14 @@ export function RecitationExperience({
         />
       </View>
 
-      {/* Live phonetic stream & reference-unit progress (real mic mode only) */}
+      {/* Minimal completion action only when the whole loaded surah completes */}
       {mode === 'mic' &&
-      (session.isListening || session.lastText.length > 0 || (liveMatch != null && liveMatch.decodedAcousticUnits > 0)) ? (
+      continuousMatch?.allLoadedComplete &&
+      displayedAyahIndex === ayahs.length - 1 &&
+      resolvedSurahId < 114 ? (
         <View
-          testID="live-phonetic-strip"
           style={[
-            styles.liveStrip,
+            styles.completionBar,
             {
               backgroundColor: theme.colors.surface,
               borderTopColor: theme.colors.border,
@@ -1248,235 +1359,16 @@ export function RecitationExperience({
             },
           ]}
         >
-          <View style={styles.liveStripHeader}>
-            <AppText variant="label" color={theme.colors.textMuted}>
-              நேரடி ஒலி அலகுகள் (R&D)
-            </AppText>
-            {liveMatch && liveMatch.totalRefUnits > 0 ? (
-              <AppText
-                variant="label"
-                color={
-                  liveMatch.status === 'ayah_complete'
-                    ? theme.colors.success
-                    : liveMatch.status === 'mismatch' ||
-                        liveMatch.status === 'ayah_complete_with_mismatch'
-                      ? theme.colors.warning
-                      : theme.colors.primary
-                }
-              >
-                {liveMatch.matchedUnits}/{liveMatch.totalRefUnits} அலகுகள்
-                {liveMatch.extraUnitsAfterAyah > 0
-                  ? ` (+${liveMatch.extraUnitsAfterAyah})`
-                  : ''}
-              </AppText>
-            ) : null}
-          </View>
-
-          {liveMatch && liveMatch.totalRefUnits > 0 ? (
-            <View style={{ marginTop: theme.spacing.xs }}>
-              <ProgressBar
-                value={liveMatch.matchedUnits / liveMatch.totalRefUnits}
-                height={4}
-                color={
-                  liveMatch.status === 'ayah_complete'
-                    ? theme.colors.success
-                    : liveMatch.status === 'mismatch' ||
-                        liveMatch.status === 'ayah_complete_with_mismatch'
-                      ? theme.colors.warning
-                      : theme.colors.primary
-                }
-              />
-            </View>
-          ) : null}
-
-          <AppText
-            variant="arabicSmall"
-            color={theme.colors.text}
-            numberOfLines={2}
-            style={{ marginTop: theme.spacing.xs }}
-          >
-            {session.lastText.length > 0 ? session.lastText : '…'}
-          </AppText>
-
-          {liveMatch?.status === 'ayah_complete' ||
-          liveMatch?.status === 'ayah_complete_with_mismatch' ? (
-            <View style={{ marginTop: theme.spacing.xxs, gap: theme.spacing.xs }}>
-              <AppText
-                variant="label"
-                color={
-                  liveMatch.status === 'ayah_complete'
-                    ? theme.colors.success
-                    : theme.colors.warning
-                }
-              >
-                {liveMatch.status === 'ayah_complete_with_mismatch'
-                  ? (() => {
-                      const majors = liveMatch.mismatchedWordIndices.filter(
-                        (w) => (liveMatch.wordMismatchSeverities[w] ?? 'major') === 'major',
-                      ).length;
-                      const minors = liveMatch.mismatchedWordIndices.length - majors;
-                      if (majors === 0 && minors > 0) {
-                        return `சிறிய உயிரொலி வேறுபாட்டுடன் முடிந்தது · ${minors} ${minors === 1 ? 'சொல்' : 'சொற்கள்'} (தஜ்வீத் மதிப்பீடு அல்ல)`;
-                      }
-                      if (minors > 0) {
-                        return `வேறுபாட்டுடன் முடிந்தது · ${majors} முக்கியம் · ${minors} உயிரொலி`;
-                      }
-                      return `வேறுபாட்டுடன் முடிந்தது · ${majors} ${majors === 1 ? 'சொல் குறிக்கப்பட்டது' : 'சொற்கள் குறிக்கப்பட்டன'}`;
-                    })()
-                  : continuousMatch?.allLoadedComplete &&
-                      displayedAyahIndex === ayahs.length - 1
-                    ? `அத்தியாயம் நிறைவு (${completedAyahNumberSet.size} வசனங்கள் முடிந்தது)`
-                    : liveMatch.extraUnitsAfterAyah > 0
-                      ? `வசனம் முடிந்தது · +${liveMatch.extraUnitsAfterAyah} கூடுதல் அலகுகள்`
-                      : 'வசன ஒலி அலகுகள் பொருந்தின (தஜ்வீத் மதிப்பீடு அல்ல)'}
-              </AppText>
-              {continuousMatch?.allLoadedComplete &&
-              displayedAyahIndex === ayahs.length - 1 &&
-              skippedAyahNumberSet.size > 0 ? (
-                <AppText variant="caption" color={theme.colors.warning}>
-                  கவனிக்க வேண்டிய வசனங்கள்:{' '}
-                  {Array.from(skippedAyahNumberSet)
-                    .sort((a, b) => a - b)
-                    .join(', ')}
-                </AppText>
-              ) : null}
-              {continuousMatch?.allLoadedComplete &&
-              displayedAyahIndex === ayahs.length - 1 &&
-              resolvedSurahId < 114 ? (
-                <PrimaryButton
-                  label={`அடுத்த அத்தியாயம் (${resolvedSurahId + 1}) →`}
-                  icon="arrow-forward-outline"
-                  variant="soft"
-                  onPress={() => goToSurahAndAyah(resolvedSurahId + 1, 1)}
-                />
-              ) : null}
-            </View>
-          ) : liveMatch?.status === 'mismatch' ? (
-            <AppText
-              variant="label"
-              color={theme.colors.warning}
-              style={{ marginTop: theme.spacing.xxs }}
-            >
-              {(() => {
-                if (!liveMatch.resyncedPastMismatch) {
-                  return `வேறுபாடு கண்டறியப்பட்டது · அலகு ${liveMatch.matchedUnits + 1} இல் நிறுத்தப்பட்டது`;
-                }
-                const majors = liveMatch.mismatchedWordIndices.filter(
-                  (w) => (liveMatch.wordMismatchSeverities[w] ?? 'major') === 'major',
-                ).length;
-                const minors = liveMatch.mismatchedWordIndices.length - majors;
-                if (majors === 0 && minors > 0) {
-                  return `சிறிய உயிரொலி வேறுபாடு (${minors} ${minors === 1 ? 'சொல்' : 'சொற்கள்'}) · தொடர்ந்து கண்காணிக்கப்படுகிறது`;
-                }
-                if (minors > 0) {
-                  return `${majors} முக்கியம் · ${minors} உயிரொலி · தொடர்ந்து கண்காணிக்கப்படுகிறது`;
-                }
-                return `வேறுபாடு குறிக்கப்பட்டது (${majors} ${majors === 1 ? 'சொல்' : 'சொற்கள்'}) · தொடர்ந்து கண்காணிக்கப்படுகிறது`;
-              })()}
-            </AppText>
-          ) : liveMatch?.status === 'unaligned_word_count' ? (
-            <AppText
-              variant="label"
-              color={theme.colors.textMuted}
-              style={{ marginTop: theme.spacing.xxs }}
-            >
-              சொல் எண்ணிக்கை வேறுபாடு · அலகு முன்னேற்றம் மட்டும் காட்டப்படுகிறது
-            </AppText>
-          ) : null}
+          <PrimaryButton
+            label={`அடுத்த அத்தியாயம் (${resolvedSurahId + 1}) →`}
+            icon="arrow-forward-outline"
+            variant="soft"
+            onPress={() => goToSurahAndAyah(resolvedSurahId + 1, 1)}
+          />
         </View>
       ) : null}
 
-      {/* Compact R&D post-take action strip (real mic mode only) */}
-      {mode === 'mic' &&
-      (session.lastCompletedTake != null || session.analysisResult != null) ? (
-        <View
-          style={[
-            styles.devStrip,
-            {
-              backgroundColor: theme.colors.surfaceMuted,
-              borderTopColor: theme.colors.border,
-              paddingHorizontal: theme.spacing.lg,
-              paddingVertical: theme.spacing.sm,
-            },
-          ]}
-        >
-          <View style={styles.devStripActions}>
-            <PrimaryButton
-              label={session.analyzing ? 'பகுப்பாய்வு…' : 'பகுப்பாய்வு செய்'}
-              icon="analytics-outline"
-              disabled={
-                session.analyzing ||
-                !session.referenceDownloaded ||
-                session.lastCompletedTake == null
-              }
-              onPress={() => void handleAnalyze()}
-              style={{ flex: 1 }}
-            />
-            <PrimaryButton
-              label={session.savingCopy ? 'சேமிக்கிறது…' : 'Save Copy'}
-              icon="download-outline"
-              variant="soft"
-              disabled={session.savingCopy}
-              onPress={handleSaveCopyWithSessionLog}
-              style={{ flex: 1 }}
-            />
-          </View>
-
-          {session.lastSessionLogSaveResult ? (
-            <AppText
-              variant="caption"
-              color={theme.colors.success}
-              style={{ marginTop: theme.spacing.xxs }}
-            >
-              அத்தியாயப் பதிவு சேமிக்கப்பட்டது: {session.lastSessionLogSaveResult.fileName} (
-              {session.lastSessionLogSaveResult.lineCount} வசனங்கள்)
-            </AppText>
-          ) : null}
-
-          {session.analysisResult ? (
-            <View style={{ marginTop: theme.spacing.xs, gap: 2 }}>
-              <AppText
-                variant="label"
-                color={
-                  session.analysisResult.decoderHypothesis?.exactMatch
-                    ? theme.colors.success
-                    : theme.colors.text
-                }
-              >
-                {(() => {
-                  const hyp = session.analysisResult.decoderHypothesis;
-                  const label = `பகுப்பாய்வு (${session.analysisResult.surah}:${session.analysisResult.ayah})`;
-                  if (!hyp) return label;
-                  if (isMultiAyahDecoderHypothesis(hyp)) {
-                    return `${label} · பல வசனப் பதிவு (ஒரு வசன மதிப்பீடு பொருந்தாது)`;
-                  }
-                  if (isPartialDecoderHypothesis(hyp)) {
-                    return `${label} · பகுதிப் பதிவு (${hyp.decodedUnitCount}/${hyp.referenceUnitCount} அலகுகள் · முழு வசன மதிப்பீடு பொருந்தாது)`;
-                  }
-                  const matchSummary = hyp.exactMatch
-                    ? 'முழுப் பொருத்தம்'
-                    : `${hyp.decodedUnitCount}/${hyp.referenceUnitCount} அலகுகள்`;
-                  return `${label} · ${matchSummary} · dist=${hyp.editDistance} (S=${hyp.substitutions}/O=${hyp.omissions}/I=${hyp.insertions})`;
-                })()}
-              </AppText>
-              <AppText variant="caption" color={theme.colors.textMuted}>
-                recordId={session.analysisResult.recordId} · takeKey=
-                {session.analysisResult.takeKey}
-              </AppText>
-            </View>
-          ) : !session.referenceDownloaded ? (
-            <AppText
-              variant="label"
-              color={theme.colors.warning}
-              style={{ marginTop: theme.spacing.xs }}
-            >
-              பகுப்பாய்வுக்கு அமைப்புகளில் குறிப்புத் தொகுப்பைப் பதிவிறக்கவும்.
-            </AppText>
-          ) : null}
-        </View>
-      ) : null}
-
-      {/* Tarteel-style bottom floating dock */}
+      {/* Minimal Tarteel-style bottom dock */}
       <RecitationDock
         mode={mode}
         phase={effectivePhase}
@@ -1484,7 +1376,8 @@ export function RecitationExperience({
         speechActive={session.speechActive}
         mistakeCount={activeMistakeCount}
         hideVerses={hideVerses}
-        statusText={statusText}
+        noticeText={noticeText}
+        noticeTone={noticeTone}
         micLabel={micLabel}
         micDisabled={
           mode === 'mic' &&
@@ -1493,7 +1386,7 @@ export function RecitationExperience({
         canPeek={displayedWords.length > 0 && (!hideVerses || peekedWordCount < displayedWords.length)}
         canRevealAyah={hideVerses && !revealedAyahNumbers.has(displayedAyah?.ayahNumber ?? ayah.ayahNumber)}
         canCancel={effectivePhase === 'listening'}
-        onOpenMistakes={() => setMistakesOpen(true)}
+        onOpenMistakes={handleOpenMistakes}
         onToggleHideVerses={handleToggleHideVerses}
         onPeekWord={handlePeekWord}
         onRevealAyah={handleRevealAyah}
@@ -1509,6 +1402,24 @@ export function RecitationExperience({
         devExportAvailable={micAvailable}
         savingCopy={session.savingCopy}
         lastSavedPath={session.lastSaveResult?.relativePath ?? null}
+        analyzing={session.analyzing}
+        canAnalyze={
+          !session.analyzing &&
+          session.referenceDownloaded &&
+          session.lastCompletedTake != null
+        }
+        referenceDownloaded={session.referenceDownloaded}
+        lastCapturedText={session.lastText}
+        matchedUnits={liveMatch?.matchedUnits ?? 0}
+        totalRefUnits={liveMatch?.totalRefUnits ?? 0}
+        extraUnitsAfterAyah={liveMatch?.extraUnitsAfterAyah ?? 0}
+        analysisSummary={analysisSummary}
+        analysisExactMatch={
+          session.analysisResult?.decoderHypothesis?.exactMatch === true
+        }
+        analysisRecordMeta={analysisRecordMeta}
+        sessionLogSavedText={sessionLogSavedText}
+        lastCompletedTakeId={session.lastCompletedTake?.takeId ?? null}
         onClose={() => setMistakesOpen(false)}
         onJumpToAyah={goToSurahAndAyah}
         onRetryAyah={(sId, aNum) => {
@@ -1519,8 +1430,9 @@ export function RecitationExperience({
         }}
         onToggleHideMistake={handleToggleHideMistake}
         onFindSimilarVerses={() => setSearchOpen(true)}
+        onAnalyze={micAvailable ? () => void handleAnalyze() : undefined}
         onSaveCopy={
-          micAvailable ? () => void session.handleSaveCopy() : undefined
+          micAvailable ? handleSaveCopyWithSessionLog : undefined
         }
       />
 
@@ -1613,20 +1525,7 @@ const styles = StyleSheet.create({
   canvas: {
     flex: 1,
   },
-  devStrip: {
+  completionBar: {
     borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  devStripActions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  liveStrip: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  liveStripHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
   },
 });

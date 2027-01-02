@@ -1,15 +1,18 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
   StyleSheet,
   View,
   type ListRenderItemInfo,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 
 import { useAppTheme } from '../../app/providers/PreferencesProvider';
 import { AppText } from '../../components/ui/AppText';
 import { SampleBadge } from '../../components/ui/SampleBadge';
+import type { AppTheme } from '../../theme/tokens';
 import type { Ayah, Surah } from '../../types/content';
 import {
   splitArabicWords,
@@ -19,6 +22,11 @@ import {
   type RecitationMode,
   type RecitationPhase,
 } from './recitationLogic';
+
+const PREPEND_INITIAL_BUFFER = 6;
+const PREPEND_BATCH_SIZE = 15;
+const PREPEND_THRESHOLD_PX = 600;
+const keyExtractor = (item: Ayah) => item.id;
 
 interface RecitationMushafViewProps {
   surah: Surah;
@@ -85,17 +93,100 @@ export function RecitationMushafView({
   );
   const currentAyah = ayahs[safeIndex];
 
-  // Auto-scroll smoothly when the active ayah changes via live tracking, picker, or search.
+  const [windowState, setWindowState] = useState(() => ({
+    surahId: surah.id,
+    start: safeIndex > 0 ? safeIndex : 0,
+  }));
+
+  const rawWindowStart =
+    windowState.surahId === surah.id
+      ? windowState.start
+      : safeIndex > 0
+        ? safeIndex
+        : 0;
+  // Expand backward automatically if the user jumps to an ayah before the slice.
+  const effectiveWindowStart = Math.min(rawWindowStart, safeIndex);
+  const visibleAyahs = useMemo(
+    () => (effectiveWindowStart > 0 ? ayahs.slice(effectiveWindowStart) : ayahs),
+    [ayahs, effectiveWindowStart],
+  );
+  const localSafeIndex = safeIndex - effectiveWindowStart;
+
+  const lastPrependStartRef = useRef<number | null>(null);
+  const lastScrolledTargetRef = useRef<string>(`${surah.id}:${safeIndex}`);
+
+  const prependPreviousAyahs = useCallback(
+    (count: number) => {
+      setWindowState((prev) => {
+        const baseStart =
+          prev.surahId === surah.id
+            ? Math.min(prev.start, effectiveWindowStart)
+            : effectiveWindowStart;
+        if (baseStart <= 0) {
+          return prev;
+        }
+        return {
+          surahId: surah.id,
+          start: Math.max(0, baseStart - count),
+        };
+      });
+    },
+    [effectiveWindowStart, surah.id],
+  );
+
+  // Warm a small buffer above a deep-linked ayah after frame 1 so upward
+  // scrolling works immediately with zero extra UI button or scroll crawl.
   useEffect(() => {
-    if (ayahs.length === 0 || safeIndex < 0 || safeIndex >= ayahs.length) {
+    lastPrependStartRef.current = null;
+    if (effectiveWindowStart <= 0) {
+      return undefined;
+    }
+    const frameId = requestAnimationFrame(() => {
+      prependPreviousAyahs(PREPEND_INITIAL_BUFFER);
+    });
+    return () => cancelAnimationFrame(frameId);
+    // Intentionally runs only when surah changes so initial deep-link lands on frame 1.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [surah.id]);
+
+  // Smoothly follow active ayah changes during live recitation or manual jump
+  // (skipped on initial mount when deep-linked ayah is already at index 0).
+  useEffect(() => {
+    const nextKey = `${surah.id}:${safeIndex}`;
+    if (lastScrolledTargetRef.current === nextKey) {
+      return;
+    }
+    lastScrolledTargetRef.current = nextKey;
+    if (
+      visibleAyahs.length === 0 ||
+      localSafeIndex < 0 ||
+      localSafeIndex >= visibleAyahs.length
+    ) {
       return;
     }
     listRef.current?.scrollToIndex({
-      index: safeIndex,
+      index: localSafeIndex,
       viewPosition: 0.25,
       animated: true,
     });
-  }, [ayahs.length, safeIndex, surah.id]);
+  }, [localSafeIndex, safeIndex, surah.id, visibleAyahs.length]);
+
+  const handleListScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (effectiveWindowStart <= 0) {
+        return;
+      }
+      if (event.nativeEvent.contentOffset.y >= PREPEND_THRESHOLD_PX) {
+        return;
+      }
+      if (lastPrependStartRef.current === effectiveWindowStart) {
+        return;
+      }
+      lastPrependStartRef.current = effectiveWindowStart;
+      prependPreviousAyahs(PREPEND_BATCH_SIZE);
+    },
+    [effectiveWindowStart, prependPreviousAyahs],
+  );
 
   const handleScrollToIndexFailed = useCallback(
     (info: {
@@ -107,13 +198,13 @@ export function RecitationMushafView({
       listRef.current?.scrollToOffset({ offset, animated: false });
       setTimeout(() => {
         listRef.current?.scrollToIndex({
-          index: Math.min(info.index, Math.max(ayahs.length - 1, 0)),
+          index: Math.min(info.index, Math.max(visibleAyahs.length - 1, 0)),
           viewPosition: 0.25,
           animated: true,
         });
       }, 60);
     },
-    [ayahs.length],
+    [visibleAyahs.length],
   );
 
   const mistakesByAyah = useMemo(() => {
@@ -165,315 +256,54 @@ export function RecitationMushafView({
   }, [arabicFontSize, isPlaceholder, showBismillah, theme]);
 
   const renderItem = useCallback(
-    ({ item: ayah, index: absoluteIndex }: ListRenderItemInfo<Ayah>) => {
+    ({ item: ayah, index: localIndex }: ListRenderItemInfo<Ayah>) => {
+      const absoluteIndex = localIndex + effectiveWindowStart;
       const isCurrent = absoluteIndex === safeIndex;
-      const isPast = absoluteIndex < safeIndex;
-      const words = splitArabicWords(ayah.arabic);
-      const ayahMistakes = mistakesByAyah.get(ayah.ayahNumber) ?? [];
-      const isAyahRevealed =
-        revealedAyahNumbers.has(ayah.ayahNumber) ||
-        (liveCompletedAyahNumbers?.has(ayah.ayahNumber) ?? false);
-      const isAyahLiveCompleted =
-        !isCurrent && (liveCompletedAyahNumbers?.has(ayah.ayahNumber) ?? false);
-
-      // Words are either all visible or hidden manually by the user for Hifz.
-      // Live word reveals happen strictly from matched SDK token IDs.
-      const hiddenActive = hideVerses && !isAyahRevealed;
-      const pastLiveMismatches = liveMismatchedWordsByAyah?.[ayah.ayahNumber];
-      const pastLiveSeverities = liveMismatchSeveritiesByAyah?.[ayah.ayahNumber];
-      const ayahHasMajorMismatch =
-        ayahMistakes.length > 0 ||
-        (liveSkippedAyahNumbers?.has(ayah.ayahNumber) ?? false) ||
-        (pastLiveMismatches?.some(
-          (w) => (pastLiveSeverities?.[w] ?? 'major') === 'major',
-        ) ??
-          false);
-      const ayahHasMinorOnly =
-        !ayahHasMajorMismatch && (pastLiveMismatches?.length ?? 0) > 0;
-      const isFirst = absoluteIndex === 0;
-      const isLast = absoluteIndex === ayahs.length - 1;
-
+      const isAyahCompleted =
+        liveCompletedAyahNumbers?.has(ayah.ayahNumber) ?? false;
       return (
-        <View
-          style={[
-            styles.cardSlice,
-            {
-              backgroundColor: isCurrent
-                ? theme.colors.surfaceMuted
-                : theme.colors.surface,
-              borderColor: theme.colors.border,
-              borderTopWidth: isFirst ? 1 : 0,
-              borderBottomWidth: isLast ? 1 : 0,
-              borderTopLeftRadius: isFirst ? theme.radii.xl : 0,
-              borderTopRightRadius: isFirst ? theme.radii.xl : 0,
-              borderBottomLeftRadius: isLast ? theme.radii.xl : 0,
-              borderBottomRightRadius: isLast ? theme.radii.xl : 0,
-              overflow: 'hidden',
-            },
-          ]}
-        >
-          <Pressable
-            testID={`recitation-ayah-row-${ayah.ayahNumber}`}
-            accessibilityRole="button"
-            accessibilityLabel={
-              isCurrent
-                ? `தேர்ந்தெடுக்கப்பட்ட வசனம் ${ayah.ayahNumber}`
-                : `வசனம் ${ayah.ayahNumber} இலிருந்து ஓது`
-            }
-            accessibilityState={{ selected: isCurrent }}
-            onPress={() => {
-              if (!isCurrent) {
-                onSelectAyah(absoluteIndex);
-              }
-            }}
-            style={({ pressed }) => [
-              styles.ayahBlock,
-              {
-                borderBottomColor: theme.colors.divider,
-                borderBottomWidth: isLast ? 0 : StyleSheet.hairlineWidth,
-                paddingVertical: theme.spacing.md,
-                paddingHorizontal: theme.spacing.md + theme.spacing.sm,
-                backgroundColor:
-                  !isCurrent && pressed
-                    ? theme.colors.primarySoft
-                    : 'transparent',
-              },
-            ]}
-          >
-            <View
-              testID={isCurrent ? 'recitation-words' : undefined}
-              style={styles.wordRow}
-            >
-              {words.map((word, wordIdx) => {
-                const isDemoMode = mode === 'demo';
-                const isLiveAligned = !isDemoMode && liveWordCountAligned;
-                const isLiveMatched =
-                  isLiveAligned &&
-                  isCurrent &&
-                  (liveMatchedWordIndices != null
-                    ? liveMatchedWordIndices.has(wordIdx)
-                    : wordIdx < liveMatchedWordCount);
-                const isLiveActive =
-                  isLiveAligned && isCurrent && liveActiveWordIndex === wordIdx;
-                const isLiveMismatch =
-                  isLiveAligned &&
-                  isCurrent &&
-                  (liveMismatchedWordIndices != null
-                    ? liveMismatchedWordIndices.has(wordIdx)
-                    : liveMismatchWordIndex === wordIdx);
-                const isPastLiveMismatch =
-                  !isDemoMode &&
-                  (!isCurrent || phase === 'idle') &&
-                  (pastLiveMismatches?.includes(wordIdx) ?? false);
-                const isDemoRecited =
-                  isDemoMode &&
-                  isCurrent &&
-                  (phase === 'completed' || wordIdx < demoWordCount);
-                const isDemoActive =
-                  isDemoMode &&
-                  isCurrent &&
-                  phase !== 'idle' &&
-                  phase !== 'completed' &&
-                  wordIdx === demoWordCount;
-                const isPeeked =
-                  isCurrent && hiddenActive && wordIdx < peekedWordCount;
-
-                const wordMistake = ayahMistakes.find(
-                  (m) => m.wordIndex === wordIdx,
-                );
-
-                const showWordText =
-                  !hiddenActive ||
-                  isPeeked ||
-                  isLiveMatched ||
-                  isLiveActive ||
-                  isLiveMismatch ||
-                  isPastLiveMismatch ||
-                  (isDemoMode && (isDemoRecited || isDemoActive || isPast));
-
-                if (!showWordText) {
-                  const blankWidth = Math.min(
-                    84,
-                    Math.max(30, Array.from(word).length * 9),
-                  );
-                  return (
-                    <Pressable
-                      key={`${ayah.id}-${wordIdx}`}
-                      accessibilityRole="button"
-                      accessibilityLabel={
-                        isCurrent
-                          ? `மறைக்கப்பட்ட சொல் ${wordIdx + 1}, காட்ட தொடவும்`
-                          : `வசனம் ${ayah.ayahNumber} (மறைக்கப்பட்டது), தேர்ந்தெடுக்க தொடவும்`
-                      }
-                      onPress={
-                        isCurrent
-                          ? onPeekWord
-                          : () => onSelectAyah(absoluteIndex)
-                      }
-                      style={[
-                        styles.blankSlot,
-                        {
-                          minWidth: blankWidth,
-                          borderBottomColor: isCurrent
-                            ? theme.colors.borderStrong
-                            : theme.colors.divider,
-                        },
-                      ]}
-                    />
-                  );
-                }
-
-                const hasHighlightMistake =
-                  Boolean(wordMistake) || isLiveMismatch || isPastLiveMismatch;
-                const liveSeverity: MismatchSeverity = isLiveMismatch
-                  ? (liveMismatchSeverities?.[wordIdx] ?? 'major')
-                  : isPastLiveMismatch
-                    ? (pastLiveSeverities?.[wordIdx] ?? 'major')
-                    : 'major';
-                const isMinorOnlyMistake =
-                  !wordMistake &&
-                  (isLiveMismatch || isPastLiveMismatch) &&
-                  liveSeverity === 'minor';
-                const hasActiveHighlight = isDemoActive || isLiveActive;
-                const hasMatchedHighlight = isDemoRecited || isLiveMatched;
-
-                const textColor = isMinorOnlyMistake
-                  ? theme.colors.goldText
-                  : hasHighlightMistake
-                    ? theme.colors.danger
-                    : hasActiveHighlight
-                      ? theme.colors.goldText
-                      : hasMatchedHighlight || isAyahLiveCompleted
-                        ? theme.colors.primary
-                        : theme.colors.text;
-
-                return (
-                  <Pressable
-                    key={`${ayah.id}-${wordIdx}`}
-                    testID={
-                      isCurrent ? `recitation-word-${wordIdx}` : undefined
-                    }
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      isMinorOnlyMistake
-                        ? `சிறிய உயிரொலி வேறுபாடு · சொல் ${wordIdx + 1}`
-                        : hasHighlightMistake
-                          ? `பிழை குறிக்கப்பட்ட சொல் ${wordIdx + 1}`
-                          : `வசனம் ${ayah.ayahNumber} சொல் ${wordIdx + 1}`
-                    }
-                    onPress={() => {
-                      if (!isCurrent) {
-                        onSelectAyah(absoluteIndex);
-                      } else if (wordMistake && onMistakePress) {
-                        onMistakePress(wordMistake);
-                      }
-                    }}
-                    style={[
-                      styles.wordCell,
-                      {
-                        borderRadius: theme.radii.xs,
-                        backgroundColor: hasActiveHighlight || isMinorOnlyMistake
-                          ? theme.colors.goldSoft
-                          : hasHighlightMistake
-                            ? theme.colors.dangerSoft
-                            : 'transparent',
-                        borderBottomWidth: hasHighlightMistake ? 2 : 0,
-                        borderBottomColor: isMinorOnlyMistake
-                          ? theme.colors.warning
-                          : hasHighlightMistake
-                            ? theme.colors.danger
-                            : 'transparent',
-                        borderStyle: isMinorOnlyMistake
-                          ? 'dotted'
-                          : hasHighlightMistake
-                            ? 'dashed'
-                            : 'solid',
-                      },
-                    ]}
-                  >
-                    <AppText
-                      variant="arabic"
-                      color={textColor}
-                      maxFontSizeMultiplier={1.6}
-                      style={{
-                        fontFamily:
-                          hasMatchedHighlight ||
-                          hasActiveHighlight ||
-                          hasHighlightMistake
-                            ? theme.fonts.arabicBold
-                            : theme.fonts.arabic,
-                        fontSize: arabicFontSize,
-                        lineHeight: arabicFontSize * 1.72,
-                        opacity:
-                          isDemoMode &&
-                          isCurrent &&
-                          !isDemoRecited &&
-                          !isDemoActive &&
-                          !wordMistake
-                            ? 0.42
-                            : 1,
-                      }}
-                    >
-                      {word}
-                    </AppText>
-                  </Pressable>
-                );
-              })}
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`வசனம் ${ayah.ayahNumber}`}
-                onPress={() => onSelectAyah(absoluteIndex)}
-                style={[
-                  styles.ayahMedallion,
-                  {
-                    borderColor: ayahHasMajorMismatch
-                      ? theme.colors.danger
-                      : ayahHasMinorOnly
-                        ? theme.colors.warning
-                        : isCurrent
-                          ? theme.colors.primary
-                          : theme.colors.gold,
-                    backgroundColor: isCurrent
-                      ? theme.colors.primarySoft
-                      : theme.colors.surface,
-                  },
-                ]}
-              >
-                <AppText
-                  variant="label"
-                  color={
-                    ayahHasMajorMismatch
-                      ? theme.colors.danger
-                      : ayahHasMinorOnly
-                        ? theme.colors.goldText
-                        : isCurrent
-                          ? theme.colors.onPrimarySoft
-                          : theme.colors.goldText
-                  }
-                >
-                  {toArabicIndicDigits(ayah.ayahNumber)}
-                </AppText>
-              </Pressable>
-            </View>
-
-            {isCurrent && ayah.isPlaceholder ? (
-              <AppText
-                variant="caption"
-                color={theme.colors.goldText}
-                style={{ marginTop: theme.spacing.sm }}
-              >
-                இந்த உரை பாட வடிவமைப்புக்கான மாதிரி; குர்ஆன் வசனம் அல்ல.
-              </AppText>
-            ) : null}
-          </Pressable>
-        </View>
+        <MushafAyahRow
+          ayah={ayah}
+          absoluteIndex={absoluteIndex}
+          localIndex={localIndex}
+          totalAyahCount={ayahs.length}
+          isCurrent={isCurrent}
+          isPast={absoluteIndex < safeIndex}
+          mode={mode}
+          phase={phase}
+          demoWordCount={demoWordCount}
+          hideVerses={hideVerses}
+          peekedWordCount={peekedWordCount}
+          isAyahRevealed={
+            revealedAyahNumbers.has(ayah.ayahNumber) || isAyahCompleted
+          }
+          isAyahLiveCompleted={!isCurrent && isAyahCompleted}
+          isAyahSkipped={
+            liveSkippedAyahNumbers?.has(ayah.ayahNumber) ?? false
+          }
+          ayahMistakes={mistakesByAyah.get(ayah.ayahNumber) ?? EMPTY_MISTAKES}
+          arabicFontSize={arabicFontSize}
+          theme={theme}
+          liveMatchedWordCount={liveMatchedWordCount}
+          liveMatchedWordIndices={liveMatchedWordIndices}
+          liveMismatchedWordIndices={liveMismatchedWordIndices}
+          liveMismatchSeverities={liveMismatchSeverities}
+          pastLiveMismatches={liveMismatchedWordsByAyah?.[ayah.ayahNumber]}
+          pastLiveSeverities={liveMismatchSeveritiesByAyah?.[ayah.ayahNumber]}
+          liveActiveWordIndex={liveActiveWordIndex}
+          liveMismatchWordIndex={liveMismatchWordIndex}
+          liveWordCountAligned={liveWordCountAligned}
+          onSelectAyah={onSelectAyah}
+          onPeekWord={onPeekWord}
+          onMistakePress={onMistakePress}
+        />
       );
     },
     [
       arabicFontSize,
       ayahs.length,
       demoWordCount,
+      effectiveWindowStart,
       hideVerses,
       liveActiveWordIndex,
       liveCompletedAyahNumbers,
@@ -499,6 +329,20 @@ export function RecitationMushafView({
     ],
   );
 
+  const maintainVisibleContentPosition = useMemo(
+    () => (effectiveWindowStart > 0 ? { minIndexForVisible: 0 } : undefined),
+    [effectiveWindowStart],
+  );
+
+  const contentContainerStyle = useMemo(
+    () => ({
+      paddingHorizontal: 0,
+      paddingTop: theme.spacing.sm,
+      paddingBottom: theme.spacing.xxxl,
+    }),
+    [theme.spacing.sm, theme.spacing.xxxl],
+  );
+
   if (!currentAyah) {
     return null;
   }
@@ -507,30 +351,532 @@ export function RecitationMushafView({
     <FlatList
       ref={listRef}
       testID="recitation-mushaf-page"
-      data={ayahs}
-      keyExtractor={(item) => item.id}
+      data={visibleAyahs}
+      keyExtractor={keyExtractor}
       renderItem={renderItem}
-      ListHeaderComponent={listHeader}
+      ListHeaderComponent={effectiveWindowStart > 0 ? undefined : listHeader}
+      maintainVisibleContentPosition={maintainVisibleContentPosition}
+      onScroll={effectiveWindowStart > 0 ? handleListScroll : undefined}
+      scrollEventThrottle={16}
       onScrollToIndexFailed={handleScrollToIndexFailed}
       windowSize={7}
       initialNumToRender={12}
       maxToRenderPerBatch={12}
       removeClippedSubviews={false}
       showsVerticalScrollIndicator={false}
-      contentContainerStyle={{
-        paddingHorizontal: theme.spacing.lg,
-        paddingTop: theme.spacing.md,
-        paddingBottom: theme.spacing.xxxl,
-      }}
+      contentContainerStyle={contentContainerStyle}
     />
   );
 }
 
+const EMPTY_MISTAKES: readonly RecitationMistakeItem[] = [];
+
+interface MushafAyahRowProps {
+  ayah: Ayah;
+  absoluteIndex: number;
+  localIndex: number;
+  totalAyahCount: number;
+  isCurrent: boolean;
+  isPast: boolean;
+  mode: RecitationMode;
+  phase: RecitationPhase;
+  demoWordCount: number;
+  hideVerses: boolean;
+  peekedWordCount: number;
+  isAyahRevealed: boolean;
+  isAyahLiveCompleted: boolean;
+  isAyahSkipped: boolean;
+  ayahMistakes: readonly RecitationMistakeItem[];
+  arabicFontSize: number;
+  theme: AppTheme;
+  liveMatchedWordCount: number;
+  liveMatchedWordIndices?: ReadonlySet<number>;
+  liveMismatchedWordIndices?: ReadonlySet<number>;
+  liveMismatchSeverities?: Record<number, MismatchSeverity>;
+  pastLiveMismatches?: readonly number[];
+  pastLiveSeverities?: Record<number, MismatchSeverity>;
+  liveActiveWordIndex: number | null;
+  liveMismatchWordIndex: number | null;
+  liveWordCountAligned: boolean;
+  onSelectAyah: (index: number) => void;
+  onPeekWord: () => void;
+  onMistakePress?: (mistake: RecitationMistakeItem) => void;
+}
+
+function sameNumberList(
+  a: readonly number[] | undefined,
+  b: readonly number[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function sameNumberSet(
+  a: ReadonlySet<number> | undefined,
+  b: ReadonlySet<number> | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const value of a) {
+    if (!b.has(value)) return false;
+  }
+  return true;
+}
+
+function sameSeverityMap(
+  a: Record<number, MismatchSeverity> | undefined,
+  b: Record<number, MismatchSeverity> | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (Object.keys(a).length !== Object.keys(b).length) return false;
+  for (const key of Object.keys(a)) {
+    if (a[Number(key)] !== b[Number(key)]) return false;
+  }
+  return true;
+}
+
+function areMushafRowPropsEqual(
+  prev: MushafAyahRowProps,
+  next: MushafAyahRowProps,
+): boolean {
+  if (
+    prev.ayah !== next.ayah ||
+    prev.absoluteIndex !== next.absoluteIndex ||
+    prev.localIndex !== next.localIndex ||
+    prev.totalAyahCount !== next.totalAyahCount ||
+    prev.isCurrent !== next.isCurrent ||
+    prev.theme !== next.theme ||
+    prev.arabicFontSize !== next.arabicFontSize ||
+    prev.mode !== next.mode ||
+    prev.phase !== next.phase ||
+    prev.hideVerses !== next.hideVerses ||
+    prev.onSelectAyah !== next.onSelectAyah
+  ) {
+    return false;
+  }
+  if (
+    prev.isAyahRevealed !== next.isAyahRevealed ||
+    prev.isAyahLiveCompleted !== next.isAyahLiveCompleted ||
+    prev.isAyahSkipped !== next.isAyahSkipped ||
+    prev.ayahMistakes !== next.ayahMistakes
+  ) {
+    return false;
+  }
+  if (!next.isCurrent && !prev.isCurrent) {
+    return (
+      prev.isPast === next.isPast &&
+      sameNumberList(prev.pastLiveMismatches, next.pastLiveMismatches) &&
+      sameSeverityMap(prev.pastLiveSeverities, next.pastLiveSeverities)
+    );
+  }
+  if (
+    prev.isPast !== next.isPast ||
+    prev.demoWordCount !== next.demoWordCount ||
+    prev.peekedWordCount !== next.peekedWordCount ||
+    prev.liveMatchedWordCount !== next.liveMatchedWordCount ||
+    prev.liveActiveWordIndex !== next.liveActiveWordIndex ||
+    prev.liveMismatchWordIndex !== next.liveMismatchWordIndex ||
+    prev.liveWordCountAligned !== next.liveWordCountAligned ||
+    prev.onPeekWord !== next.onPeekWord ||
+    prev.onMistakePress !== next.onMistakePress ||
+    !sameNumberSet(
+      prev.liveMatchedWordIndices,
+      next.liveMatchedWordIndices,
+    ) ||
+    !sameNumberSet(
+      prev.liveMismatchedWordIndices,
+      next.liveMismatchedWordIndices,
+    ) ||
+    !sameSeverityMap(prev.liveMismatchSeverities, next.liveMismatchSeverities) ||
+    !sameNumberList(prev.pastLiveMismatches, next.pastLiveMismatches) ||
+    !sameSeverityMap(prev.pastLiveSeverities, next.pastLiveSeverities)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+interface MushafWordCellProps {
+  word: string;
+  ayahNumber: number;
+  wordIdx: number;
+  absoluteIndex: number;
+  isCurrent: boolean;
+  isDemoMode: boolean;
+  isAyahLiveCompleted: boolean;
+  showWordText: boolean;
+  isLiveMatched: boolean;
+  isLiveActive: boolean;
+  isLiveMismatch: boolean;
+  isPastLiveMismatch: boolean;
+  isDemoRecited: boolean;
+  isDemoActive: boolean;
+  wordMistake: RecitationMistakeItem | undefined;
+  liveSeverity: MismatchSeverity;
+  theme: AppTheme;
+  arabicFontSize: number;
+  onSelectAyah: (index: number) => void;
+  onPeekWord: () => void;
+  onMistakePress?: (mistake: RecitationMistakeItem) => void;
+}
+
+const MushafWordCell = React.memo(function MushafWordCell({
+  word,
+  ayahNumber,
+  wordIdx,
+  absoluteIndex,
+  isCurrent,
+  isDemoMode,
+  isAyahLiveCompleted,
+  showWordText,
+  isLiveMatched,
+  isLiveActive,
+  isLiveMismatch,
+  isPastLiveMismatch,
+  isDemoRecited,
+  isDemoActive,
+  wordMistake,
+  liveSeverity,
+  theme,
+  arabicFontSize,
+  onSelectAyah,
+  onPeekWord,
+  onMistakePress,
+}: MushafWordCellProps) {
+  if (!showWordText) {
+    const blankWidth = Math.min(
+      84,
+      Math.max(30, Array.from(word).length * 9),
+    );
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          isCurrent
+            ? `மறைக்கப்பட்ட சொல் ${wordIdx + 1}, காட்ட தொடவும்`
+            : `வசனம் ${ayahNumber} (மறைக்கப்பட்டது), தேர்ந்தெடுக்க தொடவும்`
+        }
+        onPress={
+          isCurrent ? onPeekWord : () => onSelectAyah(absoluteIndex)
+        }
+        style={[
+          styles.blankSlot,
+          {
+            minWidth: blankWidth,
+            borderBottomColor: isCurrent
+              ? theme.colors.borderStrong
+              : theme.colors.divider,
+          },
+        ]}
+      />
+    );
+  }
+
+  const hasHighlightMistake =
+    Boolean(wordMistake) || isLiveMismatch || isPastLiveMismatch;
+  const isMinorOnlyMistake =
+    !wordMistake &&
+    (isLiveMismatch || isPastLiveMismatch) &&
+    liveSeverity === 'minor';
+  const hasActiveHighlight = isDemoActive || isLiveActive;
+  const hasMatchedHighlight = isDemoRecited || isLiveMatched;
+
+  const textColor = isMinorOnlyMistake
+    ? theme.colors.goldText
+    : hasHighlightMistake
+      ? theme.colors.danger
+      : hasActiveHighlight
+        ? theme.colors.goldText
+        : hasMatchedHighlight || isAyahLiveCompleted
+          ? theme.colors.primary
+          : theme.colors.text;
+
+  return (
+    <Pressable
+      testID={isCurrent ? `recitation-word-${wordIdx}` : undefined}
+      accessibilityRole="button"
+      accessibilityLabel={
+        isMinorOnlyMistake
+          ? `சிறிய உயிரொலி வேறுபாடு · சொல் ${wordIdx + 1}`
+          : hasHighlightMistake
+            ? `பிழை குறிக்கப்பட்ட சொல் ${wordIdx + 1}`
+            : `வசனம் ${ayahNumber} சொல் ${wordIdx + 1}`
+      }
+      onPress={() => {
+        if (!isCurrent) {
+          onSelectAyah(absoluteIndex);
+        } else if (wordMistake && onMistakePress) {
+          onMistakePress(wordMistake);
+        }
+      }}
+      style={[
+        styles.wordCell,
+        {
+          borderRadius: theme.radii.xs,
+          backgroundColor: hasActiveHighlight || isMinorOnlyMistake
+            ? theme.colors.goldSoft
+            : hasHighlightMistake
+              ? theme.colors.dangerSoft
+              : 'transparent',
+          borderBottomWidth: hasHighlightMistake ? 2 : 0,
+          borderBottomColor: isMinorOnlyMistake
+            ? theme.colors.warning
+            : hasHighlightMistake
+              ? theme.colors.danger
+              : 'transparent',
+          borderStyle: isMinorOnlyMistake
+            ? 'dotted'
+            : hasHighlightMistake
+              ? 'dashed'
+              : 'solid',
+        },
+      ]}
+    >
+      <AppText
+        variant="arabic"
+        color={textColor}
+        maxFontSizeMultiplier={1.6}
+        style={{
+          fontFamily:
+            hasMatchedHighlight ||
+            hasActiveHighlight ||
+            hasHighlightMistake
+              ? theme.fonts.arabicBold
+              : theme.fonts.arabic,
+          fontSize: arabicFontSize,
+          lineHeight: arabicFontSize * 1.72,
+          opacity:
+            isDemoMode &&
+            isCurrent &&
+            !isDemoRecited &&
+            !isDemoActive &&
+            !wordMistake
+              ? 0.42
+              : 1,
+        }}
+      >
+        {word}
+      </AppText>
+    </Pressable>
+  );
+});
+
+const MushafAyahRow = React.memo(function MushafAyahRow({
+  ayah,
+  absoluteIndex,
+  localIndex,
+  totalAyahCount,
+  isCurrent,
+  isPast,
+  mode,
+  phase,
+  demoWordCount,
+  hideVerses,
+  peekedWordCount,
+  isAyahRevealed,
+  isAyahLiveCompleted,
+  isAyahSkipped,
+  ayahMistakes,
+  arabicFontSize,
+  theme,
+  liveMatchedWordCount,
+  liveMatchedWordIndices,
+  liveMismatchedWordIndices,
+  liveMismatchSeverities,
+  pastLiveMismatches,
+  pastLiveSeverities,
+  liveActiveWordIndex,
+  liveMismatchWordIndex,
+  liveWordCountAligned,
+  onSelectAyah,
+  onPeekWord,
+  onMistakePress,
+}: MushafAyahRowProps) {
+  const words = splitArabicWords(ayah.arabic);
+  const hiddenActive = hideVerses && !isAyahRevealed;
+  const ayahHasMajorMismatch =
+    ayahMistakes.length > 0 ||
+    isAyahSkipped ||
+    (pastLiveMismatches?.some(
+      (w) => (pastLiveSeverities?.[w] ?? 'major') === 'major',
+    ) ??
+      false);
+  const ayahHasMinorOnly =
+    !ayahHasMajorMismatch && (pastLiveMismatches?.length ?? 0) > 0;
+  const isLast = absoluteIndex === totalAyahCount - 1;
+  const isDemoMode = mode === 'demo';
+  const isLiveAligned = !isDemoMode && liveWordCountAligned;
+
+  return (
+    <View
+      style={{
+        backgroundColor: isCurrent ? theme.colors.surfaceMuted : 'transparent',
+      }}
+    >
+      <Pressable
+        testID={`recitation-ayah-row-${ayah.ayahNumber}`}
+        accessibilityRole="button"
+        accessibilityLabel={
+          isCurrent
+            ? `தேர்ந்தெடுக்கப்பட்ட வசனம் ${ayah.ayahNumber}`
+            : `வசனம் ${ayah.ayahNumber} இலிருந்து ஓது`
+        }
+        accessibilityState={{ selected: isCurrent }}
+        onPress={() => {
+          if (!isCurrent) {
+            onSelectAyah(absoluteIndex);
+          }
+        }}
+        style={({ pressed }) => [
+          styles.ayahBlock,
+          {
+            borderBottomColor: theme.colors.divider,
+            borderBottomWidth: isLast ? 0 : StyleSheet.hairlineWidth,
+            paddingVertical: theme.spacing.lg,
+            paddingHorizontal: theme.spacing.lg,
+            backgroundColor:
+              !isCurrent && pressed
+                ? theme.colors.primarySoft
+                : 'transparent',
+          },
+        ]}
+      >
+        <View
+          testID={isCurrent ? 'recitation-words' : undefined}
+          style={styles.wordRow}
+        >
+          {words.map((word, wordIdx) => {
+            const isLiveMatched =
+              isLiveAligned &&
+              isCurrent &&
+              (liveMatchedWordIndices != null
+                ? liveMatchedWordIndices.has(wordIdx)
+                : wordIdx < liveMatchedWordCount);
+            const isLiveActive =
+              isLiveAligned && isCurrent && liveActiveWordIndex === wordIdx;
+            const isLiveMismatch =
+              isLiveAligned &&
+              isCurrent &&
+              (liveMismatchedWordIndices != null
+                ? liveMismatchedWordIndices.has(wordIdx)
+                : liveMismatchWordIndex === wordIdx);
+            const isPastLiveMismatch =
+              !isDemoMode &&
+              (!isCurrent || phase === 'idle') &&
+              (pastLiveMismatches?.includes(wordIdx) ?? false);
+            const isDemoRecited =
+              isDemoMode &&
+              isCurrent &&
+              (phase === 'completed' || wordIdx < demoWordCount);
+            const isDemoActive =
+              isDemoMode &&
+              isCurrent &&
+              phase !== 'idle' &&
+              phase !== 'completed' &&
+              wordIdx === demoWordCount;
+            const isPeeked =
+              isCurrent && hiddenActive && wordIdx < peekedWordCount;
+            const wordMistake = ayahMistakes.find(
+              (m) => m.wordIndex === wordIdx,
+            );
+            const showWordText =
+              !hiddenActive ||
+              isPeeked ||
+              isLiveMatched ||
+              isLiveActive ||
+              isLiveMismatch ||
+              isPastLiveMismatch ||
+              (isDemoMode && (isDemoRecited || isDemoActive || isPast));
+            const liveSeverity: MismatchSeverity = isLiveMismatch
+              ? (liveMismatchSeverities?.[wordIdx] ?? 'major')
+              : isPastLiveMismatch
+                ? (pastLiveSeverities?.[wordIdx] ?? 'major')
+                : 'major';
+            return (
+              <MushafWordCell
+                key={`${ayah.id}-${wordIdx}`}
+                word={word}
+                ayahNumber={ayah.ayahNumber}
+                wordIdx={wordIdx}
+                absoluteIndex={absoluteIndex}
+                isCurrent={isCurrent}
+                isDemoMode={isDemoMode}
+                isAyahLiveCompleted={isAyahLiveCompleted}
+                showWordText={showWordText}
+                isLiveMatched={isLiveMatched}
+                isLiveActive={isLiveActive}
+                isLiveMismatch={isLiveMismatch}
+                isPastLiveMismatch={isPastLiveMismatch}
+                isDemoRecited={isDemoRecited}
+                isDemoActive={isDemoActive}
+                wordMistake={wordMistake}
+                liveSeverity={liveSeverity}
+                theme={theme}
+                arabicFontSize={arabicFontSize}
+                onSelectAyah={onSelectAyah}
+                onPeekWord={onPeekWord}
+                onMistakePress={onMistakePress}
+              />
+            );
+          })}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`வசனம் ${ayah.ayahNumber}`}
+            onPress={() => onSelectAyah(absoluteIndex)}
+            style={[
+              styles.ayahMedallion,
+              {
+                borderColor: ayahHasMajorMismatch
+                  ? theme.colors.danger
+                  : ayahHasMinorOnly
+                    ? theme.colors.warning
+                    : isCurrent
+                      ? theme.colors.primary
+                      : theme.colors.gold,
+                backgroundColor: isCurrent
+                  ? theme.colors.primarySoft
+                  : theme.colors.surface,
+              },
+            ]}
+          >
+            <AppText
+              variant="label"
+              color={
+                ayahHasMajorMismatch
+                  ? theme.colors.danger
+                  : ayahHasMinorOnly
+                    ? theme.colors.goldText
+                    : isCurrent
+                      ? theme.colors.onPrimarySoft
+                      : theme.colors.goldText
+              }
+            >
+              {toArabicIndicDigits(ayah.ayahNumber)}
+            </AppText>
+          </Pressable>
+        </View>
+
+        {isCurrent && ayah.isPlaceholder ? (
+          <AppText
+            variant="caption"
+            color={theme.colors.goldText}
+            style={{ marginTop: theme.spacing.sm }}
+          >
+            இந்த உரை பாட வடிவமைப்புக்கான மாதிரி; குர்ஆன் வசனம் அல்ல.
+          </AppText>
+        ) : null}
+      </Pressable>
+    </View>
+  );
+}, areMushafRowPropsEqual);
+
 const styles = StyleSheet.create({
-  cardSlice: {
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
-  },
   ayahBlock: {
     width: '100%',
   },

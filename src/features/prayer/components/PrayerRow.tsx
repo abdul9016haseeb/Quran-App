@@ -4,19 +4,26 @@ import { StyleSheet, View } from 'react-native';
 
 import { useAppTheme } from '../../../app/providers/PreferencesProvider';
 import { AppText } from '../../../components/ui/AppText';
+import { formatOffsetBadge } from '../prayerCalculator';
 import type { PrayerTime } from '../../../types/content';
 
 interface PrayerRowProps {
   prayer: PrayerTime;
   highlighted?: boolean;
+  offsetMinutes?: number;
 }
 
-export function PrayerRow({ prayer, highlighted = false }: PrayerRowProps) {
+export const PrayerRow = React.memo(function PrayerRow({
+  prayer,
+  highlighted = false,
+  offsetMinutes = 0,
+}: PrayerRowProps) {
   const theme = useAppTheme();
+  const hasOffset = offsetMinutes !== 0;
 
   return (
     <View
-      accessibilityLabel={`${prayer.nameTamil}, ${prayer.time}`}
+      accessibilityLabel={`${prayer.nameTamil}, ${prayer.time}${hasOffset ? `, திருத்தம் ${formatOffsetBadge(offsetMinutes)}` : ''}`}
       style={[
         styles.row,
         {
@@ -70,13 +77,15 @@ export function PrayerRow({ prayer, highlighted = false }: PrayerRowProps) {
         </AppText>
       </View>
 
-      <AppText
-        variant="subheading"
-        color={highlighted ? theme.colors.onPrimarySoft : theme.colors.text}
-        style={{ fontVariant: ['tabular-nums'] }}
-      >
-        {prayer.time}
-      </AppText>
+      <View style={styles.timeGroup}>
+        <AppText
+          variant="subheading"
+          color={highlighted ? theme.colors.onPrimarySoft : theme.colors.text}
+          style={{ fontVariant: ['tabular-nums'] }}
+        >
+          {prayer.time}
+        </AppText>
+      </View>
 
       <Ionicons
         name="notifications-outline"
@@ -88,12 +97,16 @@ export function PrayerRow({ prayer, highlighted = false }: PrayerRowProps) {
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
+  },
+  timeGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
 });

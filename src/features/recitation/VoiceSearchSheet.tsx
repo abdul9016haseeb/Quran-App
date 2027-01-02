@@ -42,6 +42,8 @@ export function VoiceSearchSheet({
   const [query, setQuery] = useState(initialQuery);
   const { results } = useQuranSearch(query);
 
+  if (!visible) return null;
+
   return (
     <Modal
       visible={visible}

@@ -10,6 +10,7 @@ interface PillProps {
   label: string;
   onPress?: () => void;
   icon?: IoniconName;
+  iconPosition?: 'left' | 'right';
   selected?: boolean;
   disabled?: boolean;
   tone?: 'neutral' | 'primary' | 'gold';
@@ -20,6 +21,7 @@ export function Pill({
   label,
   onPress,
   icon,
+  iconPosition = 'left',
   selected = false,
   disabled = false,
   tone = 'neutral',
@@ -57,33 +59,51 @@ export function Pill({
           backgroundColor,
           borderColor,
           borderRadius: theme.radii.pill,
+          paddingHorizontal: theme.spacing.md,
           opacity: disabled ? 0.45 : pressed ? 0.72 : 1,
         },
         style,
       ]}
     >
-      {icon ? (
+      {icon && iconPosition === 'left' ? (
         <Ionicons
           name={icon}
-          size={15}
+          size={14}
           color={contentColor}
-          style={{ marginRight: 6 }}
+          style={{ marginRight: 5 }}
         />
       ) : null}
-      <AppText variant="label" color={contentColor} style={{ fontSize: 12 }}>
+      <AppText
+        variant="label"
+        color={contentColor}
+        numberOfLines={1}
+        style={styles.label}
+      >
         {label}
       </AppText>
+      {icon && iconPosition === 'right' ? (
+        <Ionicons
+          name={icon}
+          size={14}
+          color={contentColor}
+          style={{ marginLeft: 5 }}
+        />
+      ) : null}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   base: {
-    minHeight: 38,
-    paddingHorizontal: 14,
+    minHeight: 44,
+    maxWidth: '100%',
+    flexShrink: 1,
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  label: {
+    flexShrink: 1,
   },
 });

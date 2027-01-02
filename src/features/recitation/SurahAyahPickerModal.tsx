@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Modal,
@@ -15,6 +15,11 @@ import { IconButton } from '../../components/ui/IconButton';
 import { SearchField } from '../../components/ui/SearchField';
 import { MOCK_SURAHS } from '../../data/mock/surahs';
 import type { Surah } from '../../types/content';
+
+const SURAH_ROW_HEIGHT = 60;
+const AYAH_ROW_HEIGHT = 44;
+const AYAH_ROW_MARGIN_V = 2;
+const AYAH_SLOT_HEIGHT = AYAH_ROW_HEIGHT + AYAH_ROW_MARGIN_V * 2;
 
 interface SurahAyahPickerModalProps {
   visible: boolean;
@@ -72,6 +77,38 @@ function SurahAyahPickerContent({
   const ayahNumbers = useMemo(
     () => Array.from({ length: maxAyah }, (_, idx) => idx + 1),
     [maxAyah],
+  );
+
+  const surahListRef = useRef<FlatList<Surah> | null>(null);
+  const ayahListRef = useRef<FlatList<number> | null>(null);
+
+  const isFiltered = surahQuery.trim().length > 0;
+  const initialSurahIndex = useMemo(() => {
+    const idx = MOCK_SURAHS.findIndex((s) => s.id === currentSurahId);
+    return idx >= 0 ? idx : 0;
+  }, [currentSurahId]);
+
+  const initialAyahIndex = useMemo(
+    () => Math.min(Math.max(0, currentAyahNumber - 1), Math.max(0, maxAyah - 1)),
+    [currentAyahNumber, maxAyah],
+  );
+
+  const getSurahItemLayout = useCallback(
+    (_: ArrayLike<Surah> | null | undefined, index: number) => ({
+      length: SURAH_ROW_HEIGHT,
+      offset: SURAH_ROW_HEIGHT * index,
+      index,
+    }),
+    [],
+  );
+
+  const getAyahItemLayout = useCallback(
+    (_: ArrayLike<number> | null | undefined, index: number) => ({
+      length: AYAH_SLOT_HEIGHT,
+      offset: AYAH_SLOT_HEIGHT * index,
+      index,
+    }),
+    [],
   );
 
   const handleAyahJump = () => {
@@ -215,8 +252,21 @@ function SurahAyahPickerContent({
 
           <View style={styles.columns}>
             <FlatList
+              ref={surahListRef}
               data={filteredSurahs}
               keyExtractor={(item) => String(item.id)}
+              getItemLayout={getSurahItemLayout}
+              initialScrollIndex={
+                !isFiltered && filteredSurahs.length > initialSurahIndex
+                  ? initialSurahIndex
+                  : undefined
+              }
+              onScrollToIndexFailed={(info) => {
+                surahListRef.current?.scrollToOffset({
+                  offset: info.averageItemLength * info.index,
+                  animated: false,
+                });
+              }}
               style={[
                 styles.surahList,
                 { borderRightColor: theme.colors.divider },
@@ -287,8 +337,20 @@ function SurahAyahPickerContent({
             />
 
             <FlatList
+              key={selectedSurahId}
+              ref={ayahListRef}
               data={ayahNumbers}
               keyExtractor={(num) => String(num)}
+              getItemLayout={getAyahItemLayout}
+              initialScrollIndex={
+                selectedSurahId === currentSurahId ? initialAyahIndex : 0
+              }
+              onScrollToIndexFailed={(info) => {
+                ayahListRef.current?.scrollToOffset({
+                  offset: info.averageItemLength * info.index,
+                  animated: false,
+                });
+              }}
               style={styles.ayahList}
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
@@ -312,7 +374,7 @@ function SurahAyahPickerContent({
                           : 'transparent',
                         borderRadius: theme.radii.sm,
                         marginHorizontal: theme.spacing.sm,
-                        marginVertical: 2,
+                        marginVertical: AYAH_ROW_MARGIN_V,
                       },
                     ]}
                   >
@@ -389,13 +451,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   surahRow: {
-    minHeight: 54,
+    height: SURAH_ROW_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 8,
+    paddingVertical: 6,
   },
   ayahRow: {
-    minHeight: 44,
+    height: AYAH_ROW_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
   },

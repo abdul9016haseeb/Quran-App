@@ -46,6 +46,35 @@ import type { ReferenceWordUnits } from './recitationLogic';
  */
 export const isDevMicCaptureAvailable = isTajweedEngineAvailable;
 
+/** Bounded enough to keep a full long Surah range warm without unbounded growth. */
+const REFERENCE_CACHE_LIMIT = 320;
+
+function readCachedReferenceWords(
+  cache: Map<string, ReferenceWordUnits[]>,
+  key: string,
+): ReferenceWordUnits[] | undefined {
+  const cached = cache.get(key);
+  if (cached) {
+    cache.delete(key);
+    cache.set(key, cached);
+  }
+  return cached;
+}
+
+function writeCachedReferenceWords(
+  cache: Map<string, ReferenceWordUnits[]>,
+  key: string,
+  words: ReferenceWordUnits[],
+): void {
+  cache.delete(key);
+  cache.set(key, words);
+  while (cache.size > REFERENCE_CACHE_LIMIT) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+}
+
 export interface RecitationSessionError {
   code: string;
   message: string;
@@ -120,6 +149,11 @@ export function useRecitationSession(): UseRecitationSessionResult {
   const isListeningRef = useRef(false);
   const startingRef = useRef(false);
   const referenceCacheRef = useRef<Map<string, ReferenceWordUnits[]>>(new Map());
+  const settledTokenIdsBufferRef = useRef<number[]>([]);
+  const settledLastMsBufferRef = useRef<number[]>([]);
+  const pendingTokenIdsRef = useRef<number[]>([]);
+  const pendingLastMsRef = useRef<number[]>([]);
+  const tokenFlushScheduledRef = useRef(false);
 
   const [engineStatus, setEngineStatus] = useState<TajweedEngineStatus | null>(
     null,
@@ -150,6 +184,50 @@ export function useRecitationSession(): UseRecitationSessionResult {
   const [lastSessionLogSaveResult, setLastSessionLogSaveResult] =
     useState<SurahSessionLogSaveResult | null>(null);
   const [error, setError] = useState<RecitationSessionError | null>(null);
+
+  const flushPendingTokenUpdates = useCallback(() => {
+    tokenFlushScheduledRef.current = false;
+    const pendingIds = pendingTokenIdsRef.current;
+    const pendingLast = pendingLastMsRef.current;
+    if (pendingIds.length === 0 && pendingLast.length === 0) {
+      return;
+    }
+    const ids = settledTokenIdsBufferRef.current;
+    const lastMs = settledLastMsBufferRef.current;
+    for (let i = 0; i < pendingIds.length; i += 1) {
+      ids.push(pendingIds[i]);
+    }
+    for (let i = 0; i < pendingLast.length; i += 1) {
+      lastMs.push(pendingLast[i]);
+    }
+    pendingIds.length = 0;
+    pendingLast.length = 0;
+    if (!mountedRef.current) return;
+    setSettledTokenIds(ids.slice());
+    setSettledAcousticLastMs(lastMs.slice());
+  }, []);
+
+  const schedulePendingTokenFlush = useCallback(() => {
+    if (tokenFlushScheduledRef.current) return;
+    tokenFlushScheduledRef.current = true;
+    queueMicrotask(flushPendingTokenUpdates);
+  }, [flushPendingTokenUpdates]);
+
+  const resetSettledTokenBuffers = useCallback(() => {
+    pendingTokenIdsRef.current.length = 0;
+    pendingLastMsRef.current.length = 0;
+    tokenFlushScheduledRef.current = false;
+    settledTokenIdsBufferRef.current = [];
+    settledLastMsBufferRef.current = [];
+    setSettledTokenIds([]);
+    setSettledAcousticLastMs([]);
+  }, []);
+
+  const cancelPendingTokenFlush = useCallback(() => {
+    pendingTokenIdsRef.current.length = 0;
+    pendingLastMsRef.current.length = 0;
+    tokenFlushScheduledRef.current = false;
+  }, []);
 
   useEffect(() => {
     isListeningRef.current = isListening;
@@ -250,8 +328,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
         segmentIndexRef.current = chunkSeg;
         setSegmentIndex(chunkSeg);
         lastChunkIndexRef.current = -1;
-        setSettledTokenIds([]);
-        setSettledAcousticLastMs([]);
+        resetSettledTokenBuffers();
       }
       setSpeechActive(chunk.speech);
       setSettledCount(chunk.settledCount);
@@ -261,14 +338,15 @@ export function useRecitationSession(): UseRecitationSessionResult {
         chunk.newlySettledTokens.length > 0
       ) {
         lastChunkIndexRef.current = chunk.index;
-        const added = chunk.newlySettledTokens.map((tok) => tok.id);
-        const addedLastMs = chunk.newlySettledTokens
-          .filter((tok) => tok.id !== 0 && tok.id !== 1)
-          .map((tok) => tok.lastMs ?? 0);
-        setSettledTokenIds((prev) => (rotatedForward ? added : prev.concat(added)));
-        setSettledAcousticLastMs((prev) =>
-          rotatedForward ? addedLastMs : prev.concat(addedLastMs),
-        );
+        const pendingIds = pendingTokenIdsRef.current;
+        const pendingLast = pendingLastMsRef.current;
+        for (const tok of chunk.newlySettledTokens) {
+          pendingIds.push(tok.id);
+          if (tok.id !== 0 && tok.id !== 1) {
+            pendingLast.push(tok.lastMs ?? 0);
+          }
+        }
+        schedulePendingTokenFlush();
       } else if (chunk.index > lastChunkIndexRef.current) {
         lastChunkIndexRef.current = chunk.index;
       }
@@ -308,6 +386,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
     return () => {
       cancelled = true;
       mountedRef.current = false;
+      cancelPendingTokenFlush();
       stateSub.remove();
       chunkSub.remove();
       completedSub.remove();
@@ -318,7 +397,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
         });
       }
     };
-  }, [available]);
+  }, [available, cancelPendingTokenFlush, resetSettledTokenBuffers, schedulePendingTokenFlush]);
 
   useEffect(() => {
     if (!isListening) return;
@@ -390,8 +469,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
       setLastCompletedTake(null);
       setSpeechActive(false);
       setSettledCount(0);
-      setSettledTokenIds([]);
-      setSettledAcousticLastMs([]);
+      resetSettledTokenBuffers();
       segmentIndexRef.current = 0;
       setSegmentIndex(0);
       setTentativeCount(0);
@@ -432,7 +510,13 @@ export function useRecitationSession(): UseRecitationSessionResult {
         startingRef.current = false;
       }
     },
-    [available, fetchingReference, referenceFetchInProgress, refreshStatus],
+    [
+      available,
+      fetchingReference,
+      referenceFetchInProgress,
+      refreshStatus,
+      resetSettledTokenBuffers,
+    ],
   );
 
   const handleRotateSession = useCallback(
@@ -448,8 +532,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
         setSegmentIndex(res.segmentIndex);
         lastChunkIndexRef.current = -1;
         setSettledCount(0);
-        setSettledTokenIds([]);
-        setSettledAcousticLastMs([]);
+        resetSettledTokenBuffers();
         setTentativeCount(0);
         setLastText('');
         return true;
@@ -458,7 +541,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
         return false;
       }
     },
-    [available],
+    [available, resetSettledTokenBuffers],
   );
 
   const handleStopMic = useCallback(async () => {
@@ -505,7 +588,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
         return null;
       }
       const cacheKey = `${surah}:${ayah}`;
-      const cached = referenceCacheRef.current.get(cacheKey);
+      const cached = readCachedReferenceWords(referenceCacheRef.current, cacheKey);
       if (cached) {
         return cached;
       }
@@ -519,7 +602,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
           index: w.index,
           units: w.units ?? [],
         }));
-        referenceCacheRef.current.set(cacheKey, mapped);
+        writeCachedReferenceWords(referenceCacheRef.current, cacheKey, mapped);
         return mapped;
       } catch {
         return null;
@@ -655,8 +738,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
   const clearTakeState = useCallback(() => {
     setSpeechActive(false);
     setSettledCount(0);
-    setSettledTokenIds([]);
-    setSettledAcousticLastMs([]);
+    resetSettledTokenBuffers();
     segmentIndexRef.current = 0;
     setSegmentIndex(0);
     setTentativeCount(0);
@@ -666,7 +748,7 @@ export function useRecitationSession(): UseRecitationSessionResult {
     setAnalysisResult(null);
     setLastSaveResult(null);
     lastChunkIndexRef.current = -1;
-  }, []);
+  }, [resetSettledTokenBuffers]);
 
   const clearError = useCallback(() => {
     setError(null);
