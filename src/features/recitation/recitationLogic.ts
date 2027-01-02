@@ -95,12 +95,33 @@ export function formatRecitationTimer(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-/** Splits an Arabic ayah into display words without dropping any marks. */
+const ARABIC_WORD_SPLIT_RE = /\s+/u;
+const SPLIT_WORDS_CACHE_LIMIT = 128;
+const splitWordsCache = new Map<string, string[]>();
+
+/**
+ * Splits an Arabic ayah into display words without dropping any marks.
+ * Bounded LRU memoization keeps repeated recitation renders allocation-free.
+ * Callers must treat the returned array as read-only.
+ */
 export function splitArabicWords(text: string): string[] {
-  return text
+  const cached = splitWordsCache.get(text);
+  if (cached) {
+    splitWordsCache.delete(text);
+    splitWordsCache.set(text, cached);
+    return cached;
+  }
+  const words = text
     .trim()
-    .split(/\s+/u)
+    .split(ARABIC_WORD_SPLIT_RE)
     .filter((word) => word.length > 0);
+  splitWordsCache.set(text, words);
+  while (splitWordsCache.size > SPLIT_WORDS_CACHE_LIMIT) {
+    const oldestKey = splitWordsCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    splitWordsCache.delete(oldestKey);
+  }
+  return words;
 }
 
 /**

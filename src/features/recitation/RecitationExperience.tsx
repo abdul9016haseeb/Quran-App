@@ -991,6 +991,10 @@ export function RecitationExperience({
     [ayah?.ayahNumber, navigation, resolvedSurahId],
   );
 
+  const handleOpenMistakes = useCallback(() => {
+    setMistakesOpen(true);
+  }, []);
+
   const handlePeekWord = useCallback(() => {
     if (!hideVerses) {
       setHideVerses(true);
@@ -1218,7 +1222,7 @@ export function RecitationExperience({
           mistakes={mistakes}
           onSelectAyah={selectAyahIndex}
           onPeekWord={handlePeekWord}
-          onMistakePress={() => setMistakesOpen(true)}
+          onMistakePress={handleOpenMistakes}
           liveMatchedWordCount={liveMatch?.matchedWordCount ?? 0}
           liveMatchedWordIndices={liveMatchedWordSet}
           liveMismatchedWordIndices={liveMismatchedWordSet}

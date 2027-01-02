@@ -25,6 +25,7 @@ import {
 const PREPEND_INITIAL_BUFFER = 6;
 const PREPEND_BATCH_SIZE = 15;
 const PREPEND_THRESHOLD_PX = 600;
+const keyExtractor = (item: Ayah) => item.id;
 
 interface RecitationMushafViewProps {
   surah: Surah;
@@ -595,6 +596,15 @@ export function RecitationMushafView({
     [effectiveWindowStart],
   );
 
+  const contentContainerStyle = useMemo(
+    () => ({
+      paddingHorizontal: theme.spacing.lg,
+      paddingTop: theme.spacing.md,
+      paddingBottom: theme.spacing.xxxl,
+    }),
+    [theme.spacing.lg, theme.spacing.md, theme.spacing.xxxl],
+  );
+
   if (!currentAyah) {
     return null;
   }
@@ -604,7 +614,7 @@ export function RecitationMushafView({
       ref={listRef}
       testID="recitation-mushaf-page"
       data={visibleAyahs}
-      keyExtractor={(item) => item.id}
+      keyExtractor={keyExtractor}
       renderItem={renderItem}
       ListHeaderComponent={effectiveWindowStart > 0 ? undefined : listHeader}
       maintainVisibleContentPosition={maintainVisibleContentPosition}
@@ -616,11 +626,7 @@ export function RecitationMushafView({
       maxToRenderPerBatch={12}
       removeClippedSubviews={false}
       showsVerticalScrollIndicator={false}
-      contentContainerStyle={{
-        paddingHorizontal: theme.spacing.lg,
-        paddingTop: theme.spacing.md,
-        paddingBottom: theme.spacing.xxxl,
-      }}
+      contentContainerStyle={contentContainerStyle}
     />
   );
 }
