@@ -17,6 +17,30 @@ object AlignmentHypothesisScorer {
 
   private const val NEG_INF = Double.NEGATIVE_INFINITY
 
+  /** Reusable per-call DP buffers for [scorePrepared]; reused across candidate scoring. */
+  private class ScoreScratch {
+    var emissionClass: IntArray = IntArray(0)
+    var skipAllowed: BooleanArray = BooleanArray(0)
+    var forwardPrev: DoubleArray = DoubleArray(0)
+    var forwardCurr: DoubleArray = DoubleArray(0)
+    var viterbiPrev: DoubleArray = DoubleArray(0)
+    var viterbiCurr: DoubleArray = DoubleArray(0)
+
+    fun ensure(stateCount: Int) {
+      if (forwardPrev.size < stateCount) {
+        emissionClass = IntArray(stateCount)
+        skipAllowed = BooleanArray(stateCount)
+        forwardPrev = DoubleArray(stateCount)
+        forwardCurr = DoubleArray(stateCount)
+        viterbiPrev = DoubleArray(stateCount)
+        viterbiCurr = DoubleArray(stateCount)
+      }
+    }
+  }
+
+  private val scratchLock = Any()
+  private val scratch = ScoreScratch()
+
   /**
    * Validates matrix dimensions, finiteness, and normalization diagnostics once so batch scorers
    * can evaluate many candidate sequences without repeating O(T * K) validation and exp/ln passes.
@@ -128,77 +152,87 @@ object AlignmentHypothesisScorer {
       )
     }
 
-    val emissionClass = IntArray(stateCount)
-    for (state in 0 until stateCount) {
-      emissionClass[state] = if (state % 2 == 1) {
-        tokenSequence[state / 2]
-      } else {
-        blankToken
+    return synchronized(scratchLock) {
+      val scratch = scratch
+      scratch.ensure(stateCount)
+      val emissionClass = scratch.emissionClass
+      val skipAllowed = scratch.skipAllowed
+
+      // Alternate [blank, label_k, blank, label_{k+1}, ...] with precomputed CTC skip flags.
+      emissionClass[0] = blankToken
+      skipAllowed[0] = false
+      for (k in 0 until sequenceLength) {
+        val oddState = 2 * k + 1
+        emissionClass[oddState] = tokenSequence[k]
+        emissionClass[oddState + 1] = blankToken
+        skipAllowed[oddState] = k > 0 && tokenSequence[k] != tokenSequence[k - 1]
+        skipAllowed[oddState + 1] = false
       }
-    }
 
-    var forwardPrev = DoubleArray(stateCount) { NEG_INF }
-    var viterbiPrev = DoubleArray(stateCount) { NEG_INF }
-    val first = logValues[emissionClass[0]].toDouble()
-    forwardPrev[0] = first
-    viterbiPrev[0] = first
-    if (stateCount > 1) {
-      val firstLabel = logValues[emissionClass[1]].toDouble()
-      forwardPrev[1] = firstLabel
-      viterbiPrev[1] = firstLabel
-    }
-
-    var forwardCurr = DoubleArray(stateCount)
-    var viterbiCurr = DoubleArray(stateCount)
-
-    for (frame in 1 until frameCount) {
-      val rowOffset = frame * classCount
-      for (state in 0 until stateCount) {
-        val skipAllowed = canSkip(state, tokenSequence)
-        val forwardSkip = if (skipAllowed) forwardPrev[state - 2] else NEG_INF
-        val previousForward = logSumExp(
-          forwardPrev[state],
-          if (state > 0) forwardPrev[state - 1] else NEG_INF,
-          forwardSkip,
-        )
-        val previousViterbi = max(
-          viterbiPrev[state],
-          max(
-            if (state > 0) viterbiPrev[state - 1] else NEG_INF,
-            if (skipAllowed) viterbiPrev[state - 2] else NEG_INF,
-          ),
-        )
-
-        val emission = logValues[rowOffset + emissionClass[state]].toDouble()
-        forwardCurr[state] = if (previousForward == NEG_INF) NEG_INF else previousForward + emission
-        viterbiCurr[state] = if (previousViterbi == NEG_INF) NEG_INF else previousViterbi + emission
+      var forwardPrev = scratch.forwardPrev
+      var viterbiPrev = scratch.viterbiPrev
+      var forwardCurr = scratch.forwardCurr
+      var viterbiCurr = scratch.viterbiCurr
+      java.util.Arrays.fill(forwardPrev, 0, stateCount, NEG_INF)
+      java.util.Arrays.fill(viterbiPrev, 0, stateCount, NEG_INF)
+      val first = logValues[emissionClass[0]].toDouble()
+      forwardPrev[0] = first
+      viterbiPrev[0] = first
+      if (stateCount > 1) {
+        val firstLabel = logValues[emissionClass[1]].toDouble()
+        forwardPrev[1] = firstLabel
+        viterbiPrev[1] = firstLabel
       }
-      val swapForward = forwardPrev
-      forwardPrev = forwardCurr
-      forwardCurr = swapForward
-      val swapViterbi = viterbiPrev
-      viterbiPrev = viterbiCurr
-      viterbiCurr = swapViterbi
-    }
 
-    val lastBlank = stateCount - 1
-    val lastLabel = stateCount - 2
-    val forward = logSumExp(forwardPrev[lastBlank], forwardPrev[lastLabel], NEG_INF)
-    val viterbi = max(viterbiPrev[lastBlank], viterbiPrev[lastLabel])
-    if (forward == NEG_INF || viterbi == NEG_INF) {
-      return HypothesisScoreOutcome.Failure(
-        HypothesisScoreErrorCode.NO_VALID_PATH,
-        "No CTC path can emit the token sequence in the available frames.",
+      for (frame in 1 until frameCount) {
+        val rowOffset = frame * classCount
+        for (state in 0 until stateCount) {
+          val skip = skipAllowed[state]
+          val forwardSkip = if (skip) forwardPrev[state - 2] else NEG_INF
+          val previousForward = logSumExp(
+            forwardPrev[state],
+            if (state > 0) forwardPrev[state - 1] else NEG_INF,
+            forwardSkip,
+          )
+          val previousViterbi = max(
+            viterbiPrev[state],
+            max(
+              if (state > 0) viterbiPrev[state - 1] else NEG_INF,
+              if (skip) viterbiPrev[state - 2] else NEG_INF,
+            ),
+          )
+
+          val emission = logValues[rowOffset + emissionClass[state]].toDouble()
+          forwardCurr[state] = if (previousForward == NEG_INF) NEG_INF else previousForward + emission
+          viterbiCurr[state] = if (previousViterbi == NEG_INF) NEG_INF else previousViterbi + emission
+        }
+        val swapForward = forwardPrev
+        forwardPrev = forwardCurr
+        forwardCurr = swapForward
+        val swapViterbi = viterbiPrev
+        viterbiPrev = viterbiCurr
+        viterbiCurr = swapViterbi
+      }
+
+      val lastBlank = stateCount - 1
+      val lastLabel = stateCount - 2
+      val forward = logSumExp(forwardPrev[lastBlank], forwardPrev[lastLabel], NEG_INF)
+      val viterbi = max(viterbiPrev[lastBlank], viterbiPrev[lastLabel])
+      if (forward == NEG_INF || viterbi == NEG_INF) {
+        return@synchronized HypothesisScoreOutcome.Failure(
+          HypothesisScoreErrorCode.NO_VALID_PATH,
+          "No CTC path can emit the token sequence in the available frames.",
+        )
+      }
+
+      HypothesisScoreOutcome.Success(
+        HypothesisScoreResult(
+          forwardLogScore = forward,
+          viterbiLogScore = viterbi,
+          normalization = normalization,
+        ),
       )
     }
-
-    return HypothesisScoreOutcome.Success(
-      HypothesisScoreResult(
-        forwardLogScore = forward,
-        viterbiLogScore = viterbi,
-        normalization = normalization,
-      ),
-    )
   }
 
   fun score(
@@ -250,13 +284,6 @@ object AlignmentHypothesisScorer {
       is PreparedMatrixOutcome.Failure -> HypothesisScoreOutcome.Failure(preparedOutcome.code, preparedOutcome.message)
       is PreparedMatrixOutcome.Success -> scorePrepared(preparedOutcome.matrix, input.tokenSequence, maxStateCount)
     }
-  }
-
-  private fun canSkip(state: Int, sequence: IntArray): Boolean {
-    if (state < 3 || state % 2 == 0) return false
-    val current = sequence[(state - 1) / 2]
-    val previous = sequence[(state - 3) / 2]
-    return current != previous
   }
 
   private fun normalizeDiagnostic(
