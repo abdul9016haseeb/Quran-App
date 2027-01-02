@@ -112,7 +112,8 @@ const DialTicks = React.memo(function DialTicks({
 });
 
 const SETTLE_EPSILON_DEG = 0.05;
-const LERP_STRENGTH = 0.24;
+const LERP_STRENGTH = 0.55;
+const SMALL_STEP_DIRECT_DEG = 1.5;
 
 /**
  * Qibla compass dial driven by native-thread `Animated.Value` rotations with
@@ -192,7 +193,11 @@ const CompassComponent = React.forwardRef<CompassHandle, CompassProps>(
         nextHeading,
       );
       targetUnwrappedRef.current = nextUnwrapped;
-      if (immediate) {
+      if (
+        immediate ||
+        Math.abs(nextUnwrapped - unwrappedHeadingRef.current) <=
+          SMALL_STEP_DIRECT_DEG
+      ) {
         stopSmoothingLoop();
         unwrappedHeadingRef.current = nextUnwrapped;
         writeAngles(nextUnwrapped);

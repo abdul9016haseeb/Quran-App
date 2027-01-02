@@ -30,6 +30,11 @@ import type {
 } from './TajweedEngine.types';
 
 export type * from './TajweedEngine.types';
+export {
+  addCompassHeadingListener,
+  startCompassHeading,
+  stopCompassHeading,
+} from './TajweedEngineModule';
 
 function assertAndroidModule() {
   if (Platform.OS !== 'android' || !TajweedEngineNativeModule) {

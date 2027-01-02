@@ -135,6 +135,8 @@ private val NATURAL_CAPTURE_REASONS = setOf(
 
 class TajweedEngineModule : Module() {
   private val moduleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val compassActiveRequested = AtomicBoolean(false)
+  @Volatile private var compassHeadingSensor: CompassHeadingSensor? = null
 
   private val appContextSafe: Context
     get() = appContext.reactContext?.applicationContext
@@ -148,6 +150,7 @@ class TajweedEngineModule : Module() {
       "onRecognitionChunk",
       "onTakeCompleted",
       "onEngineError",
+      "onCompassHeading",
     )
 
     AsyncFunction("prepareModelAsync") { options: Map<String, Any?>?, promise: Promise ->
@@ -170,6 +173,29 @@ class TajweedEngineModule : Module() {
       moduleScope.launch {
         promise.resolve(buildStatusMap())
       }
+    }
+
+    AsyncFunction("startCompassHeadingAsync") { promise: Promise ->
+      try {
+        promise.resolve(startCompassHeadingInternal())
+      } catch (err: Throwable) {
+        compassActiveRequested.set(false)
+        promise.resolve(
+          mapOf(
+            "started" to false,
+            "sensor" to null,
+            "reason" to (err.message ?: "compass_start_failed"),
+          ),
+        )
+      }
+    }
+
+    AsyncFunction("stopCompassHeadingAsync") { promise: Promise ->
+      try {
+        stopCompassHeadingInternal()
+      } catch (_: Throwable) {
+      }
+      promise.resolve(null)
     }
 
     AsyncFunction("diagnoseAsync") { promise: Promise ->
@@ -784,6 +810,12 @@ class TajweedEngineModule : Module() {
           backend = backend,
         )
       }
+      if (compassActiveRequested.get()) {
+        try {
+          compassHeadingSensor?.stop()
+        } catch (_: Throwable) {
+        }
+      }
       val client = TajweedProcessRuntime.client ?: TajweedClient.current
       client?.background()
       // SDK stops an active microphone listen() session on background; ensure cleanup and
@@ -816,9 +848,20 @@ class TajweedEngineModule : Module() {
     OnActivityEntersForeground {
       val client = TajweedProcessRuntime.client ?: TajweedClient.current
       client?.foreground()
+      if (compassActiveRequested.get()) {
+        try {
+          ensureCompassHeadingSensor().start()
+        } catch (_: Throwable) {
+        }
+      }
     }
 
     OnDestroy {
+      compassActiveRequested.set(false)
+      try {
+        compassHeadingSensor?.stop()
+      } catch (_: Throwable) {
+      }
       stopManagedAudioRecordOnly()
       stopManagedMicJobsAndClear()
       val handle = TajweedProcessRuntime.coordinator.activeTake
@@ -832,6 +875,54 @@ class TajweedEngineModule : Module() {
       TakeSnapshotStore.clear()
       moduleScope.cancel()
     }
+  }
+
+  @Synchronized
+  private fun ensureCompassHeadingSensor(): CompassHeadingSensor {
+    val existing = compassHeadingSensor
+    if (existing != null) return existing
+    val created = CompassHeadingSensor(appContextSafe) { azimuth, accuracy ->
+      emitCompassHeading(azimuth, accuracy)
+    }
+    compassHeadingSensor = created
+    return created
+  }
+
+  private fun startCompassHeadingInternal(): Map<String, Any?> {
+    compassActiveRequested.set(true)
+    return try {
+      val outcome = ensureCompassHeadingSensor().start()
+      if (!outcome.started) {
+        compassActiveRequested.set(false)
+      }
+      mapOf(
+        "started" to outcome.started,
+        "sensor" to outcome.sensor,
+        "reason" to outcome.reason,
+      )
+    } catch (err: Throwable) {
+      compassActiveRequested.set(false)
+      mapOf(
+        "started" to false,
+        "sensor" to null,
+        "reason" to (err.message ?: "compass_start_failed"),
+      )
+    }
+  }
+
+  private fun stopCompassHeadingInternal() {
+    compassActiveRequested.set(false)
+    try {
+      compassHeadingSensor?.stop()
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun emitCompassHeading(azimuth: Float, accuracy: Int) {
+    val payload = LinkedHashMap<String, Any?>(2)
+    payload["azimuth"] = azimuth.toDouble()
+    payload["accuracy"] = accuracy
+    sendEvent("onCompassHeading", payload)
   }
 
   private fun hasConfiguredKey(): Boolean = BuildConfig.QURANLAB_KEY.trim().isNotEmpty()

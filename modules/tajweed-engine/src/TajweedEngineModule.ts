@@ -1,11 +1,17 @@
-import { NativeModule, requireOptionalNativeModule } from 'expo-modules-core';
+import {
+  NativeModule,
+  type EventSubscription,
+  requireOptionalNativeModule,
+} from 'expo-modules-core';
 
 import type {
   AlignTakeSnapshotOptions,
   AnalyzeWholeTakeOptions,
+  CompassHeadingEvent,
   PrepareModelOptions,
   RotateSessionOptions,
   RotateSessionResult,
+  StartCompassHeadingResult,
   StartListeningOptions,
   StartListeningResult,
   SurahSessionLogSaveResult,
@@ -61,6 +67,51 @@ export declare class NativeTajweedEngineModule extends NativeModule<TajweedEngin
   stopListeningAsync(): Promise<TajweedStopListeningResult>;
   cancelListeningAsync(): Promise<void>;
   removeModelsAsync(): Promise<void>;
+  startCompassHeadingAsync(): Promise<StartCompassHeadingResult>;
+  stopCompassHeadingAsync(): Promise<void>;
 }
 
-export default requireOptionalNativeModule<NativeTajweedEngineModule>('TajweedEngine');
+const TajweedEngineNativeModule =
+  requireOptionalNativeModule<NativeTajweedEngineModule>('TajweedEngine');
+
+export default TajweedEngineNativeModule;
+
+function compassStartFailure(reason: string): StartCompassHeadingResult {
+  return { started: false, sensor: null, reason };
+}
+
+export function addCompassHeadingListener(
+  listener: (event: CompassHeadingEvent) => void,
+): EventSubscription {
+  if (!TajweedEngineNativeModule) {
+    throw new Error('TajweedEngine native module is unavailable.');
+  }
+  return TajweedEngineNativeModule.addListener('onCompassHeading', listener);
+}
+
+export async function startCompassHeading(): Promise<StartCompassHeadingResult> {
+  if (!TajweedEngineNativeModule) {
+    return compassStartFailure('native_module_unavailable');
+  }
+  try {
+    const result = await TajweedEngineNativeModule.startCompassHeadingAsync();
+    return {
+      started: result?.started === true,
+      sensor: result?.sensor ?? null,
+      reason: result?.reason ?? null,
+    };
+  } catch (err) {
+    return compassStartFailure(
+      err instanceof Error ? err.message : 'compass_start_failed',
+    );
+  }
+}
+
+export async function stopCompassHeading(): Promise<void> {
+  if (!TajweedEngineNativeModule) return;
+  try {
+    await TajweedEngineNativeModule.stopCompassHeadingAsync();
+  } catch {
+    // Best effort cleanup; stopping a compass must never fail Qibla nav.
+  }
+}
