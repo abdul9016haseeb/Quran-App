@@ -10,8 +10,12 @@ export const MOCK_SURAHS: readonly Surah[] = CANONICAL_SURAHS;
 
 export const TOTAL_SURAH_COUNT = 114;
 
+const SURAH_BY_ID = new Map<number, Surah>(
+  CANONICAL_SURAHS.map((surah) => [surah.id, surah]),
+);
+
 export function findSurah(surahId: number): Surah | undefined {
-  return findCanonicalSurah(surahId);
+  return SURAH_BY_ID.get(surahId) ?? findCanonicalSurah(surahId);
 }
 
 export function getRevelationLabel(revelation: Surah['revelation']): string {
