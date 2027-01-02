@@ -10,7 +10,4 @@
 | 6 | `src/features/audio/useAyahAudio.ts` | TS | Intentionally untouched (already ref-filtered, event-driven, no periodic renders) | — | — | No |
 | 7 | `PcmRingBuffer.kt`, `TajweedEngineModule.kt` | Kotlin | Added zero-alloc `readInto(...)` overload with `PcmReadIntoResult`; push loop and stop-drain reuse one caller-owned `FloatArray(1600)` frame buffer instead of allocating per read | Managed-mic push: one 6,400 B `FloatArray` allocated per 100 ms frame (~64 KB/s, ~38 MB per 10 min) → 1 buffer per segment; only partial/tail frames allocate a trimmed copy | `./gradlew :tajweed-engine:compileDebugKotlin :tajweed-engine:testDebugUnitTest` (85 tests, +1 new `readInto` test), `git diff --check` | No |
 | 8 | `AyahTimingAligner.kt`, `AlignmentHypothesisScorer.kt` | Kotlin | Reused synchronized scratch buffers for Viterbi score rows/backpointers/path/unit frames and scorer DP rows/emission/skip tables; precomputed CTC skip flags and emission classes once per hypothesis | JVM harness (1000 frames × 38 classes; 401 states / 300-token hypothesis): align alloc 426.8 → 22.6 KB/call (result objects only), scorer alloc 21.3 → ~0 KB/call; times unchanged within noise (~3.1–3.5 ms, ~13.2–13.7 ms), outputs bit-identical | `./gradlew :tajweed-engine:compileDebugKotlin :tajweed-engine:testDebugUnitTest`, `git diff --check` | No |
-
-## Dead Ends
-
-_None yet._
+| 9 | `WholeTakeDetectionAn
