@@ -7,12 +7,12 @@ import {
   resetExpoSqliteMock,
   setMockPreferenceValues,
 } from '../../../../test/mocks/expoSqliteMock';
-import { INITIAL_BOOKMARKS } from '../../../data/mock/bookmarks';
 import type { Bookmark } from '../../../types/content';
 import {
   ARABIC_FONT_SIZE_KEY,
   ARABIC_FONT_SIZE_MAX,
   ARABIC_FONT_SIZE_MIN,
+  BOOKMARKS_KEY,
   DEFAULT_ARABIC_FONT_SIZE,
   DEFAULT_READING_MODE,
   DEFAULT_TAMIL_FONT_SIZE,
@@ -25,9 +25,24 @@ import {
 } from '../../../services/storage/preferenceSchema';
 import { PreferencesProvider, usePreferences } from '../PreferencesProvider';
 
-const NEW_BOOKMARK: Bookmark = {
-  ...INITIAL_BOOKMARKS[0],
-  id: 'test-bookmark',
+const FIRST_BOOKMARK: Bookmark = {
+  id: 'bookmark-1-1',
+  surahId: 1,
+  ayahNumber: 1,
+  surahName: 'அல்ஃபாத்திஹா',
+  note: '',
+  addedLabel: 'இன்று',
+  createdAt: 1000,
+};
+
+const SECOND_BOOKMARK: Bookmark = {
+  id: 'bookmark-2-255',
+  surahId: 2,
+  ayahNumber: 255,
+  surahName: 'அல்பகரா',
+  note: 'ஆயத்துல் குர்ஸி',
+  addedLabel: 'இன்று',
+  createdAt: 2000,
 };
 
 function PreferencesProbe() {
@@ -43,6 +58,9 @@ function PreferencesProbe() {
       <Text testID="reciter-id">{preferences.reciterId}</Text>
       <Text testID="bookmark-ids">
         {preferences.bookmarks.map((bookmark) => bookmark.id).join(',')}
+      </Text>
+      <Text testID="bookmark-first-note">
+        {preferences.bookmarks[0]?.note ?? ''}
       </Text>
       <Text testID="bookmark-1-1">
         {String(preferences.isBookmarked(1, 1))}
@@ -76,16 +94,26 @@ function PreferencesProbe() {
         onPress={() => preferences.setReciterId('ghamdi')}
       />
       <Pressable
-        testID="toggle-existing"
-        onPress={() => preferences.toggleBookmark(INITIAL_BOOKMARKS[0])}
+        testID="toggle-first"
+        onPress={() => preferences.toggleBookmark(FIRST_BOOKMARK)}
       />
       <Pressable
-        testID="toggle-new"
-        onPress={() => preferences.toggleBookmark(NEW_BOOKMARK)}
+        testID="toggle-second"
+        onPress={() => preferences.toggleBookmark(SECOND_BOOKMARK)}
+      />
+      <Pressable
+        testID="update-first-note"
+        onPress={() =>
+          preferences.updateBookmarkNote('bookmark-1-1', 'காலை ஓதல்')
+        }
       />
       <Pressable
         testID="remove-second"
         onPress={() => preferences.removeBookmark('bookmark-2-255')}
+      />
+      <Pressable
+        testID="clear-bookmarks"
+        onPress={() => preferences.clearBookmarks()}
       />
       <Pressable
         testID="reset"
@@ -112,13 +140,14 @@ beforeEach(() => {
 });
 
 describe('PreferencesProvider', () => {
-  test('hydrates saved preferences synchronously on first render', async () => {
+  test('hydrates saved preferences and bookmarks synchronously on first render', async () => {
     setMockPreferenceValues({
       [THEME_PREFERENCE_KEY]: 'dark',
       [ARABIC_FONT_SIZE_KEY]: '38',
       [TAMIL_FONT_SIZE_KEY]: '21',
       [READING_MODE_KEY]: 'arabic',
       [RECITER_ID_KEY]: 'husary',
+      [BOOKMARKS_KEY]: JSON.stringify([SECOND_BOOKMARK, FIRST_BOOKMARK]),
     });
 
     await renderProvider();
@@ -130,7 +159,7 @@ describe('PreferencesProvider', () => {
     expect(screen.getByTestId('reading-mode')).toHaveTextContent('arabic');
     expect(screen.getByTestId('reciter-id')).toHaveTextContent('husary');
     expect(screen.getByTestId('bookmark-ids')).toHaveTextContent(
-      'bookmark-1-1,bookmark-2-255,bookmark-3-8',
+      'bookmark-2-255,bookmark-1-1',
     );
   });
 
@@ -141,6 +170,7 @@ describe('PreferencesProvider', () => {
       [TAMIL_FONT_SIZE_KEY]: '42',
       [READING_MODE_KEY]: 'invalid',
       [RECITER_ID_KEY]: 'ghamdi',
+      [BOOKMARKS_KEY]: '{corrupt',
     });
 
     await renderProvider();
@@ -156,6 +186,7 @@ describe('PreferencesProvider', () => {
       DEFAULT_READING_MODE,
     );
     expect(screen.getByTestId('reciter-id')).toHaveTextContent('alafasy');
+    expect(screen.getByTestId('bookmark-ids')).toHaveTextContent('');
   });
 
   test('clamps font sizes and persists theme, reading mode, and reciter changes', async () => {
@@ -192,32 +223,40 @@ describe('PreferencesProvider', () => {
     expect(getMockPreferenceValues().get(RECITER_ID_KEY)).toBe('alafasy');
   });
 
-  test('toggles and removes bookmarks and resets preferences and storage', async () => {
+  test('persists toggling, note edits, removal, clear-all, and resets cleanly', async () => {
     await renderProvider();
 
-    expect(screen.getByTestId('bookmark-1-1')).toHaveTextContent('true');
-    await press('toggle-existing');
     expect(screen.getByTestId('bookmark-1-1')).toHaveTextContent('false');
-    expect(screen.getByTestId('bookmark-ids')).toHaveTextContent(
-      'bookmark-2-255,bookmark-3-8',
-    );
-
-    await press('toggle-existing');
+    await press('toggle-first');
     expect(screen.getByTestId('bookmark-1-1')).toHaveTextContent('true');
-    expect(screen.getByTestId('bookmark-ids')).toHaveTextContent(
-      'bookmark-1-1,bookmark-2-255,bookmark-3-8',
+    expect(screen.getByTestId('bookmark-ids')).toHaveTextContent('bookmark-1-1');
+
+    await press('update-first-note');
+    expect(screen.getByTestId('bookmark-first-note')).toHaveTextContent(
+      'காலை ஓதல்',
+    );
+    expect(getMockPreferenceValues().get(BOOKMARKS_KEY)).toContain(
+      'காலை ஓதல்',
     );
 
-    await press('toggle-new');
+    await press('toggle-second');
     expect(screen.getByTestId('bookmark-ids')).toHaveTextContent(
-      'test-bookmark,bookmark-1-1,bookmark-2-255,bookmark-3-8',
+      'bookmark-2-255,bookmark-1-1',
     );
 
     await press('remove-second');
-    expect(screen.getByTestId('bookmark-ids')).toHaveTextContent(
-      'test-bookmark,bookmark-1-1,bookmark-3-8',
-    );
+    expect(screen.getByTestId('bookmark-ids')).toHaveTextContent('bookmark-1-1');
 
+    await press('toggle-first');
+    expect(screen.getByTestId('bookmark-1-1')).toHaveTextContent('false');
+    expect(screen.getByTestId('bookmark-ids')).toHaveTextContent('');
+
+    await press('toggle-first');
+    await press('clear-bookmarks');
+    expect(screen.getByTestId('bookmark-ids')).toHaveTextContent('');
+    expect(getMockPreferenceValues().get(BOOKMARKS_KEY)).toBe('[]');
+
+    await press('toggle-first');
     await press('set-dark');
     await press('set-arabic-high');
     await press('set-reading-tamil');
@@ -235,9 +274,7 @@ describe('PreferencesProvider', () => {
       DEFAULT_READING_MODE,
     );
     expect(screen.getByTestId('reciter-id')).toHaveTextContent('alafasy');
-    expect(screen.getByTestId('bookmark-ids')).toHaveTextContent(
-      'bookmark-1-1,bookmark-2-255,bookmark-3-8',
-    );
+    expect(screen.getByTestId('bookmark-ids')).toHaveTextContent('');
     expect(getMockPreferenceValues().size).toBe(0);
     expect(ARABIC_FONT_SIZE_MIN).toBe(22);
   });

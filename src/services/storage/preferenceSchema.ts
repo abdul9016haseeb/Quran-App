@@ -1,5 +1,5 @@
 import { DEFAULT_CITY_PRESET } from '../../data/tamilNaduCities';
-import type { ReadingMode } from '../../types/content';
+import type { Bookmark, ReadingMode } from '../../types/content';
 
 /**
  * Persisted preference schema for `user_preferences.db`.
@@ -30,6 +30,10 @@ export const READING_MODE_KEY = 'reading_mode';
 export const RECITER_ID_KEY = 'reciter_id';
 export const RECITATION_SETTINGS_KEY = 'recitation_settings';
 export const PRAYER_SETTINGS_KEY = 'prayer_settings';
+export const BOOKMARKS_KEY = 'bookmarks';
+
+export const MAX_BOOKMARKS = 200;
+export const BOOKMARK_NOTE_MAX_LENGTH = 200;
 
 export type PrayerCalculationMethodId =
   | 'karachi'
@@ -137,6 +141,7 @@ export interface StoredPreferences {
   reciterId: string | null;
   recitationSettings: StoredRecitationSettings;
   prayerSettings: StoredPrayerSettings;
+  bookmarks: Bookmark[];
 }
 
 export interface ReciterCatalogueEntry {
@@ -358,6 +363,117 @@ export function resolveReciterId(
   return defaultReciterId;
 }
 
+export function clampBookmarkNote(note: string): string {
+  return note.trim().slice(0, BOOKMARK_NOTE_MAX_LENGTH);
+}
+
+export function parseBookmarks(raw: string | undefined): Bookmark[] {
+  if (raw == null || raw.trim() === '') {
+    return [];
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    const seen = new Set<string>();
+    const result: Bookmark[] = [];
+
+    for (const item of parsed) {
+      if (typeof item !== 'object' || item === null) {
+        continue;
+      }
+      const obj = item as Record<string, unknown>;
+      const surahId =
+        typeof obj.surahId === 'number' &&
+        Number.isInteger(obj.surahId) &&
+        obj.surahId >= 1 &&
+        obj.surahId <= 114
+          ? obj.surahId
+          : null;
+      const ayahNumber =
+        typeof obj.ayahNumber === 'number' &&
+        Number.isInteger(obj.ayahNumber) &&
+        obj.ayahNumber >= 1
+          ? obj.ayahNumber
+          : null;
+      if (surahId == null || ayahNumber == null) {
+        continue;
+      }
+      const id =
+        typeof obj.id === 'string' && obj.id.trim() !== ''
+          ? obj.id.trim()
+          : `bookmark-${surahId}-${ayahNumber}`;
+      const dedupeKey = `${surahId}:${ayahNumber}`;
+      if (seen.has(id) || seen.has(dedupeKey)) {
+        continue;
+      }
+      seen.add(id);
+      seen.add(dedupeKey);
+
+      const surahName =
+        typeof obj.surahName === 'string' && obj.surahName.trim() !== ''
+          ? obj.surahName.trim().slice(0, 80)
+          : `அத்தியாயம் ${surahId}`;
+      const note = typeof obj.note === 'string' ? clampBookmarkNote(obj.note) : '';
+      const addedLabel =
+        typeof obj.addedLabel === 'string' && obj.addedLabel.trim() !== ''
+          ? obj.addedLabel.trim().slice(0, 40)
+          : 'இன்று';
+      const createdAt =
+        typeof obj.createdAt === 'number' &&
+        Number.isFinite(obj.createdAt) &&
+        obj.createdAt > 0
+          ? obj.createdAt
+          : undefined;
+
+      result.push({
+        id,
+        surahId,
+        ayahNumber,
+        surahName,
+        note,
+        addedLabel,
+        ...(createdAt != null ? { createdAt } : {}),
+      });
+    }
+
+    result.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+    return result.slice(0, MAX_BOOKMARKS);
+  } catch {
+    return [];
+  }
+}
+
+export function formatBookmarkDateTamil(
+  bookmark: Pick<Bookmark, 'createdAt' | 'addedLabel'>,
+  now = Date.now(),
+): string {
+  const ts = bookmark.createdAt;
+  if (ts == null || !Number.isFinite(ts) || ts <= 0) {
+    return bookmark.addedLabel;
+  }
+  const nowDate = new Date(now);
+  const thenDate = new Date(ts);
+  const nowStart = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate(),
+  ).getTime();
+  const thenStart = new Date(
+    thenDate.getFullYear(),
+    thenDate.getMonth(),
+    thenDate.getDate(),
+  ).getTime();
+  const diffDays = Math.floor((nowStart - thenStart) / 86_400_000);
+  if (diffDays <= 0) return 'இன்று';
+  if (diffDays === 1) return 'நேற்று';
+  if (diffDays < 7) return `${diffDays} நாட்களுக்கு முன்`;
+  const day = String(thenDate.getDate()).padStart(2, '0');
+  const month = String(thenDate.getMonth() + 1).padStart(2, '0');
+  return `${day}/${month}/${thenDate.getFullYear()}`;
+}
+
 /**
  * Converts the raw key/value rows read from storage into validated
  * preferences. Missing, corrupt, or out-of-range values fall back to the
@@ -386,5 +502,6 @@ export function parseStoredPreferences(
       values.get(RECITATION_SETTINGS_KEY),
     ),
     prayerSettings: parsePrayerSettings(values.get(PRAYER_SETTINGS_KEY)),
+    bookmarks: parseBookmarks(values.get(BOOKMARKS_KEY)),
   };
 }

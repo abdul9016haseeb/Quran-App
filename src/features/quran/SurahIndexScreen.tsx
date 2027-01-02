@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
-import { useAppTheme } from '../../app/providers/PreferencesProvider';
+import { useAppTheme, usePreferences } from '../../app/providers/PreferencesProvider';
 import { AppText } from '../../components/ui/AppText';
 import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
@@ -37,6 +37,8 @@ const MODES: readonly SegmentOption<ListMode>[] = [
 
 export function SurahIndexScreen() {
   const theme = useAppTheme();
+  const { bookmarks } = usePreferences();
+  const latestBookmark = bookmarks[0] ?? null;
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [query, setQuery] = useState('');
@@ -67,61 +69,68 @@ export function SurahIndexScreen() {
           placeholder="அத்தியாயம் அல்லது எண் தேடுங்கள்…"
         />
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="மாதிரித் தொடர் வாசிப்பு: அல்பகரா, வசனம் 255"
-          onPress={() => navigation.navigate('SurahReader', { surahId: 2 })}
-          style={({ pressed }) => [
-            {
-              marginTop: theme.spacing.md,
-              borderRadius: theme.radii.md,
-              backgroundColor: theme.colors.primarySoft,
-              padding: theme.spacing.md,
-              flexDirection: 'row',
-              alignItems: 'center',
-              opacity: pressed ? 0.78 : 1,
-            },
-          ]}
-        >
-          <View
-            style={{
-              width: 38,
-              height: 38,
-              borderRadius: 19,
-              backgroundColor: theme.colors.surface,
-              alignItems: 'center',
-              justifyContent: 'center',
-              marginRight: 10,
-            }}
+        {latestBookmark ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`தொடர் வாசிப்பு: ${latestBookmark.surahName}, வசனம் ${latestBookmark.ayahNumber}`}
+            onPress={() =>
+              navigation.navigate('SurahReader', {
+                surahId: latestBookmark.surahId,
+                ayahNumber: latestBookmark.ayahNumber,
+              })
+            }
+            style={({ pressed }) => [
+              {
+                marginTop: theme.spacing.md,
+                borderRadius: theme.radii.md,
+                backgroundColor: theme.colors.primarySoft,
+                padding: theme.spacing.md,
+                flexDirection: 'row',
+                alignItems: 'center',
+                opacity: pressed ? 0.78 : 1,
+              },
+            ]}
           >
+            <View
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 19,
+                backgroundColor: theme.colors.surface,
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginRight: 10,
+              }}
+            >
+              <Ionicons
+                name="bookmark"
+                size={17}
+                color={theme.colors.primary}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <AppText
+                variant="caption"
+                color={theme.colors.onPrimarySoft}
+                style={{ fontSize: 10 }}
+              >
+                தொடர் வாசிப்பு · கடைசி குறிப்பு
+              </AppText>
+              <AppText
+                variant="subheading"
+                color={theme.colors.onPrimarySoft}
+                style={{ fontSize: 15 }}
+              >
+                {latestBookmark.surahName} : வசனம் {latestBookmark.ayahNumber}
+              </AppText>
+            </View>
             <Ionicons
-              name="bookmark-outline"
+              name="arrow-forward"
               size={17}
-              color={theme.colors.primary}
+              color={theme.colors.onPrimarySoft}
             />
-          </View>
-          <View style={{ flex: 1 }}>
-            <AppText
-              variant="caption"
-              color={theme.colors.onPrimarySoft}
-              style={{ fontSize: 10 }}
-            >
-              தொடர் வாசிப்பு · மாதிரி
-            </AppText>
-            <AppText
-              variant="subheading"
-              color={theme.colors.onPrimarySoft}
-              style={{ fontSize: 15 }}
-            >
-              அல்பகரா : வசனம் 255
-            </AppText>
-          </View>
-          <Ionicons
-            name="arrow-forward"
-            size={17}
-            color={theme.colors.onPrimarySoft}
-          />
-        </Pressable>
+          </Pressable>
+        ) : null}
 
         <View style={{ marginTop: theme.spacing.lg }}>
           <SegmentedControl options={MODES} value={mode} onChange={setMode} />
@@ -141,7 +150,7 @@ export function SurahIndexScreen() {
         ) : null}
       </View>
     ),
-    [query, navigation, mode, filtered.length, theme]
+    [query, navigation, mode, filtered.length, latestBookmark, theme]
   );
 
   const handleSelectSurah = useCallback(

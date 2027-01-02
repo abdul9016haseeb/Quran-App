@@ -50,6 +50,7 @@ const READING_MODES: readonly SegmentOption<ReadingMode>[] = [
 const PREPEND_INITIAL_BUFFER = 6;
 const PREPEND_BATCH_SIZE = 15;
 const PREPEND_THRESHOLD_PX = 600;
+const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 30 };
 
 interface AudioSnapshot {
   activeAyah: number | null;
@@ -288,6 +289,34 @@ export function SurahReaderScreen() {
     navigation.navigate('Appearance');
   }, [navigation]);
 
+  const [visibleAyahState, setVisibleAyahState] = useState<{
+    surahId: number;
+    ayahNumber: number;
+  } | null>(null);
+  const handleViewableItemsChanged = useCallback(
+    ({
+      viewableItems,
+    }: {
+      viewableItems: { item: Ayah | null; isViewable: boolean }[];
+    }) => {
+      const first = viewableItems.find(
+        (token) => token.isViewable && token.item != null,
+      );
+      if (!first?.item) return;
+      const ayahNumber = first.item.ayahNumber;
+      setVisibleAyahState((prev) =>
+        prev?.surahId === surah.id && prev.ayahNumber === ayahNumber
+          ? prev
+          : { surahId: surah.id, ayahNumber },
+      );
+    },
+    [surah.id],
+  );
+  const visibleAyah =
+    visibleAyahState?.surahId === surah.id
+      ? visibleAyahState.ayahNumber
+      : null;
+
   const handleToggleAyahBookmark = useCallback(
     (ayah: Ayah) => {
       toggleBookmark({
@@ -297,12 +326,13 @@ export function SurahReaderScreen() {
         surahName: surah.nameTamil,
         note: '',
         addedLabel: 'இன்று',
+        createdAt: Date.now(),
       });
     },
     [surah.id, surah.nameTamil, toggleBookmark],
   );
 
-  const focusedAyah = activeAyah ?? targetAyah;
+  const focusedAyah = activeAyah ?? visibleAyah ?? targetAyah;
   const activeBookmarked =
     focusedAyah != null ? isBookmarked(surah.id, focusedAyah) : false;
 
@@ -315,6 +345,7 @@ export function SurahReaderScreen() {
       surahName: surah.nameTamil,
       note: '',
       addedLabel: 'இன்று',
+      createdAt: Date.now(),
     });
   }, [surah.id, surah.nameTamil, focusedAyah, toggleBookmark]);
 
@@ -572,6 +603,7 @@ export function SurahReaderScreen() {
         setFlatListRef={setFlatListRef}
         onScrollToIndexFailed={onScrollToIndexFailed}
         onScroll={effectiveWindowStart > 0 ? handleListScroll : undefined}
+        onViewableItemsChanged={handleViewableItemsChanged}
         maintainVisiblePosition={effectiveWindowStart > 0}
         listHeader={effectiveWindowStart > 0 ? undefined : renderHeader}
         bottomInset={insets.bottom}
@@ -707,6 +739,9 @@ interface SurahAyahListProps {
     averageItemLength: number;
   }) => void;
   onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  onViewableItemsChanged: (info: {
+    viewableItems: { item: Ayah | null; isViewable: boolean }[];
+  }) => void;
   maintainVisiblePosition: boolean;
   listHeader?: React.ReactElement;
   bottomInset: number;
@@ -732,6 +767,7 @@ const SurahAyahList = React.memo(function SurahAyahList({
   setFlatListRef,
   onScrollToIndexFailed,
   onScroll,
+  onViewableItemsChanged,
   maintainVisiblePosition,
   listHeader,
   bottomInset,
@@ -813,6 +849,8 @@ const SurahAyahList = React.memo(function SurahAyahList({
       contentContainerStyle={contentContainerStyle}
       maintainVisibleContentPosition={maintainVisibleContentPosition}
       onScroll={onScroll}
+      onViewableItemsChanged={onViewableItemsChanged}
+      viewabilityConfig={VIEWABILITY_CONFIG}
       scrollEventThrottle={16}
       showsVerticalScrollIndicator={false}
       initialNumToRender={3}

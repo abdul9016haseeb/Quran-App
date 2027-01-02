@@ -2,6 +2,7 @@ import { openDatabaseSync } from 'expo-sqlite';
 
 import {
   ARABIC_FONT_SIZE_KEY,
+  BOOKMARKS_KEY,
   PRAYER_SETTINGS_KEY,
   READING_MODE_KEY,
   RECITATION_SETTINGS_KEY,
@@ -14,7 +15,7 @@ import {
   type StoredRecitationSettings,
   type ThemePreference,
 } from './preferenceSchema';
-import type { ReadingMode } from '../../types/content';
+import type { Bookmark, ReadingMode } from '../../types/content';
 
 const DB_NAME = 'user_preferences.db';
 
@@ -25,7 +26,8 @@ type PreferenceKey =
   | typeof READING_MODE_KEY
   | typeof RECITER_ID_KEY
   | typeof RECITATION_SETTINGS_KEY
-  | typeof PRAYER_SETTINGS_KEY;
+  | typeof PRAYER_SETTINGS_KEY
+  | typeof BOOKMARKS_KEY;
 
 let cachedDb: ReturnType<typeof openDatabaseSync> | null = null;
 
@@ -129,6 +131,11 @@ export function saveStoredPrayerSettings(
   settings: StoredPrayerSettings
 ): void {
   writeStoredValue(PRAYER_SETTINGS_KEY, JSON.stringify(settings));
+}
+
+/** Persists user bookmarks as a validated JSON array. */
+export function saveStoredBookmarks(bookmarks: readonly Bookmark[]): void {
+  writeStoredValue(BOOKMARKS_KEY, JSON.stringify(bookmarks));
 }
 
 /**

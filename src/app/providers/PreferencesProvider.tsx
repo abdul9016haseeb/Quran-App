@@ -3,11 +3,11 @@ import React, {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { useColorScheme } from 'react-native';
 
-import { INITIAL_BOOKMARKS } from '../../data/mock/bookmarks';
 import { DEFAULT_RECITER_ID, MOCK_RECITERS } from '../../data/mock/reciters';
 import {
   ARABIC_FONT_SIZE_MAX,
@@ -17,8 +17,10 @@ import {
   DEFAULT_STORED_PRAYER_SETTINGS,
   DEFAULT_STORED_RECITATION_SETTINGS,
   DEFAULT_TAMIL_FONT_SIZE,
+  MAX_BOOKMARKS,
   TAMIL_FONT_SIZE_MAX,
   TAMIL_FONT_SIZE_MIN,
+  clampBookmarkNote,
   clampFontSize,
   clampPrayerOffset,
   resolveReciterId,
@@ -30,6 +32,7 @@ import {
   clearStoredPreferences,
   loadStoredPreferences,
   saveStoredArabicFontSize,
+  saveStoredBookmarks,
   saveStoredPrayerSettings,
   saveStoredReadingMode,
   saveStoredRecitationSettings,
@@ -66,7 +69,9 @@ interface Preferences {
   setPrayerSettings: (value: StoredPrayerSettings) => void;
   isBookmarked: (surahId: number, ayahNumber: number) => boolean;
   toggleBookmark: (bookmark: Bookmark) => void;
+  updateBookmarkNote: (id: string, note: string) => void;
   removeBookmark: (id: string) => void;
+  clearBookmarks: () => void;
   resetPreferences: () => void;
 }
 
@@ -106,7 +111,10 @@ export function PreferencesProvider({
     useState<StoredRecitationSettings>(storedPreferences.recitationSettings);
   const [prayerSettings, setPrayerSettingsState] =
     useState<StoredPrayerSettings>(storedPreferences.prayerSettings);
-  const [bookmarks, setBookmarks] = useState<Bookmark[]>(INITIAL_BOOKMARKS);
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>(
+    storedPreferences.bookmarks,
+  );
+  const bookmarksRef = useRef<Bookmark[]>(bookmarks);
 
   const resolvedMode: ResolvedThemeMode =
     themePreference === 'system'
@@ -176,6 +184,12 @@ export function PreferencesProvider({
     saveStoredPrayerSettings(normalized);
   }, []);
 
+  const commitBookmarks = useCallback((next: Bookmark[]) => {
+    bookmarksRef.current = next;
+    setBookmarks(next);
+    saveStoredBookmarks(next);
+  }, []);
+
   const isBookmarked = useCallback(
     (surahId: number, ayahNumber: number) =>
       bookmarks.some(
@@ -185,18 +199,59 @@ export function PreferencesProvider({
     [bookmarks],
   );
 
-  const toggleBookmark = useCallback((bookmark: Bookmark) => {
-    setBookmarks((current) => {
-      const exists = current.some((item) => item.id === bookmark.id);
-      return exists
-        ? current.filter((item) => item.id !== bookmark.id)
-        : [bookmark, ...current];
-    });
-  }, []);
+  const toggleBookmark = useCallback(
+    (bookmark: Bookmark) => {
+      const current = bookmarksRef.current;
+      const exists = current.some(
+        (item) =>
+          item.id === bookmark.id ||
+          (item.surahId === bookmark.surahId &&
+            item.ayahNumber === bookmark.ayahNumber),
+      );
+      if (exists) {
+        commitBookmarks(
+          current.filter(
+            (item) =>
+              item.id !== bookmark.id &&
+              !(
+                item.surahId === bookmark.surahId &&
+                item.ayahNumber === bookmark.ayahNumber
+              ),
+          ),
+        );
+        return;
+      }
+      const nextEntry: Bookmark = {
+        ...bookmark,
+        note: clampBookmarkNote(bookmark.note),
+        createdAt: bookmark.createdAt ?? Date.now(),
+      };
+      commitBookmarks([nextEntry, ...current].slice(0, MAX_BOOKMARKS));
+    },
+    [commitBookmarks],
+  );
 
-  const removeBookmark = useCallback((id: string) => {
-    setBookmarks((current) => current.filter((item) => item.id !== id));
-  }, []);
+  const updateBookmarkNote = useCallback(
+    (id: string, note: string) => {
+      const cleaned = clampBookmarkNote(note);
+      const next = bookmarksRef.current.map((item) =>
+        item.id === id ? { ...item, note: cleaned } : item,
+      );
+      commitBookmarks(next);
+    },
+    [commitBookmarks],
+  );
+
+  const removeBookmark = useCallback(
+    (id: string) => {
+      commitBookmarks(bookmarksRef.current.filter((item) => item.id !== id));
+    },
+    [commitBookmarks],
+  );
+
+  const clearBookmarks = useCallback(() => {
+    commitBookmarks([]);
+  }, [commitBookmarks]);
 
   const resetPreferences = useCallback(() => {
     setThemePreferenceState('system');
@@ -210,7 +265,8 @@ export function PreferencesProvider({
       location: { ...DEFAULT_STORED_PRAYER_SETTINGS.location },
       offsets: { ...DEFAULT_STORED_PRAYER_SETTINGS.offsets },
     });
-    setBookmarks(INITIAL_BOOKMARKS);
+    bookmarksRef.current = [];
+    setBookmarks([]);
     clearStoredPreferences();
   }, []);
 
@@ -235,7 +291,9 @@ export function PreferencesProvider({
       setPrayerSettings,
       isBookmarked,
       toggleBookmark,
+      updateBookmarkNote,
       removeBookmark,
+      clearBookmarks,
       resetPreferences,
     }),
     [
@@ -258,7 +316,9 @@ export function PreferencesProvider({
       setPrayerSettings,
       isBookmarked,
       toggleBookmark,
+      updateBookmarkNote,
       removeBookmark,
+      clearBookmarks,
       resetPreferences,
     ],
   );
