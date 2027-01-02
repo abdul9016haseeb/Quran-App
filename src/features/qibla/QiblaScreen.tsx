@@ -271,7 +271,9 @@ const QiblaLiveCompass = React.memo(function QiblaLiveCompass({
           const prev = smoothedHeadingRef.current;
           const next = smoothHeading(prev, raw);
           smoothedHeadingRef.current = next;
-          compassRef.current?.setHeading(next);
+          // Feed the raw angle into Compass's 60 fps rAF smoother so we don't
+          // double-smooth on top of expo-location's low-rate updates.
+          compassRef.current?.setHeading(raw);
           scheduleReadout(Math.round(next));
           if (lastAccuracyRef.current !== data.accuracy) {
             lastAccuracyRef.current = data.accuracy;

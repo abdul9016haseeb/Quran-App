@@ -111,9 +111,13 @@ const DialTicks = React.memo(function DialTicks({
   );
 });
 
+const SETTLE_EPSILON_DEG = 0.05;
+const LERP_STRENGTH = 0.24;
+
 /**
- * Qibla compass dial driven by native-thread `Animated.Value` rotations so
- * live heading updates stay smooth at 60 fps without re-rendering all 72 ticks.
+ * Qibla compass dial driven by native-thread `Animated.Value` rotations with
+ * a zero-render `requestAnimationFrame` smoother and GPU-layered static ticks
+ * so low-rate Android heading sensors glide smoothly instead of stepping.
  */
 const CompassComponent = React.forwardRef<CompassHandle, CompassProps>(
   function CompassComponent(
@@ -124,6 +128,8 @@ const CompassComponent = React.forwardRef<CompassHandle, CompassProps>(
   const outerBorderColor = aligned ? theme.colors.primary : theme.colors.gold;
 
   const unwrappedHeadingRef = useRef<number>(heading ?? 0);
+  const targetUnwrappedRef = useRef<number>(heading ?? 0);
+  const rafIdRef = useRef<number | null>(null);
   const bearingRef = useRef(bearing);
   bearingRef.current = bearing;
   const imperativeDrivenRef = useRef(false);
@@ -135,34 +141,78 @@ const CompassComponent = React.forwardRef<CompassHandle, CompassProps>(
     () => new Animated.Value(heading != null ? bearing - heading : bearing),
   );
 
-  const applyHeading = useCallback(
-    (nextHeading: number | null) => {
-      if (nextHeading == null) {
-        unwrappedHeadingRef.current = 0;
-        dialAngle.setValue(0);
-        needleAngle.setValue(bearingRef.current);
-        return;
-      }
-      const nextUnwrapped = unwrapAngle(
-        unwrappedHeadingRef.current,
-        nextHeading,
-      );
-      unwrappedHeadingRef.current = nextUnwrapped;
-      // Direct setValue avoids restarting a 100ms timing animation on every
-      // sensor reading; the caller already provides a smoothed float heading.
-      dialAngle.setValue(-nextUnwrapped);
-      needleAngle.setValue(bearingRef.current - nextUnwrapped);
+  const stopSmoothingLoop = useCallback(() => {
+    if (rafIdRef.current != null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+  }, []);
+
+  const writeAngles = useCallback(
+    (unwrapped: number) => {
+      dialAngle.setValue(-unwrapped);
+      needleAngle.setValue(bearingRef.current - unwrapped);
     },
     [dialAngle, needleAngle],
   );
+
+  const startSmoothingLoop = useCallback(() => {
+    if (rafIdRef.current != null) {
+      return;
+    }
+    const step = () => {
+      const current = unwrappedHeadingRef.current;
+      const target = targetUnwrappedRef.current;
+      const diff = target - current;
+      if (Math.abs(diff) <= SETTLE_EPSILON_DEG) {
+        unwrappedHeadingRef.current = target;
+        writeAngles(target);
+        rafIdRef.current = null;
+        return;
+      }
+      const next = current + diff * LERP_STRENGTH;
+      unwrappedHeadingRef.current = next;
+      writeAngles(next);
+      rafIdRef.current = requestAnimationFrame(step);
+    };
+    rafIdRef.current = requestAnimationFrame(step);
+  }, [writeAngles]);
+
+  const applyHeading = useCallback(
+    (nextHeading: number | null, immediate = false) => {
+      if (nextHeading == null) {
+        stopSmoothingLoop();
+        unwrappedHeadingRef.current = 0;
+        targetUnwrappedRef.current = 0;
+        writeAngles(0);
+        return;
+      }
+      const nextUnwrapped = unwrapAngle(
+        targetUnwrappedRef.current,
+        nextHeading,
+      );
+      targetUnwrappedRef.current = nextUnwrapped;
+      if (immediate) {
+        stopSmoothingLoop();
+        unwrappedHeadingRef.current = nextUnwrapped;
+        writeAngles(nextUnwrapped);
+        return;
+      }
+      startSmoothingLoop();
+    },
+    [startSmoothingLoop, stopSmoothingLoop, writeAngles],
+  );
+
+  useEffect(() => stopSmoothingLoop, [stopSmoothingLoop]);
 
   useImperativeHandle(
     ref,
     () => ({
       setHeading(nextHeading: number | null) {
+        const wasUnset = latestHeadingRef.current == null;
         imperativeDrivenRef.current = true;
         latestHeadingRef.current = nextHeading;
-        applyHeading(nextHeading);
+        applyHeading(nextHeading, wasUnset && nextHeading != null);
       },
     }),
     [applyHeading],
@@ -172,12 +222,13 @@ const CompassComponent = React.forwardRef<CompassHandle, CompassProps>(
     if (imperativeDrivenRef.current) {
       // Bearing changes still need to reposition the needle using the latest
       // imperative float heading; prop readout changes must not quantize it.
-      applyHeading(latestHeadingRef.current);
+      writeAngles(unwrappedHeadingRef.current);
       return;
     }
+    const wasUnset = latestHeadingRef.current == null;
     latestHeadingRef.current = heading ?? null;
-    applyHeading(heading ?? null);
-  }, [applyHeading, bearing, heading]);
+    applyHeading(heading ?? null, wasUnset && heading != null);
+  }, [applyHeading, bearing, heading, writeAngles]);
 
   const dialRotate = useMemo(
     () =>
@@ -264,6 +315,8 @@ const CompassComponent = React.forwardRef<CompassHandle, CompassProps>(
 
         <Animated.View
           pointerEvents="none"
+          collapsable={false}
+          renderToHardwareTextureAndroid
           style={{
             position: 'absolute',
             width: size,
@@ -281,13 +334,15 @@ const CompassComponent = React.forwardRef<CompassHandle, CompassProps>(
         </Animated.View>
 
         <Animated.View
+          pointerEvents="none"
+          collapsable={false}
+          renderToHardwareTextureAndroid
           style={{
             position: 'absolute',
             width: size,
             height: size,
             transform: [{ rotate: needleRotate }],
           }}
-          pointerEvents="none"
         >
           <View
             style={{
