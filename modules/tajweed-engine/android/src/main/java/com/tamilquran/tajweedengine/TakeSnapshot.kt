@@ -115,8 +115,9 @@ internal class TakeSnapshot(
     )
 
     /**
-     * Copies [RETAINED_HEADS] out of the SDK's whole-take [heads]. The SDK documents its arrays as read-only and its
-     * own, so every retained head is copied; the SDK objects are not kept.
+     * Copies [headNames] (default: [RETAINED_HEADS]) out of the SDK's whole-take [heads]. The SDK documents its
+     * arrays as read-only and its own, so every retained head is copied; the SDK objects are not kept. Callers that
+     * only need one head (for example `timing_log_probs`) can pass a smaller list to avoid copying unused matrices.
      *
      * Returns null when the copy would exceed [MAX_RETAINED_BYTES] (the caller reports `retained = false`).
      */
@@ -132,14 +133,15 @@ internal class TakeSnapshot(
       audioDurationMs: Long? = null,
       modelDurationMs: Long? = null,
       decodedTokens: List<SnapshotDecodedToken> = emptyList(),
+      headNames: List<String> = RETAINED_HEADS,
     ): Result {
       val startedAtMs = android.os.SystemClock.elapsedRealtime()
 
       // size the copy first, so an over-limit take never allocates the second array
-      val sources = ArrayList<Pair<TajweedHead, Long>>(RETAINED_HEADS.size)
-      val missing = ArrayList<String>(0)
+      val sources = ArrayList<TajweedHead>(headNames.size)
+      val missing = ArrayList<String>(headNames.size)
       var plannedBytes = 0L
-      for (name in RETAINED_HEADS) {
+      for (name in headNames) {
         val head = heads[name]
         if (head == null) {
           missing.add(name)
@@ -155,11 +157,11 @@ internal class TakeSnapshot(
             plannedBytes = plannedBytes,
           )
         }
-        sources.add(head to bytes)
+        sources.add(head)
       }
 
       val copies = ArrayList<HeadCopy>(sources.size)
-      for ((head, _) in sources) {
+      for (head in sources) {
         copies.add(
           HeadCopy(
             name = head.name,
