@@ -81,6 +81,9 @@ export function PrayerTimesScreen() {
   );
 
   const tomorrowSchedule = useMemo(() => {
+    if (view !== 'tomorrow') {
+      return null;
+    }
     const tomorrow = new Date(
       now.getFullYear(),
       now.getMonth(),
@@ -95,7 +98,7 @@ export function PrayerTimesScreen() {
       prayerSettings.offsets,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dayKey, prayerSettings]);
+  }, [dayKey, prayerSettings, view]);
 
   const nextPrayer = useMemo(
     () => computeNextPrayer(prayerSettings, now),
@@ -134,7 +137,9 @@ export function PrayerTimesScreen() {
   );
 
   const activeRows =
-    view === 'tomorrow' ? tomorrowSchedule.rows : todaySchedule.rows;
+    view === 'tomorrow' && tomorrowSchedule
+      ? tomorrowSchedule.rows
+      : todaySchedule.rows;
   const offsetsActive = hasAnyPrayerOffset(prayerSettings.offsets);
   const methodSummary = `${getMethodLabel(prayerSettings.method)} · ${getMadhabLabelTamil(prayerSettings.madhab)}${offsetsActive ? ' · ±' : ''}`;
   const timezoneLabel = `UTC${now.getTimezoneOffset() <= 0 ? '+' : '-'}${String(Math.floor(Math.abs(now.getTimezoneOffset()) / 60)).padStart(2, '0')}:${String(Math.abs(now.getTimezoneOffset()) % 60).padStart(2, '0')}`;
