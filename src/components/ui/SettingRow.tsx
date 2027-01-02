@@ -17,7 +17,7 @@ interface SettingRowProps {
   tone?: 'default' | 'danger';
 }
 
-export function SettingRow({
+export const SettingRow = React.memo(function SettingRow({
   icon,
   title,
   subtitle,
@@ -103,7 +103,7 @@ export function SettingRow({
       ) : null}
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

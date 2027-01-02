@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { Alert, ScrollView, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
@@ -24,10 +24,33 @@ export function SettingsScreen() {
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { reciterId, resolvedMode, resetPreferences } = usePreferences();
 
-  const reciter =
-    MOCK_RECITERS.find((item) => item.id === reciterId) ?? MOCK_RECITERS[0]!;
+  const reciter = useMemo(
+    () => MOCK_RECITERS.find((item) => item.id === reciterId) ?? MOCK_RECITERS[0]!,
+    [reciterId],
+  );
 
-  const confirmReset = () => {
+  const openAppearance = useCallback(
+    () => navigation.navigate('Appearance'),
+    [navigation],
+  );
+  const openReciterPicker = useCallback(
+    () => navigation.navigate('ReciterPicker'),
+    [navigation],
+  );
+  const openPrayerTimes = useCallback(
+    () => navigation.navigate('MainTabs', { screen: 'Prayer' }),
+    [navigation],
+  );
+  const openQibla = useCallback(
+    () => navigation.navigate('Qibla'),
+    [navigation],
+  );
+  const openAbout = useCallback(
+    () => navigation.navigate('About'),
+    [navigation],
+  );
+
+  const confirmReset = useCallback(() => {
     Alert.alert(
       'விருப்பங்களை மீட்டமைக்கவா?',
       'தோற்றம், எழுத்துரு அளவு, ஓதுபவர் மற்றும் குறிப்புகள் தொடக்க நிலைக்குத் திரும்பும்.',
@@ -40,7 +63,7 @@ export function SettingsScreen() {
         },
       ],
     );
-  };
+  }, [resetPreferences]);
 
   return (
     <Screen edges={['top', 'left', 'right']}>
@@ -124,14 +147,14 @@ export function SettingsScreen() {
             title="தோற்றம் & தீம்"
             subtitle="வெளிச்சம், இருள், சிஸ்டம்"
             value={resolvedMode === 'dark' ? 'இருள்' : 'வெளிச்சம்'}
-            onPress={() => navigation.navigate('Appearance')}
+            onPress={openAppearance}
           />
           <Divider />
           <SettingRow
             icon="text-outline"
             title="எழுத்துரு & வாசிப்பு"
             subtitle="அரபு, தமிழ் அளவுகள்"
-            onPress={() => navigation.navigate('Appearance')}
+            onPress={openAppearance}
           />
           <Divider />
           <SettingRow
@@ -150,7 +173,7 @@ export function SettingsScreen() {
             title="ஓதுபவர்"
             subtitle="வசன வாரியான ஒலி (இணையம் தேவை)"
             value={reciter.name}
-            onPress={() => navigation.navigate('ReciterPicker')}
+            onPress={openReciterPicker}
           />
           <Divider />
           <SettingRow
@@ -172,16 +195,14 @@ export function SettingsScreen() {
             icon="time-outline"
             title="தொழுகை நேரங்கள்"
             subtitle="கொலச்சல் · மாதிரித் தரவு"
-            onPress={() =>
-              navigation.navigate('MainTabs', { screen: 'Prayer' })
-            }
+            onPress={openPrayerTimes}
           />
           <Divider />
           <SettingRow
             icon="compass-outline"
             title="கிப்லா திசை"
             subtitle="சென்சார் இணைப்பு நிலுவையில்"
-            onPress={() => navigation.navigate('Qibla')}
+            onPress={openQibla}
           />
           <Divider />
           <SettingRow
@@ -214,7 +235,7 @@ export function SettingsScreen() {
             icon="information-circle-outline"
             title="செயலி பற்றி & உரிமம்"
             subtitle={LICENCE_STATUS}
-            onPress={() => navigation.navigate('About')}
+            onPress={openAbout}
           />
         </Card>
 
@@ -239,7 +260,7 @@ export function SettingsScreen() {
   );
 }
 
-function SectionLabel({ text }: { text: string }) {
+const SectionLabel = React.memo(function SectionLabel({ text }: { text: string }) {
   const theme = useAppTheme();
 
   return (
@@ -257,5 +278,5 @@ function SectionLabel({ text }: { text: string }) {
       {text.toUpperCase()}
     </AppText>
   );
-}
+});
 
