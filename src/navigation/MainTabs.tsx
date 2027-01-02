@@ -84,8 +84,16 @@ export function MainTabs() {
         component={SurahIndexScreen}
         options={{ lazy: false }}
       />
-      <Tab.Screen name="Prayer" component={PrayerTimesScreen} />
-      <Tab.Screen name="Settings" component={SettingsScreen} />
+      <Tab.Screen
+        name="Prayer"
+        component={PrayerTimesScreen}
+        options={{ lazy: false }}
+      />
+      <Tab.Screen
+        name="Settings"
+        component={SettingsScreen}
+        options={{ lazy: false }}
+      />
     </Tab.Navigator>
   );
 }
