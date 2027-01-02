@@ -336,11 +336,11 @@ export function RecitationMushafView({
 
   const contentContainerStyle = useMemo(
     () => ({
-      paddingHorizontal: theme.spacing.lg,
-      paddingTop: theme.spacing.md,
+      paddingHorizontal: 0,
+      paddingTop: theme.spacing.sm,
       paddingBottom: theme.spacing.xxxl,
     }),
-    [theme.spacing.lg, theme.spacing.md, theme.spacing.xxxl],
+    [theme.spacing.sm, theme.spacing.xxxl],
   );
 
   if (!currentAyah) {
@@ -708,29 +708,15 @@ const MushafAyahRow = React.memo(function MushafAyahRow({
       false);
   const ayahHasMinorOnly =
     !ayahHasMajorMismatch && (pastLiveMismatches?.length ?? 0) > 0;
-  const isFirst = localIndex === 0;
   const isLast = absoluteIndex === totalAyahCount - 1;
   const isDemoMode = mode === 'demo';
   const isLiveAligned = !isDemoMode && liveWordCountAligned;
 
   return (
     <View
-      style={[
-        styles.cardSlice,
-        {
-          backgroundColor: isCurrent
-            ? theme.colors.surfaceMuted
-            : theme.colors.surface,
-          borderColor: theme.colors.border,
-          borderTopWidth: isFirst ? 1 : 0,
-          borderBottomWidth: isLast ? 1 : 0,
-          borderTopLeftRadius: isFirst ? theme.radii.xl : 0,
-          borderTopRightRadius: isFirst ? theme.radii.xl : 0,
-          borderBottomLeftRadius: isLast ? theme.radii.xl : 0,
-          borderBottomRightRadius: isLast ? theme.radii.xl : 0,
-          overflow: 'hidden',
-        },
-      ]}
+      style={{
+        backgroundColor: isCurrent ? theme.colors.surfaceMuted : 'transparent',
+      }}
     >
       <Pressable
         testID={`recitation-ayah-row-${ayah.ayahNumber}`}
@@ -751,8 +737,8 @@ const MushafAyahRow = React.memo(function MushafAyahRow({
           {
             borderBottomColor: theme.colors.divider,
             borderBottomWidth: isLast ? 0 : StyleSheet.hairlineWidth,
-            paddingVertical: theme.spacing.md,
-            paddingHorizontal: theme.spacing.md + theme.spacing.sm,
+            paddingVertical: theme.spacing.lg,
+            paddingHorizontal: theme.spacing.lg,
             backgroundColor:
               !isCurrent && pressed
                 ? theme.colors.primarySoft
@@ -891,10 +877,6 @@ const MushafAyahRow = React.memo(function MushafAyahRow({
 }, areMushafRowPropsEqual);
 
 const styles = StyleSheet.create({
-  cardSlice: {
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
-  },
   ayahBlock: {
     width: '100%',
   },
