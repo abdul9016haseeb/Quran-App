@@ -501,6 +501,171 @@ function areMushafRowPropsEqual(
   return true;
 }
 
+interface MushafWordCellProps {
+  word: string;
+  ayahNumber: number;
+  wordIdx: number;
+  absoluteIndex: number;
+  isCurrent: boolean;
+  isDemoMode: boolean;
+  isAyahLiveCompleted: boolean;
+  showWordText: boolean;
+  isLiveMatched: boolean;
+  isLiveActive: boolean;
+  isLiveMismatch: boolean;
+  isPastLiveMismatch: boolean;
+  isDemoRecited: boolean;
+  isDemoActive: boolean;
+  wordMistake: RecitationMistakeItem | undefined;
+  liveSeverity: MismatchSeverity;
+  theme: AppTheme;
+  arabicFontSize: number;
+  onSelectAyah: (index: number) => void;
+  onPeekWord: () => void;
+  onMistakePress?: (mistake: RecitationMistakeItem) => void;
+}
+
+const MushafWordCell = React.memo(function MushafWordCell({
+  word,
+  ayahNumber,
+  wordIdx,
+  absoluteIndex,
+  isCurrent,
+  isDemoMode,
+  isAyahLiveCompleted,
+  showWordText,
+  isLiveMatched,
+  isLiveActive,
+  isLiveMismatch,
+  isPastLiveMismatch,
+  isDemoRecited,
+  isDemoActive,
+  wordMistake,
+  liveSeverity,
+  theme,
+  arabicFontSize,
+  onSelectAyah,
+  onPeekWord,
+  onMistakePress,
+}: MushafWordCellProps) {
+  if (!showWordText) {
+    const blankWidth = Math.min(
+      84,
+      Math.max(30, Array.from(word).length * 9),
+    );
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          isCurrent
+            ? `மறைக்கப்பட்ட சொல் ${wordIdx + 1}, காட்ட தொடவும்`
+            : `வசனம் ${ayahNumber} (மறைக்கப்பட்டது), தேர்ந்தெடுக்க தொடவும்`
+        }
+        onPress={
+          isCurrent ? onPeekWord : () => onSelectAyah(absoluteIndex)
+        }
+        style={[
+          styles.blankSlot,
+          {
+            minWidth: blankWidth,
+            borderBottomColor: isCurrent
+              ? theme.colors.borderStrong
+              : theme.colors.divider,
+          },
+        ]}
+      />
+    );
+  }
+
+  const hasHighlightMistake =
+    Boolean(wordMistake) || isLiveMismatch || isPastLiveMismatch;
+  const isMinorOnlyMistake =
+    !wordMistake &&
+    (isLiveMismatch || isPastLiveMismatch) &&
+    liveSeverity === 'minor';
+  const hasActiveHighlight = isDemoActive || isLiveActive;
+  const hasMatchedHighlight = isDemoRecited || isLiveMatched;
+
+  const textColor = isMinorOnlyMistake
+    ? theme.colors.goldText
+    : hasHighlightMistake
+      ? theme.colors.danger
+      : hasActiveHighlight
+        ? theme.colors.goldText
+        : hasMatchedHighlight || isAyahLiveCompleted
+          ? theme.colors.primary
+          : theme.colors.text;
+
+  return (
+    <Pressable
+      testID={isCurrent ? `recitation-word-${wordIdx}` : undefined}
+      accessibilityRole="button"
+      accessibilityLabel={
+        isMinorOnlyMistake
+          ? `சிறிய உயிரொலி வேறுபாடு · சொல் ${wordIdx + 1}`
+          : hasHighlightMistake
+            ? `பிழை குறிக்கப்பட்ட சொல் ${wordIdx + 1}`
+            : `வசனம் ${ayahNumber} சொல் ${wordIdx + 1}`
+      }
+      onPress={() => {
+        if (!isCurrent) {
+          onSelectAyah(absoluteIndex);
+        } else if (wordMistake && onMistakePress) {
+          onMistakePress(wordMistake);
+        }
+      }}
+      style={[
+        styles.wordCell,
+        {
+          borderRadius: theme.radii.xs,
+          backgroundColor: hasActiveHighlight || isMinorOnlyMistake
+            ? theme.colors.goldSoft
+            : hasHighlightMistake
+              ? theme.colors.dangerSoft
+              : 'transparent',
+          borderBottomWidth: hasHighlightMistake ? 2 : 0,
+          borderBottomColor: isMinorOnlyMistake
+            ? theme.colors.warning
+            : hasHighlightMistake
+              ? theme.colors.danger
+              : 'transparent',
+          borderStyle: isMinorOnlyMistake
+            ? 'dotted'
+            : hasHighlightMistake
+              ? 'dashed'
+              : 'solid',
+        },
+      ]}
+    >
+      <AppText
+        variant="arabic"
+        color={textColor}
+        maxFontSizeMultiplier={1.6}
+        style={{
+          fontFamily:
+            hasMatchedHighlight ||
+            hasActiveHighlight ||
+            hasHighlightMistake
+              ? theme.fonts.arabicBold
+              : theme.fonts.arabic,
+          fontSize: arabicFontSize,
+          lineHeight: arabicFontSize * 1.72,
+          opacity:
+            isDemoMode &&
+            isCurrent &&
+            !isDemoRecited &&
+            !isDemoActive &&
+            !wordMistake
+              ? 0.42
+              : 1,
+        }}
+      >
+        {word}
+      </AppText>
+    </Pressable>
+  );
+});
+
 const MushafAyahRow = React.memo(function MushafAyahRow({
   ayah,
   absoluteIndex,
@@ -630,11 +795,9 @@ const MushafAyahRow = React.memo(function MushafAyahRow({
               wordIdx === demoWordCount;
             const isPeeked =
               isCurrent && hiddenActive && wordIdx < peekedWordCount;
-
             const wordMistake = ayahMistakes.find(
               (m) => m.wordIndex === wordIdx,
             );
-
             const showWordText =
               !hiddenActive ||
               isPeeked ||
@@ -643,131 +806,36 @@ const MushafAyahRow = React.memo(function MushafAyahRow({
               isLiveMismatch ||
               isPastLiveMismatch ||
               (isDemoMode && (isDemoRecited || isDemoActive || isPast));
-
-            if (!showWordText) {
-              const blankWidth = Math.min(
-                84,
-                Math.max(30, Array.from(word).length * 9),
-              );
-              return (
-                <Pressable
-                  key={`${ayah.id}-${wordIdx}`}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    isCurrent
-                      ? `மறைக்கப்பட்ட சொல் ${wordIdx + 1}, காட்ட தொடவும்`
-                      : `வசனம் ${ayah.ayahNumber} (மறைக்கப்பட்டது), தேர்ந்தெடுக்க தொடவும்`
-                  }
-                  onPress={
-                    isCurrent
-                      ? onPeekWord
-                      : () => onSelectAyah(absoluteIndex)
-                  }
-                  style={[
-                    styles.blankSlot,
-                    {
-                      minWidth: blankWidth,
-                      borderBottomColor: isCurrent
-                        ? theme.colors.borderStrong
-                        : theme.colors.divider,
-                    },
-                  ]}
-                />
-              );
-            }
-
-            const hasHighlightMistake =
-              Boolean(wordMistake) || isLiveMismatch || isPastLiveMismatch;
             const liveSeverity: MismatchSeverity = isLiveMismatch
               ? (liveMismatchSeverities?.[wordIdx] ?? 'major')
               : isPastLiveMismatch
                 ? (pastLiveSeverities?.[wordIdx] ?? 'major')
                 : 'major';
-            const isMinorOnlyMistake =
-              !wordMistake &&
-              (isLiveMismatch || isPastLiveMismatch) &&
-              liveSeverity === 'minor';
-            const hasActiveHighlight = isDemoActive || isLiveActive;
-            const hasMatchedHighlight = isDemoRecited || isLiveMatched;
-
-            const textColor = isMinorOnlyMistake
-              ? theme.colors.goldText
-              : hasHighlightMistake
-                ? theme.colors.danger
-                : hasActiveHighlight
-                  ? theme.colors.goldText
-                  : hasMatchedHighlight || isAyahLiveCompleted
-                    ? theme.colors.primary
-                    : theme.colors.text;
-
             return (
-              <Pressable
+              <MushafWordCell
                 key={`${ayah.id}-${wordIdx}`}
-                testID={isCurrent ? `recitation-word-${wordIdx}` : undefined}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  isMinorOnlyMistake
-                    ? `சிறிய உயிரொலி வேறுபாடு · சொல் ${wordIdx + 1}`
-                    : hasHighlightMistake
-                      ? `பிழை குறிக்கப்பட்ட சொல் ${wordIdx + 1}`
-                      : `வசனம் ${ayah.ayahNumber} சொல் ${wordIdx + 1}`
-                }
-                onPress={() => {
-                  if (!isCurrent) {
-                    onSelectAyah(absoluteIndex);
-                  } else if (wordMistake && onMistakePress) {
-                    onMistakePress(wordMistake);
-                  }
-                }}
-                style={[
-                  styles.wordCell,
-                  {
-                    borderRadius: theme.radii.xs,
-                    backgroundColor: hasActiveHighlight || isMinorOnlyMistake
-                      ? theme.colors.goldSoft
-                      : hasHighlightMistake
-                        ? theme.colors.dangerSoft
-                        : 'transparent',
-                    borderBottomWidth: hasHighlightMistake ? 2 : 0,
-                    borderBottomColor: isMinorOnlyMistake
-                      ? theme.colors.warning
-                      : hasHighlightMistake
-                        ? theme.colors.danger
-                        : 'transparent',
-                    borderStyle: isMinorOnlyMistake
-                      ? 'dotted'
-                      : hasHighlightMistake
-                        ? 'dashed'
-                        : 'solid',
-                  },
-                ]}
-              >
-                <AppText
-                  variant="arabic"
-                  color={textColor}
-                  maxFontSizeMultiplier={1.6}
-                  style={{
-                    fontFamily:
-                      hasMatchedHighlight ||
-                      hasActiveHighlight ||
-                      hasHighlightMistake
-                        ? theme.fonts.arabicBold
-                        : theme.fonts.arabic,
-                    fontSize: arabicFontSize,
-                    lineHeight: arabicFontSize * 1.72,
-                    opacity:
-                      isDemoMode &&
-                      isCurrent &&
-                      !isDemoRecited &&
-                      !isDemoActive &&
-                      !wordMistake
-                        ? 0.42
-                        : 1,
-                  }}
-                >
-                  {word}
-                </AppText>
-              </Pressable>
+                word={word}
+                ayahNumber={ayah.ayahNumber}
+                wordIdx={wordIdx}
+                absoluteIndex={absoluteIndex}
+                isCurrent={isCurrent}
+                isDemoMode={isDemoMode}
+                isAyahLiveCompleted={isAyahLiveCompleted}
+                showWordText={showWordText}
+                isLiveMatched={isLiveMatched}
+                isLiveActive={isLiveActive}
+                isLiveMismatch={isLiveMismatch}
+                isPastLiveMismatch={isPastLiveMismatch}
+                isDemoRecited={isDemoRecited}
+                isDemoActive={isDemoActive}
+                wordMistake={wordMistake}
+                liveSeverity={liveSeverity}
+                theme={theme}
+                arabicFontSize={arabicFontSize}
+                onSelectAyah={onSelectAyah}
+                onPeekWord={onPeekWord}
+                onMistakePress={onMistakePress}
+              />
             );
           })}
 

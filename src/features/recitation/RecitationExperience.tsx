@@ -280,6 +280,11 @@ export function RecitationExperience({
           : 'idle'
       : demoPhase;
 
+  const sessionRef = useRef(session);
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+
   const [takeAnchorAyahIndex, setTakeAnchorAyahIndex] = useState<number | null>(
     null,
   );
@@ -541,6 +546,11 @@ export function RecitationExperience({
     session,
   ]);
 
+  const continuousMatchRef = useRef(continuousMatch);
+  useEffect(() => {
+    continuousMatchRef.current = continuousMatch;
+  }, [continuousMatch]);
+
   const mergedMismatchedWordsByAyah = useMemo(
     () => ({
       ...completedLedger.mismatchedWordsByAyah,
@@ -683,11 +693,12 @@ export function RecitationExperience({
   }, [settings.hideVersesOnStart]);
 
   const snapshotLiveMatchesToLedger = useCallback(() => {
-    if (continuousMatch == null) return;
+    const match = continuousMatchRef.current;
+    if (match == null) return;
     if (
-      continuousMatch.completedAyahNumbers.length === 0 &&
-      continuousMatch.skippedAyahNumbers.length === 0 &&
-      Object.keys(continuousMatch.mismatchedWordsByAyah).length === 0
+      match.completedAyahNumbers.length === 0 &&
+      match.skippedAyahNumbers.length === 0 &&
+      Object.keys(match.mismatchedWordsByAyah).length === 0
     ) {
       return;
     }
@@ -695,26 +706,26 @@ export function RecitationExperience({
       completedAyahNumbers: Array.from(
         new Set([
           ...prev.completedAyahNumbers,
-          ...continuousMatch.completedAyahNumbers,
+          ...match.completedAyahNumbers,
         ]),
       ),
       skippedAyahNumbers: Array.from(
         new Set([
           ...prev.skippedAyahNumbers,
-          ...continuousMatch.skippedAyahNumbers,
+          ...match.skippedAyahNumbers,
         ]),
       ),
       mismatchedWordsByAyah: {
         ...prev.mismatchedWordsByAyah,
-        ...continuousMatch.mismatchedWordsByAyah,
+        ...match.mismatchedWordsByAyah,
       },
       mismatchSeveritiesByAyah: {
         ...prev.mismatchSeveritiesByAyah,
-        ...continuousMatch.mismatchSeveritiesByAyah,
+        ...match.mismatchSeveritiesByAyah,
       },
       prevAyahEndsWithTanweenIwad: prev.prevAyahEndsWithTanweenIwad,
     }));
-  }, [continuousMatch]);
+  }, []);
 
   const goToSurahAndAyah = useCallback(
     (nextSurahId: number, nextAyahNumber: number) => {
@@ -764,9 +775,10 @@ export function RecitationExperience({
       if (nextIndex < 0 || nextIndex >= ayahs.length) {
         return;
       }
-      if (session.isListening) {
-        void session.handleCancelMic();
-        session.clearTakeState();
+      const currentSession = sessionRef.current;
+      if (currentSession.isListening) {
+        void currentSession.handleCancelMic();
+        currentSession.clearTakeState();
         setUserAyahChoice({ routeKey, index: nextIndex });
         resetAyahTransientState();
         return;
@@ -774,7 +786,7 @@ export function RecitationExperience({
       // Preserve previous take's red/amber markers when tapping a verse while stopped;
       // they clear only when starting a new recording or switching surahs.
       snapshotLiveMatchesToLedger();
-      session.clearTakeState();
+      currentSession.clearTakeState();
       setUserAyahChoice({ routeKey, index: nextIndex });
       setDemoWordCount(0);
       setDemoPhase('idle');
@@ -788,7 +800,6 @@ export function RecitationExperience({
       ayahs.length,
       resetAyahTransientState,
       routeKey,
-      session,
       snapshotLiveMatchesToLedger,
     ],
   );
