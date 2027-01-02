@@ -2536,22 +2536,19 @@ class TajweedEngineModule : Module() {
     newlySettledTokens: List<TajweedToken>,
     tentativeTokens: List<TajweedToken>,
   ) {
-    sendEvent(
-      "onRecognitionChunk",
-      mapOf(
-        "takeId" to takeId,
-        "segmentIndex" to segmentIndex,
-        "index" to chunk.index,
-        "startMs" to chunk.startMs,
-        "endMs" to chunk.endMs,
-        "speech" to chunk.speech,
-        "isFinal" to chunk.decoded.isFinal,
-        "settledCount" to settledCount,
-        "newlySettledTokens" to newlySettledTokens.map(::mapToken),
-        "tentativeTokens" to tentativeTokens.map(::mapToken),
-        "text" to chunk.decoded.text,
-      ),
-    )
+    val payload = LinkedHashMap<String, Any?>(11)
+    payload["takeId"] = takeId
+    payload["segmentIndex"] = segmentIndex
+    payload["index"] = chunk.index
+    payload["startMs"] = chunk.startMs
+    payload["endMs"] = chunk.endMs
+    payload["speech"] = chunk.speech
+    payload["isFinal"] = chunk.decoded.isFinal
+    payload["settledCount"] = settledCount
+    payload["newlySettledTokens"] = mapTokens(newlySettledTokens)
+    payload["tentativeTokens"] = mapTokens(tentativeTokens)
+    payload["text"] = chunk.decoded.text
+    sendEvent("onRecognitionChunk", payload)
   }
 
   private fun emitEngineError(errorMap: Map<String, Any?>) {
@@ -2567,14 +2564,24 @@ class TajweedEngineModule : Module() {
     return sb.toString()
   }
 
-  private fun mapToken(token: TajweedToken): Map<String, Any?> = mapOf(
-    "id" to token.id,
-    "name" to token.name,
-    "firstMs" to token.firstMs,
-    "peakMs" to token.peakMs,
-    "lastMs" to token.lastMs,
-    "confidence" to token.confidence.toDouble(),
-  )
+  private fun mapTokens(tokens: List<TajweedToken>): List<Map<String, Any?>> {
+    val mapped = ArrayList<Map<String, Any?>>(tokens.size)
+    for (token in tokens) {
+      mapped.add(mapToken(token))
+    }
+    return mapped
+  }
+
+  private fun mapToken(token: TajweedToken): Map<String, Any?> {
+    val mapped = LinkedHashMap<String, Any?>(6)
+    mapped["id"] = token.id
+    mapped["name"] = token.name
+    mapped["firstMs"] = token.firstMs
+    mapped["peakMs"] = token.peakMs
+    mapped["lastMs"] = token.lastMs
+    mapped["confidence"] = token.confidence.toDouble()
+    return mapped
+  }
 
   private fun mapBackend(backend: TajweedBackend): Map<String, Any?> = mapOf(
     "kind" to backend.kind.name,
