@@ -149,6 +149,9 @@ export interface ComputedDaySchedule {
   times: Record<PrayerId, Date>;
 }
 
+const DAILY_SCHEDULE_CACHE_LIMIT = 8;
+const dailyScheduleCache = new Map<string, ComputedDaySchedule>();
+
 /** Computes all five prayers for one local calendar date with user offsets applied. */
 export function computeDailyPrayerSchedule(
   latitude: number,
@@ -158,6 +161,11 @@ export function computeDailyPrayerSchedule(
   madhab: AsrMadhabId,
   offsets: PrayerOffsets,
 ): ComputedDaySchedule {
+  const dayKey = `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+  const cacheKey = `${dayKey}|${latitude}|${longitude}|${method}|${madhab}|${offsets.fajr},${offsets.dhuhr},${offsets.asr},${offsets.maghrib},${offsets.isha}`;
+  const cached = dailyScheduleCache.get(cacheKey);
+  if (cached) return cached;
+
   const coordinates = new Coordinates(latitude, longitude);
   const params = getCalculationParameters(method, madhab);
   const raw = new PrayerTimes(
@@ -182,7 +190,15 @@ export function computeDailyPrayerSchedule(
     icon: meta.icon,
   }));
 
-  return { rows, times };
+  const schedule: ComputedDaySchedule = { rows, times };
+  if (dailyScheduleCache.size >= DAILY_SCHEDULE_CACHE_LIMIT) {
+    const oldestKey = dailyScheduleCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      dailyScheduleCache.delete(oldestKey);
+    }
+  }
+  dailyScheduleCache.set(cacheKey, schedule);
+  return schedule;
 }
 
 export interface NextPrayerSummary {
