@@ -19,6 +19,7 @@
 | # | Area | Language | Change | Before → After | Verification | Rust/C++ Needed? |
 |---|---|---|---|---|---|---|
 | R2-1 | `AlignmentHypothesisScorer.kt` (`scorePrepared`) | Kotlin | Specialized 2/3-term log-sum-exp with one-term/`NEG_INF` fast paths, skipped `exp(0)` for the max term while preserving addition order, handled states 0/1 directly, removed redundant `NEG_INF` emission checks, inlined Viterbi predecessor selection | JVM harness (1000 frames × 38 classes, 300-token hypothesis): 13.05–13.25 → 10.05–10.11 ms/call (~23% faster), 0 KB alloc/call; forward/viterbi scores bit-identical (`-2760.1585853257375`, `-3335.620276927948`) | `./gradlew :tajweed-engine:compileDebugKotlin :tajweed-engine:testDebugUnitTest`, `git diff --check` | No |
+| R2-2 | `recitationLogic.ts` (`matchContinuousAyahStream`, `matchLiveTokensToReference`, `getBoundaryUnit`) | TS | Cached prepared reference flat maps/unit arrays per `ReferenceWords` via `WeakMap`; added internal `matchPreparedReference` that matches over a start index without per-ayah `slice`/re-filter copies; removed reverse-array copies in boundary-unit lookup | Node v26 synthetic 8-ayah/640-unit stream: progressive 1,600 live matches 18.25 → 6.48 ms (11.4 → 4.05 µs/call, −64%); full 2,000 matches 22.7 → 7.6 µs/call; heap delta 1.65 → 0.34 MB; all 18 recitationLogic tests pass | `env TZ=UTC npm run verify` (20 suites/125 tests), `git diff --check` | No |
 
 ## Dead Ends
 

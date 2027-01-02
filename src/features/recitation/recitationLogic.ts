@@ -307,11 +307,12 @@ function findResyncAnchor(
   flatRef: readonly { wordPos: number; unitId: number }[],
   wordStartOffsets: readonly number[],
   acousticDecoded: readonly number[],
+  decodedStart: number,
   refCursor: number,
   decCursor: number,
 ): { refPos: number; decPos: number } | null {
   const totalRef = flatRef.length;
-  const totalDec = acousticDecoded.length;
+  const totalDec = acousticDecoded.length - decodedStart;
   if (refCursor >= totalRef || decCursor >= totalDec) return null;
 
   const currentWordPos = flatRef[refCursor]?.wordPos ?? 0;
@@ -363,11 +364,11 @@ function findResyncAnchor(
     const decLimit = Math.min(maxDec, totalDec - requiredRun);
     for (let d = decCursor; d <= decLimit; d += 1) {
       if (r === refCursor && d === decCursor) continue;
-      if (acousticDecoded[d] !== rUnit) continue;
+      if (acousticDecoded[decodedStart + d] !== rUnit) continue;
 
       let matched = true;
       for (let k = 1; k < requiredRun; k += 1) {
-        if (flatRef[r + k]?.unitId !== acousticDecoded[d + k]) {
+        if (flatRef[r + k]?.unitId !== acousticDecoded[decodedStart + d + k]) {
           matched = false;
           break;
         }
@@ -420,6 +421,71 @@ export interface LiveMatchOptions {
  * - Returns `'ayah_complete_with_mismatch'` (never `'ayah_complete'`) if any
  *   word had a diff.
  */
+interface PreparedReference {
+  readonly flatRef: readonly { wordPos: number; unitId: number }[];
+  readonly wordStartOffsets: readonly number[];
+  readonly wordEndOffsets: readonly number[];
+  readonly units: readonly number[];
+}
+
+const preparedReferenceCache = new WeakMap<
+  readonly ReferenceWordUnits[],
+  Map<string, PreparedReference>
+>();
+const EMPTY_REFERENCE_WORDS: readonly ReferenceWordUnits[] = [];
+
+function getPreparedReference(
+  referenceWords: readonly ReferenceWordUnits[],
+  blankTokenId: number,
+  wordBarTokenId: number,
+): PreparedReference {
+  const cacheKey = `${blankTokenId}:${wordBarTokenId}`;
+  let byTokens = preparedReferenceCache.get(referenceWords);
+  const cached = byTokens?.get(cacheKey);
+  if (cached) return cached;
+  const flatRef: { wordPos: number; unitId: number }[] = [];
+  const wordStartOffsets: number[] = [];
+  const wordEndOffsets: number[] = [];
+  const units: number[] = [];
+  for (let wordPos = 0; wordPos < referenceWords.length; wordPos += 1) {
+    const word = referenceWords[wordPos];
+    wordStartOffsets.push(flatRef.length);
+    if (word) {
+      for (const unitId of word.units) {
+        if (unitId === blankTokenId || unitId === wordBarTokenId) continue;
+        flatRef.push({ wordPos, unitId });
+        units.push(unitId);
+      }
+    }
+    wordEndOffsets.push(flatRef.length);
+  }
+  const prepared: PreparedReference = {
+    flatRef,
+    wordStartOffsets,
+    wordEndOffsets,
+    units,
+  };
+  if (!byTokens) {
+    byTokens = new Map();
+    preparedReferenceCache.set(referenceWords, byTokens);
+  }
+  byTokens.set(cacheKey, prepared);
+  return prepared;
+}
+
+function filterAcousticTokens(
+  decodedTokenIds: readonly number[],
+  blankTokenId: number,
+  wordBarTokenId: number,
+): number[] {
+  const acousticDecoded: number[] = [];
+  for (const tokenId of decodedTokenIds) {
+    if (tokenId === blankTokenId || tokenId === wordBarTokenId) continue;
+    acousticDecoded.push(tokenId);
+  }
+  return acousticDecoded;
+}
+
 export function matchLiveTokensToReference(
   referenceWords: readonly ReferenceWordUnits[],
   decodedTokenIds: readonly number[],
@@ -428,40 +494,38 @@ export function matchLiveTokensToReference(
   wordBarTokenId = 1,
   options?: LiveMatchOptions,
 ): LiveTokenMatchResult & { decodedUnitsConsumed: number } {
-  const flatRef: { wordPos: number; unitId: number }[] = [];
-  const wordStartOffsets: number[] = [];
-  const wordEndOffsets: number[] = [];
+  return matchPreparedReference(
+    getPreparedReference(referenceWords, blankTokenId, wordBarTokenId),
+    referenceWords.length,
+    filterAcousticTokens(decodedTokenIds, blankTokenId, wordBarTokenId),
+    0,
+    mushafWordCount,
+    options,
+  );
+}
 
-  for (let wordPos = 0; wordPos < referenceWords.length; wordPos += 1) {
-    const word = referenceWords[wordPos];
-    wordStartOffsets.push(flatRef.length);
-    if (word) {
-      for (const unitId of word.units) {
-        if (unitId === blankTokenId || unitId === wordBarTokenId) continue;
-        flatRef.push({ wordPos, unitId });
-      }
-    }
-    wordEndOffsets.push(flatRef.length);
-  }
-
-  const acousticDecoded: number[] = [];
-  for (const tokenId of decodedTokenIds) {
-    if (tokenId === blankTokenId || tokenId === wordBarTokenId) continue;
-    acousticDecoded.push(tokenId);
-  }
-
+function matchPreparedReference(
+  prepared: PreparedReference,
+  referenceWordCount: number,
+  acousticDecoded: readonly number[],
+  decodedStart: number,
+  mushafWordCount: number,
+  options?: LiveMatchOptions,
+): LiveTokenMatchResult & { decodedUnitsConsumed: number } {
+  const { flatRef, wordStartOffsets, wordEndOffsets } = prepared;
+  const acousticLength = acousticDecoded.length - decodedStart;
   const totalRefUnits = flatRef.length;
   const wordCountAligned =
-    referenceWords.length > 0 && referenceWords.length === mushafWordCount;
+    referenceWordCount > 0 && referenceWordCount === mushafWordCount;
 
-  if (totalRefUnits === 0 || acousticDecoded.length === 0) {
+  if (totalRefUnits === 0 || acousticLength === 0) {
     return {
-      status: wordCountAligned || referenceWords.length === 0
+      status: wordCountAligned || referenceWordCount === 0
         ? 'idle'
         : 'unaligned_word_count',
       totalRefUnits,
       matchedUnits: 0,
-      decodedAcousticUnits: acousticDecoded.length,
+      decodedAcousticUnits: acousticLength,
       matchedWordCount: 0,
       matchedWordIndices: [],
       mismatchedWordIndices: [],
@@ -500,12 +564,12 @@ export function matchLiveTokensToReference(
   let leadingWaslSkipped = 0;
   if (
     options?.allowLeadingWaslTanween &&
-    acousticDecoded.length >= 2 &&
+    acousticLength >= 2 &&
     totalRefUnits >= 1
   ) {
-    const dec0 = acousticDecoded[0];
-    const dec1 = acousticDecoded[1];
-    const dec2 = acousticDecoded[2];
+    const dec0 = acousticDecoded[decodedStart];
+    const dec1 = acousticDecoded[decodedStart + 1];
+    const dec2 = acousticDecoded[decodedStart + 2];
     const refOpening = [flatRef[0]?.unitId ?? -1, flatRef[1]?.unitId ?? -1];
     if (
       dec0 != null &&
@@ -522,8 +586,8 @@ export function matchLiveTokensToReference(
   if (options?.allowOptionalOpeningHamza && totalRefUnits >= 2) {
     const ref0 = flatRef[0]?.unitId;
     const ref1 = flatRef[1]?.unitId;
-    const dec0 = acousticDecoded[decCursor];
-    const dec1 = acousticDecoded[decCursor + 1];
+    const dec0 = acousticDecoded[decodedStart + decCursor];
+    const dec1 = acousticDecoded[decodedStart + decCursor + 1];
     if (
       ref0 === HAMZA_TOKEN_ID &&
       ref1 != null &&
@@ -545,9 +609,9 @@ export function matchLiveTokensToReference(
   }
   void leadingWaslSkipped;
 
-  while (refCursor < totalRefUnits && decCursor < acousticDecoded.length) {
+  while (refCursor < totalRefUnits && decCursor < acousticLength) {
     const refEntry = flatRef[refCursor];
-    const decUnit = acousticDecoded[decCursor];
+    const decUnit = acousticDecoded[decodedStart + decCursor];
     if (refEntry && decUnit != null && refEntry.unitId === decUnit) {
       matchedUnits += 1;
       if (mismatchedWordSet.size > 0) {
@@ -567,6 +631,7 @@ export function matchLiveTokensToReference(
       flatRef,
       wordStartOffsets,
       acousticDecoded,
+      decodedStart,
       refCursor,
       decCursor,
     );
@@ -580,7 +645,7 @@ export function matchLiveTokensToReference(
     const refSkip = anchor.refPos - refCursor;
     const decSkip = anchor.decPos - decCursor;
     const skippedRefUnit = flatRef[refCursor]?.unitId;
-    const skippedDecUnit = acousticDecoded[decCursor];
+    const skippedDecUnit = acousticDecoded[decodedStart + decCursor];
     const isSingleShortVowelDiff =
       refSkip === 1 &&
       skippedRefUnit != null &&
@@ -651,7 +716,7 @@ export function matchLiveTokensToReference(
   }
   const reachedEnd = refCursor >= totalRefUnits;
   const extraUnitsAfterAyah = reachedEnd
-    ? Math.max(0, acousticDecoded.length - decCursor)
+    ? Math.max(0, acousticLength - decCursor)
     : 0;
   const activeWordIndex =
     !reachedEnd && refCursor < totalRefUnits
@@ -674,7 +739,7 @@ export function matchLiveTokensToReference(
     status,
     totalRefUnits,
     matchedUnits: effectiveMatchedUnits,
-    decodedAcousticUnits: acousticDecoded.length,
+    decodedAcousticUnits: acousticLength,
     matchedWordCount: wordCountAligned ? matchedWordCount : 0,
     matchedWordIndices: wordCountAligned ? matchedWordIndices : [],
     mismatchedWordIndices: wordCountAligned ? mismatchedWordIndices : [],
@@ -728,15 +793,8 @@ function flattenRefUnits(
   referenceWords: readonly ReferenceWordUnits[],
   blankTokenId: number,
   wordBarTokenId: number,
-): number[] {
-  const out: number[] = [];
-  for (const word of referenceWords) {
-    for (const unitId of word.units) {
-      if (unitId === blankTokenId || unitId === wordBarTokenId) continue;
-      out.push(unitId);
-    }
-  }
-  return out;
+): readonly number[] {
+  return getPreparedReference(referenceWords, blankTokenId, wordBarTokenId).units;
 }
 
 function hasUnitSubsequence(
@@ -1002,11 +1060,28 @@ function getBoundaryUnit(
   blankTokenId: number,
   wordBarTokenId: number,
 ): number | null {
-  const words = edge === 'first' ? referenceWords : [...referenceWords].reverse();
-  for (const word of words) {
-    const units = edge === 'first' ? word.units : [...word.units].reverse();
-    for (const unitId of units) {
-      if (unitId === blankTokenId || unitId === wordBarTokenId) continue;
+  if (edge === 'first') {
+    for (let w = 0; w < referenceWords.length; w += 1) {
+      const units = referenceWords[w]?.units;
+      if (!units) continue;
+      for (let u = 0; u < units.length; u += 1) {
+        const unitId = units[u];
+        if (unitId == null || unitId === blankTokenId || unitId === wordBarTokenId) {
+          continue;
+        }
+        return unitId;
+      }
+    }
+    return null;
+  }
+  for (let w = referenceWords.length - 1; w >= 0; w -= 1) {
+    const units = referenceWords[w]?.units;
+    if (!units) continue;
+    for (let u = units.length - 1; u >= 0; u -= 1) {
+      const unitId = units[u];
+      if (unitId == null || unitId === blankTokenId || unitId === wordBarTokenId) {
+        continue;
+      }
       return unitId;
     }
   }
@@ -1079,11 +1154,11 @@ export function matchContinuousAyahStream(
   wordBarTokenId = 1,
   options?: { prevAyahEndsWithTanweenIwad?: boolean },
 ): ContinuousStreamMatchResult {
-  const acousticDecoded: number[] = [];
-  for (const tokenId of decodedTokenIds) {
-    if (tokenId === blankTokenId || tokenId === wordBarTokenId) continue;
-    acousticDecoded.push(tokenId);
-  }
+  const acousticDecoded = filterAcousticTokens(
+    decodedTokenIds,
+    blankTokenId,
+    wordBarTokenId,
+  );
 
   if (ayahRefs.length === 0) {
     return {
@@ -1093,12 +1168,12 @@ export function matchContinuousAyahStream(
       skippedAyahNumbers: [],
       mismatchedWordsByAyah: {},
       mismatchSeveritiesByAyah: {},
-      activeMatch: matchLiveTokensToReference(
-        [],
+      activeMatch: matchPreparedReference(
+        getPreparedReference(EMPTY_REFERENCE_WORDS, blankTokenId, wordBarTokenId),
+        0,
         acousticDecoded,
         0,
-        blankTokenId,
-        wordBarTokenId,
+        0,
       ),
       allLoadedComplete: false,
       lastCompletedEndAcousticIndex: null,
@@ -1121,17 +1196,16 @@ export function matchContinuousAyahStream(
     const entry = ayahRefs[offset];
     if (!entry) break;
 
-    const remaining = acousticDecoded.slice(cursor);
     const matchOptions: LiveMatchOptions =
       offset === 0 && options?.prevAyahEndsWithTanweenIwad
         ? { allowOptionalOpeningHamza: true, allowLeadingWaslTanween: true }
         : hamzaOptions;
-    const match = matchLiveTokensToReference(
-      entry.referenceWords,
-      remaining,
+    const match = matchPreparedReference(
+      getPreparedReference(entry.referenceWords, blankTokenId, wordBarTokenId),
+      entry.referenceWords.length,
+      acousticDecoded,
+      cursor,
       entry.mushafWordCount,
-      blankTokenId,
-      wordBarTokenId,
       matchOptions,
     );
 
@@ -1267,21 +1341,20 @@ export function matchContinuousAyahStream(
       if (useReplay && replayPos != null && hasNext) {
         const nextEntry = ayahRefs[offset + 1];
         if (nextEntry) {
-          const replaySlice = acousticDecoded.slice(replayPos);
-          const replayCurMatch = matchLiveTokensToReference(
-            entry.referenceWords,
-            replaySlice,
+          const replayCurMatch = matchPreparedReference(
+            getPreparedReference(entry.referenceWords, blankTokenId, wordBarTokenId),
+            entry.referenceWords.length,
+            acousticDecoded,
+            replayPos,
             entry.mushafWordCount,
-            blankTokenId,
-            wordBarTokenId,
             hamzaOptions,
           );
-          const replayNextMatch = matchLiveTokensToReference(
-            nextEntry.referenceWords,
-            replaySlice,
+          const replayNextMatch = matchPreparedReference(
+            getPreparedReference(nextEntry.referenceWords, blankTokenId, wordBarTokenId),
+            nextEntry.referenceWords.length,
+            acousticDecoded,
+            replayPos,
             nextEntry.mushafWordCount,
-            blankTokenId,
-            wordBarTokenId,
             hamzaOptions,
           );
           if (replayNextMatch.matchedUnits > replayCurMatch.matchedUnits) {
@@ -1357,12 +1430,16 @@ export function matchContinuousAyahStream(
     skippedAyahNumbers,
     mismatchedWordsByAyah,
     mismatchSeveritiesByAyah,
-    activeMatch: matchLiveTokensToReference(
-      lastEntry?.referenceWords ?? [],
-      acousticDecoded.slice(cursor),
+    activeMatch: matchPreparedReference(
+      getPreparedReference(
+        lastEntry?.referenceWords ?? EMPTY_REFERENCE_WORDS,
+        blankTokenId,
+        wordBarTokenId,
+      ),
+      lastEntry?.referenceWords.length ?? 0,
+      acousticDecoded,
+      cursor,
       lastEntry?.mushafWordCount ?? 0,
-      blankTokenId,
-      wordBarTokenId,
     ),
     allLoadedComplete: completedAyahNumbers.length === ayahRefs.length,
     lastCompletedEndAcousticIndex,
